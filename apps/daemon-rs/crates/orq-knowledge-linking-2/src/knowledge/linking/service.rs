@@ -480,7 +480,7 @@ impl KnowledgeLinkingService {
             if let Err(error) = restore_good_graph(&paths).await {
                 self.warn("knowledge linking: the good graph could not be put back", &error);
             }
-            if exists(&paths.nodes).await {
+            if fs::exists(&paths.nodes).await {
                 match self.opts.graph.load(&paths.output).await {
                     Ok(_) if !self.is_newer() => self.after_graph_load().await,
                     Ok(_) => {}
@@ -2435,10 +2435,6 @@ fn week_tokens(state: &KnowledgeLinkingStateRecord, now: Date) -> KnowledgeToken
         week.out += day.out;
     }
     week
-}
-
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok()
 }
 
 #[cfg(test)]

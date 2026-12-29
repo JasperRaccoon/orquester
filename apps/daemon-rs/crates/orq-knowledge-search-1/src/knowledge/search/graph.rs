@@ -323,10 +323,6 @@ async fn read_jsonl(path: &str, logger: &dyn KnowledgeLogger, what: &str, digest
     Ok(out)
 }
 
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok_and(|stats| stats.is_file())
-}
-
 /// myKG's records parsed: the valid concepts and the edges between them, and how many records were skipped.
 fn parse_graph(nodes: &[Value], edges: &[Value]) -> (BaseGraph, usize) {
     let mut skipped = 0;
@@ -996,13 +992,13 @@ impl KnowledgeGraph {
     pub async fn load(&self, output_dir: &str) -> Result<KnowledgeGraphTotals> {
         let seq = self.load_seq.get() + 1;
         self.load_seq.set(seq);
-        let dir = if exists(&path::join(&[output_dir, "nodes.jsonl"])).await { output_dir.to_owned() } else { path::join(&[output_dir, "output"]) };
+        let dir = if fs::is_file(&path::join(&[output_dir, "nodes.jsonl"])).await { output_dir.to_owned() } else { path::join(&[output_dir, "output"]) };
         let nodes_path = path::join(&[&dir, "nodes.jsonl"]);
         let edges_path = path::join(&[&dir, "edges.jsonl"]);
         let mut digest = crypto::sha256();
         let nodes = read_jsonl(&nodes_path, &*self.logger, "nodes.jsonl", &mut digest).await?;
         digest.push("\u{1}");
-        let edges = if exists(&edges_path).await { read_jsonl(&edges_path, &*self.logger, "edges.jsonl", &mut digest).await? } else { Vec::new() };
+        let edges = if fs::is_file(&edges_path).await { read_jsonl(&edges_path, &*self.logger, "edges.jsonl", &mut digest).await? } else { Vec::new() };
         let content_digest = digest.digest_hex();
         let (base, skipped) = parse_graph(&nodes, &edges);
         if skipped > 0 {

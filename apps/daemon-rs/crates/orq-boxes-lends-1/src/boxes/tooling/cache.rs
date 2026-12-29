@@ -105,7 +105,7 @@ impl ToolingArchiveCache {
 }
 
 async fn fill(file: &str, url: &str, digests: &[String]) -> Result<String> {
-    if fs::stat(file).await.is_ok_and(|info| info.is_file()) {
+    if fs::is_file(file).await {
         if digests.contains(&sha512_base64(file).await?) {
             return Ok(file.to_owned());
         }

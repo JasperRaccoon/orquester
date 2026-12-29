@@ -25,7 +25,7 @@
 //! Grok's own user-plugin scan never sees them twice.
 //!
 //! Shared by every account (`per_account: false`: the account only changes `GROK_AUTH_PATH`); reads the Global `config.toml` (`inputs`).
-use super::{DIR_MODE, exists, grouped_hooks, write_new};
+use super::{DIR_MODE, grouped_hooks, write_new};
 use crate::session_profiles::manifest::PreparedSections;
 use crate::session_profiles::preparer::{SessionProfilePrepareContext, SessionProfilePrepareInputsContext, SessionProfilePreparer};
 use async_trait::async_trait;
@@ -206,7 +206,7 @@ async fn prepare_grok(ctx: &SessionProfilePrepareContext) -> rt::Result<GrokPrep
     // History and folder trust are shared with Global (absolute links: they point outside the dir).
     for name in ["sessions", "trusted_folders.toml"] {
         let target = join(&[global_home, name]);
-        if exists(&target).await {
+        if fs::lexists(&target).await {
             fs::symlink(&target, &join(&[staging, name])).await?;
         } else {
             ctx.logger.info(&format!("Grok profile {profile_id}: {target} does not exist yet; {name} is not shared."));

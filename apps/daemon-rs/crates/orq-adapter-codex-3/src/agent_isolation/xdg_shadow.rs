@@ -75,7 +75,7 @@ pub async fn build_xdg_config_shadow(options: &BuildXdgConfigShadowOptions) -> R
         if target.as_ref() == Some(&desired) {
             continue;
         }
-        if target.is_none() && fs::lstat(&path).await.is_ok() {
+        if target.is_none() && fs::lexists(&path).await {
             result.shadowed.push(name);
             continue;
         }

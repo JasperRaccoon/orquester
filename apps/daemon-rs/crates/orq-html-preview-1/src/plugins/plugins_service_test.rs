@@ -260,9 +260,6 @@ impl Harness {
 fn version(installed: &Option<PluginInstalledVersionInfo>) -> Option<&str> {
     installed.as_ref().map(|installed| installed.version.as_str())
 }
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok()
-}
 async fn rm(path: &str) {
     fs::rm(path, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
 }
@@ -289,7 +286,7 @@ async fn a_first_start_writes_and_fetches_nothing() {
     let initial = h.plugin().await;
     assert!(!initial.enabled);
     assert_eq!((initial.current, initial.previous, initial.job), (None, None, PluginJobState::Idle));
-    assert!(!exists(&h.file).await);
+    assert!(!fs::exists(&h.file).await);
     assert_eq!(h.latest_calls(), 0);
     assert!(h.seen.preload_writes.borrow().is_empty());
     assert_eq!(*h.seen.session_preload.borrow(), [None]);
@@ -474,8 +471,8 @@ async fn remove_downloads_clears_the_versions_but_never_the_preload() {
 
     let info = h.service.remove_downloads(ID).await.unwrap();
     assert_eq!((info.current, info.previous, info.skipped_version), (None, None, None));
-    assert!(!exists(&h.engine_path(&["versions"])).await);
-    assert!(exists(&ts_rust_preload_path(&h.base_dir)).await);
+    assert!(!fs::exists(&h.engine_path(&["versions"])).await);
+    assert!(fs::exists(&ts_rust_preload_path(&h.base_dir)).await);
     let stored = h.stored_engine().await;
     assert!(["current", "previous", "skippedVersion"].iter().all(|key| stored.get(key).is_none()));
 }
@@ -703,7 +700,7 @@ async fn start_empties_staging_rewrites_the_preload_and_checks() {
 
     h.service.start().await;
     h.service.settled().await;
-    assert!(!exists(&left_over).await);
+    assert!(!fs::exists(&left_over).await);
     assert_eq!(h.seen.preload_writes.borrow().len(), 1);
     assert_eq!(version(&h.plugin().await.current), Some("0.7.0"));
 
@@ -1042,7 +1039,7 @@ async fn a_record_from_before_the_engine_choice() {
     assert_eq!(stored["lastCheckAt"], "2026-10-14T10:00:00.000Z");
     assert_eq!(stored.get("engine"), None);
     assert_eq!(stored["tsrs"]["current"]["version"], TSRS_VERSION);
-    assert!(exists(&old_binary).await);
+    assert!(fs::exists(&old_binary).await);
 }
 
 /// rollback, skip and errors are the active engine's; remove downloads clears both engines
@@ -1076,9 +1073,9 @@ async fn versions_and_errors_are_the_active_engines() {
     h.turn(false).await;
     assert_eq!(h.service.remove_downloads(ID).await.unwrap().current, None);
     for dir in [&h.engine_dirs.tsrs, &h.engine_dirs.tsc_rs] {
-        assert!(!exists(&path::join(&[dir, "versions"])).await);
+        assert!(!fs::exists(&path::join(&[dir, "versions"])).await);
     }
-    assert!(exists(&ts_rust_preload_path(&h.base_dir)).await);
+    assert!(fs::exists(&ts_rust_preload_path(&h.base_dir)).await);
     let stored = h.stored().await;
     for record in [&stored, &stored["tsrs"]] {
         assert!(["current", "previous", "skippedVersion"].iter().all(|key| record.get(key).is_none()));
@@ -1097,7 +1094,7 @@ async fn start_empties_both_staging_dirs() {
     h.service.start().await;
     h.service.settled().await;
     for dir in &left_over {
-        assert!(!exists(dir).await);
+        assert!(!fs::exists(dir).await);
     }
 }
 

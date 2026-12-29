@@ -84,7 +84,7 @@ pub async fn generate_claude_local_plugin(input: &ClaudeLocalPluginInput) -> Res
     }
     for skill in &input.skills {
         let skill_file = join(&[&skill.source_dir, "SKILL.md"]);
-        if !fs::stat(&skill_file).await.is_ok_and(|st| st.is_file()) {
+        if !fs::is_file(&skill_file).await {
             return Err(Error::new(format!("The skill \"{}\" has no SKILL.md in {}.", skill.name, skill.source_dir)));
         }
     }

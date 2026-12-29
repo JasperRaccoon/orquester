@@ -99,7 +99,7 @@ impl PluginUpdateTarget for EngineTarget {
         engine_versions_in(state, self.engine)
     }
     async fn has_files(&self, version: &str) -> Result<bool> {
-        Ok(is_file(&ts_rust_binary_path(self.spec(), self.dir(), version, Some(&self.shared.options.platform))).await)
+        Ok(fs::is_file(&ts_rust_binary_path(self.spec(), self.dir(), version, Some(&self.shared.options.platform))).await)
     }
     async fn resolve(&self, signal: AbortSignal, pinned: Option<&str>) -> Result<Rc<dyn PluginRelease>> {
         let Some(platform_package) = &self.shared.platform_packages[self.engine] else {
@@ -219,6 +219,3 @@ fn engine_versions_in(state: &mut PluginState, engine: TsCheckerEngine) -> Plugi
     }
 }
 
-async fn is_file(path: &str) -> bool {
-    fs::stat(path).await.is_ok_and(|info| info.is_file())
-}

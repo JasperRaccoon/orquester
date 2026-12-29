@@ -29,7 +29,7 @@
 //!
 //! Per thread (not here): the adapter switches off every skill Codex reads from `$HOME/.agents/skills` (`skills.config`, re-sent at every
 //! `thread/resume`), see `agent_host/adapters/codex/profile.rs`.
-use super::{DIR_MODE, exists};
+use super::DIR_MODE;
 use crate::session_profiles::manifest::PreparedSections;
 use crate::session_profiles::preparer::{SessionProfilePrepareContext, SessionProfilePrepareInputsContext, SessionProfilePreparer};
 use async_trait::async_trait;
@@ -339,7 +339,7 @@ fn profile_hook_group(hook: &ResolvedHook) -> CodexHookGroup {
 async fn sessions_target(ctx: &SessionProfilePrepareContext, account_home: &str) -> rt::Result<String> {
     for home in [account_home, &ctx.system_homes.codex_home] {
         let sessions = join(&[home, "sessions"]);
-        if exists(&sessions).await {
+        if fs::lexists(&sessions).await {
             return Ok(sessions);
         }
     }

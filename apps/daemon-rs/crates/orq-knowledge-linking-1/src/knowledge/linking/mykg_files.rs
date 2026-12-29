@@ -52,10 +52,6 @@ pub const COMMITTED_MANIFEST_FILE: &str = "orquester-committed-manifest.json";
 /// The daemon's copy of `output/` as of the last run that succeeded (in the session root, beside myKG's dirs).
 pub const GOOD_GRAPH_DIR: &str = "orquester-good-graph";
 
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok()
-}
-
 async fn copy_atomic(from: &str, to: &str) -> Result<()> {
     let tmp = format!("{to}.{}.tmp", crypto::random_uuid());
     fs::copy_file(from, &tmp, 0).await?;
@@ -82,9 +78,9 @@ async fn read_record(path: &str) -> Option<Map<String, Value>> {
 pub async fn guard_mykg_manifest(paths: &MykgSessionPaths) -> Result<()> {
     let manifest = path::join(&[&paths.intermediate, MYKG_MANIFEST_FILE]);
     let committed = path::join(&[&paths.root, COMMITTED_MANIFEST_FILE]);
-    if exists(&committed).await {
+    if fs::exists(&committed).await {
         copy_atomic(&committed, &manifest).await
-    } else if exists(&manifest).await {
+    } else if fs::exists(&manifest).await {
         copy_atomic(&manifest, &committed).await
     } else {
         Ok(())
@@ -105,7 +101,7 @@ pub async fn save_good_graph(paths: &MykgSessionPaths) -> Result<()> {
                 fs::copy_file(&path::join(&[&paths.output, &entry.name]), &path::join(&[&fresh, &entry.name]), 0).await?;
             }
         }
-        let had_one = exists(&target).await;
+        let had_one = fs::exists(&target).await;
         if had_one {
             fs::rename(&target, &old).await?;
         }
@@ -126,11 +122,11 @@ pub async fn save_good_graph(paths: &MykgSessionPaths) -> Result<()> {
 /// at a start that finds it so. Only while no myKG process runs on the session (the caller's). Answers whether it restored one. A later `--update` deletes
 /// `output/` again when it starts and writes its own.
 pub async fn restore_good_graph(paths: &MykgSessionPaths) -> Result<bool> {
-    if exists(&paths.nodes).await && exists(&paths.edges).await {
+    if fs::exists(&paths.nodes).await && fs::exists(&paths.edges).await {
         return Ok(false);
     }
     let source = path::join(&[&paths.root, GOOD_GRAPH_DIR]);
-    if !exists(&path::join(&[&source, "nodes.jsonl"])).await || !exists(&path::join(&[&source, "edges.jsonl"])).await {
+    if !fs::exists(&path::join(&[&source, "nodes.jsonl"])).await || !fs::exists(&path::join(&[&source, "edges.jsonl"])).await {
         return Ok(false);
     }
     fs::mkdir(&paths.output, MkdirOptions::RECURSIVE).await?;

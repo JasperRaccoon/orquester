@@ -281,7 +281,7 @@ pub async fn knowledge_mykg_ready(runtime_dir: &str, version: &str, options: &Kn
         return false;
     }
     let runtime = knowledge_runtime_of(runtime_dir, version, None, true);
-    if !is_file(&runtime.mykg_bin).await || !is_file(&runtime.python_bin).await {
+    if !fs::is_file(&runtime.mykg_bin).await || !fs::is_file(&runtime.python_bin).await {
         return false;
     }
     for encoding in options.encodings.iter().flatten() {
@@ -554,7 +554,7 @@ async fn install_through(
         fs::mkdir(&in_staging("uv"), MkdirOptions::new().mode(0o700)).await?;
         // Relative archive path with cwd: GNU tar would read a `C:`-style path as a remote host.
         run_tar(&["-xzf", "uv.tar.gz", "-C", "uv"], staging, knowledge_child_env(runtime_dir, &options.env), bounded).await?;
-        if !is_file(&uv_bin).await {
+        if !fs::is_file(&uv_bin).await {
             return Err(Error::new(format!("the uv archive has no uv-{}/uv", build.target)));
         }
         fs::chmod(&uv_bin, 0o755).await
@@ -1035,10 +1035,6 @@ pub async fn sha256_hex(file: &str) -> Result<String> {
         hash.push(chunk?);
     }
     Ok(hash.digest_hex())
-}
-
-async fn is_file(path: &str) -> bool {
-    fs::stat(path).await.is_ok_and(|info| info.is_file())
 }
 
 /// Whether `path` is a file of `size` bytes.

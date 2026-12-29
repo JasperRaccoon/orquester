@@ -222,7 +222,7 @@ async fn read_file_or_none(path: &str) -> Option<String> {
 async fn find_repository_root(cwd: &str) -> Option<String> {
     let mut current = resolve(&[cwd]);
     loop {
-        if exists(&join(&[&current, ".git"])).await {
+        if fs::exists(&join(&[&current, ".git"])).await {
             return Some(current);
         }
         // Not a repository root; keep walking.
@@ -260,10 +260,6 @@ async fn read_skill_settings(config_dir: Option<&str>, cwd: Option<&str>) -> Ski
         }
     }
     merged
-}
-
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok()
 }
 
 async fn real_path_or_none(path: &str) -> Option<String> {
@@ -367,11 +363,11 @@ async fn plugin_skill_roots(install_path: &str, prefix: &str, declared: Option<&
     let root = |directory: String| ClaudeSkillRoot { directory, scope: SkillScope::Plugin, prefix: Some(prefix.to_owned()) };
     let mut roots = Vec::new();
     let default_directory = join(&[install_path, "skills"]);
-    let has_default_directory = exists(&default_directory).await;
+    let has_default_directory = fs::exists(&default_directory).await;
     if has_default_directory {
         roots.push(root(default_directory));
     }
-    if declared.is_none() && !has_default_directory && exists(&join(&[install_path, "SKILL.md"])).await {
+    if declared.is_none() && !has_default_directory && fs::exists(&join(&[install_path, "SKILL.md"])).await {
         roots.push(root(install_path.to_owned()));
     }
     let canonical_install_path = real_path_or_none(install_path).await;
@@ -441,7 +437,7 @@ async fn discover_plugin_skill_roots(
         };
         let mut install = first;
         for record in &applicable {
-            if exists(&resolve(&[base, record.install_path])).await {
+            if fs::exists(&resolve(&[base, record.install_path])).await {
                 install = record;
                 break;
             }
@@ -519,7 +515,7 @@ async fn collect_skills(roots: &[ClaudeSkillRoot], overrides: &IndexMap<String, 
     for root in roots {
         let own_skill = join(&[&root.directory, "SKILL.md"]);
         // A plugin that is itself one skill: its root `SKILL.md`, named by its directory.
-        let single_skill = root.prefix.is_some() && exists(&own_skill).await;
+        let single_skill = root.prefix.is_some() && fs::exists(&own_skill).await;
         let mut entries = if single_skill {
             vec![basename(&root.directory)]
         } else {

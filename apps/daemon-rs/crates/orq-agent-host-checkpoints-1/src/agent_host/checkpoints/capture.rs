@@ -390,7 +390,7 @@ impl Capture<'_> {
             let git_dir = path::join(&[self.cwd, entry, ".git"]);
             let has_git_dir = match &self.remote_files {
                 Some(files) => files.exists(&git_dir).await.unwrap_or(false),
-                None => fs::stat(&git_dir).await.is_ok(),
+                None => fs::exists(&git_dir).await,
             };
             if !has_git_dir {
                 continue;

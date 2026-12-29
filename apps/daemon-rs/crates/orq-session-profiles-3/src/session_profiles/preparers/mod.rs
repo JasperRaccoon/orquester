@@ -24,10 +24,6 @@ async fn write_new(path: &str, text: &str, mode: i64) -> rt::Result<()> {
     fs::chmod(path, mode).await
 }
 
-async fn exists(path: &str) -> bool {
-    fs::lstat(path).await.is_ok()
-}
-
 /// The profile's hooks in Claude's `settings.hooks` format, which is Grok's hook file's too, grouped by event then matcher.
 fn grouped_hooks(hooks: &[ResolvedHook]) -> ClaudePreparedHooks {
     let mut out = ClaudePreparedHooks::default();

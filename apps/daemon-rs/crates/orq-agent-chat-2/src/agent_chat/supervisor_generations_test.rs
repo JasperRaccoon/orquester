@@ -238,9 +238,6 @@ async fn settle() {
         rt::promise::tick().await;
     }
 }
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok()
-}
 fn entry(generation: i64, role: AgentHostRole) -> AgentHostRegistryEntry {
     AgentHostRegistryEntry { generation, role, retiring_since: None, owned_thread_ids: None, extra: Map::new(), key_order: Default::default() }
 }
@@ -498,7 +495,7 @@ async fn a_replacement_that_never_becomes_ready_is_killed_the_old_host_unretired
     assert_eq!(*h.retires.borrow(), [0]);
     assert_eq!(*h.unretires.borrow(), [0]);
     assert!(!h.has_session(1), "the failed replacement is killed");
-    assert!(!exists(&h.token_path(1)).await);
+    assert!(!fs::exists(&h.token_path(1)).await);
     assert_eq!(h.primary(), Some(0), "the old host serves everything again");
     assert_eq!(h.recorded().await, [(0, AgentHostRole::Primary)]);
     let pending = h.sup().restart_status().pending_restart.expect("the Phase 1 fallback: a restart is pending");
@@ -618,7 +615,7 @@ async fn a_retiring_host_that_owns_nothing_is_stopped_its_files_removed_and_its_
     assert_eq!(*h.stops.borrow(), [0]);
     assert!(!h.has_session(0));
     for path in [socket_path, h.token_path(0), foreign_path] {
-        assert!(!exists(&path).await, "{path}");
+        assert!(!fs::exists(&path).await, "{path}");
     }
     assert_eq!(h.adopted(), pairs(&[(1, "t-busy")]), "its last thread was released, then adopted");
     assert_eq!(h.listed(), [(1, true)]);
@@ -765,7 +762,7 @@ async fn daemon_restart_a_dead_mid_update_host_is_discarded_its_retiring_predece
     h.init().await;
 
     assert_eq!(h.spawn_list(), [(2, Some(ids(&["t-a"])))]);
-    assert!(!exists(&agent_host_foreign_threads_path(&h.dir, 1)).await);
+    assert!(!fs::exists(&agent_host_foreign_threads_path(&h.dir, 1)).await);
     h.cleanup().await;
 }
 

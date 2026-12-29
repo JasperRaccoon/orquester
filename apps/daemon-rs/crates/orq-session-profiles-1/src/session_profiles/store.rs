@@ -506,10 +506,6 @@ async fn dir_has_entries(path: &str) -> bool {
     fs::readdir(path).await.is_ok_and(|names| !names.is_empty())
 }
 
-async fn file_exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok_and(|st| st.is_file())
-}
-
 async fn read_manifest(profile_id: &str, layout: &ProfileLayout) -> rt::Result<SessionProfileManifestFile> {
     let unreadable = |detail: &str| rt::Error::from(errors::unreadable(profile_id, detail));
     let text = read_text_if_exists(&layout.manifest).await.map_err(|error| unreadable(error.message()))?;
@@ -1074,8 +1070,8 @@ impl SessionProfileStore {
         for record in file.items.iter().filter_map(SessionProfileItemEntry::record) {
             let id = &record.id;
             let present = match record.kind() {
-                SessionProfileItemRecordKind::Skill => file_exists(&layout.skill_file(id)).await,
-                SessionProfileItemRecordKind::Command => file_exists(&layout.command_file(id)).await,
+                SessionProfileItemRecordKind::Skill => fs::is_file(&layout.skill_file(id)).await,
+                SessionProfileItemRecordKind::Command => fs::is_file(&layout.command_file(id)).await,
                 SessionProfileItemRecordKind::Plugin => dir_has_entries(&layout.plugin_cache_dir(id)).await,
                 SessionProfileItemRecordKind::Mcp | SessionProfileItemRecordKind::Hook => true,
             };

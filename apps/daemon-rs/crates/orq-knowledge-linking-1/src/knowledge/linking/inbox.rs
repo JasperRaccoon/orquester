@@ -130,7 +130,7 @@ impl InboxFiles for NodeInboxFiles {
         fs::rename(from, to).await
     }
     async fn exists(&self, path: &str) -> Result<bool> {
-        Ok(fs::stat(path).await.is_ok())
+        Ok(fs::exists(path).await)
     }
     async fn mkdir(&self, dir: &str) -> Result<()> {
         fs::mkdir(dir, fs::MkdirOptions::RECURSIVE).await.map(drop)

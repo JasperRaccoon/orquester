@@ -122,6 +122,14 @@ pub async fn access(path: &str, mode: i64) -> Result<()> {
 pub async fn exists(path: &str) -> bool {
     on(path, |p| Ok(sync::exists(p))).await.unwrap_or(false)
 }
+/// `exists` without following a link: true for a dangling one.
+pub async fn lexists(path: &str) -> bool {
+    lstat(path).await.is_ok()
+}
+/// Whether `path` is a regular file, links followed; false for any error.
+pub async fn is_file(path: &str) -> bool {
+    stat(path).await.is_ok_and(|info| info.is_file())
+}
 /// `stat(path)`.
 pub async fn stat(path: &str) -> Result<Stats> {
     on(path, sync::stat).await

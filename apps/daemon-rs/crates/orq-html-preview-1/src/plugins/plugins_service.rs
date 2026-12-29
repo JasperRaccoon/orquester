@@ -810,7 +810,7 @@ impl PluginsService {
         let root = fs::realpath(&workspaces_dir).await.unwrap_or_else(|_| configured.clone());
         let roots = format!("{root}\0{configured}");
         let written = |roots: &String| self.preload_root.borrow().as_ref() == Some(roots);
-        if !written(&roots) && (enabled || is_file(&self.preload_path).await) {
+        if !written(&roots) && (enabled || fs::is_file(&self.preload_path).await) {
             let supported = |engine: &&TsCheckerEngine| self.ts_rust.platform_packages()[**engine].is_some();
             let options = TsRustPreloadOptions {
                 state_path: self.config_file.clone(),
@@ -1109,10 +1109,6 @@ fn added_last(before: &Value, after: Value) -> Value {
 
 fn installed_info(version: PluginInstalledVersion) -> PluginInstalledVersionInfo {
     PluginInstalledVersionInfo { version: version.version, integrity: version.integrity, installed_at: version.installed_at }
-}
-
-async fn is_file(path: &str) -> bool {
-    fs::stat(path).await.is_ok_and(|info| info.is_file())
 }
 
 #[cfg(test)]

@@ -87,7 +87,7 @@ use orq_knowledge_linking_1::knowledge::linking::mykg_files::{
 use orq_knowledge_linking_1::knowledge::store::errors::{KnowledgeError, KnowledgeLogger};
 use orq_root_5::ts_worker::start_ts_worker;
 use rt::date::Date;
-use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file, read_file_to_string, readdir, readdir_types, rm, stat, write_file_with};
+use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions, mkdir, read_file, read_file_to_string, readdir, readdir_types, rm, write_file_with};
 use rt::json::{self, Value};
 use rt::path::{basename, join};
 use rt::{Error, LocalBoxFuture, Result, promise, re, str16};
@@ -132,10 +132,6 @@ fn refused(message: impl AsRef<str>) -> Error {
 const NOT_AN_EXPORT: &str = "it is not a graph exported from Orquester's Knowledge tab.";
 const NEWER_ORQUESTER: &str = "a newer Orquester made it. Update this Orquester, then import it again.";
 const UNNAMED_CONCEPT_GRAPH: &str = "it holds a concept graph its linking state does not name.";
-
-async fn is_file(path: &str) -> bool {
-    stat(path).await.is_ok_and(|found| found.is_file())
-}
 
 /// Writes a file only this user reads.
 async fn write_private(path: &str, content: impl AsRef<[u8]>) -> Result<()> {
@@ -360,7 +356,7 @@ async fn read_state(path: &str) -> Result<KnowledgeLinkingStateRecord> {
 async fn completed_session<'a>(mykg_dir: &str, session: Option<&'a str>) -> Option<&'a str> {
     let session = session.filter(|session| is_mykg_session_name(session))?;
     let paths = mykg_session_paths(mykg_dir, session);
-    (is_file(&paths.nodes).await && is_file(&paths.edges).await).then_some(session)
+    (fs::is_file(&paths.nodes).await && fs::is_file(&paths.edges).await).then_some(session)
 }
 
 /// What an import changes in an entry: its collections' ids, and the link state it found ([`imported_link_state`]).
@@ -767,7 +763,7 @@ async fn check_entries(dir: &str) -> Result<Vec<FileEntry>> {
     for name in names {
         let path = join(&[dir, &name]);
         let id = match entry_id_of(&name) {
-            Some(id) if is_file(&path).await => id,
+            Some(id) if fs::is_file(&path).await => id,
             _ => return Err(refused(format!("\"{ENTRIES_DIR}/{}\" is not an entry.", str16::slice(&name, 0, 80)))),
         };
         match read_file_to_string(&path).await.and_then(|text| parse_entry_file(&text, id)) {
@@ -849,7 +845,7 @@ async fn check_concept_graph<'a>(mykg_dir: &str, session: Option<&'a str>) -> Re
         return Err(refused(UNNAMED_CONCEPT_GRAPH));
     }
     let paths = mykg_session_paths(mykg_dir, session);
-    if !is_file(&paths.nodes).await || !is_file(&paths.edges).await {
+    if !fs::is_file(&paths.nodes).await || !fs::is_file(&paths.edges).await {
         return Err(refused("its concept graph is incomplete (no nodes or no edges)."));
     }
     for name in SESSION_PATH_FILES {

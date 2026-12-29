@@ -38,7 +38,7 @@ pub async fn opencode_home_config_items(home: &str) -> Vec<String> {
     let dir = join(&[home, ".opencode"]);
     let mut out = Vec::new();
     for name in OPENCODE_HOME_CONFIG_FILES {
-        if fs::stat(&join(&[&dir, name])).await.is_ok_and(|st| st.is_file()) {
+        if fs::is_file(&join(&[&dir, name])).await {
             out.push(name.to_owned());
         }
     }

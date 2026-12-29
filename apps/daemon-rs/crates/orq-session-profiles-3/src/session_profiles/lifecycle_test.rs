@@ -238,10 +238,6 @@ fn code(result: rt::Result<SessionProfileReady>) -> String {
     format!("{}: {}", refusal.code, refusal.message)
 }
 
-async fn exists(path: &str) -> bool {
-    fs::stat(path).await.is_ok()
-}
-
 async fn sorted_entries(dir: &str) -> Vec<String> {
     let mut names = fs::readdir(dir).await.unwrap();
     names.sort();
@@ -368,7 +364,7 @@ fn file_state(directory: &str, ready: impl AsyncFn() -> bool + 'static) -> Promi
 
 /// Resolves once `path` is gone.
 fn gone(root: &str, path: String) -> Promise<()> {
-    file_state(root, async move || !exists(&path).await)
+    file_state(root, async move || !fs::exists(&path).await)
 }
 
 fn pointer(prepared_dir: &str) -> String {
@@ -685,8 +681,8 @@ async fn prepares_a_new_profile_and_removes_a_deleted_one_after_its_jobs_settle(
     assert_eq!(codex.call(0).account_key, "acc-1");
     assert_eq!(codex.call(0).account_home, Some(h.appdir.join("accounts/codex/acc-1/home")));
     let root = join(&[&h.root(), &profile.id]);
-    assert!(exists(&join(&[&root, "claude", "shared"])).await);
-    assert!(exists(&join(&[&root, "codex", "acc-1"])).await);
+    assert!(fs::exists(&join(&[&root, "claude", "shared"])).await);
+    assert!(fs::exists(&join(&[&root, "codex", "acc-1"])).await);
 
     // Delete while a re-preparation is in flight: removal waits, nothing is recreated.
     hold.set(true);
@@ -698,7 +694,7 @@ async fn prepares_a_new_profile_and_removes_a_deleted_one_after_its_jobs_settle(
     gate.resolve(());
     h.lifecycle.gc().await;
     removed.await;
-    assert!(!exists(&root).await);
+    assert!(!fs::exists(&root).await);
     assert!(sorted_entries(&h.staging()).await.is_empty());
 }
 
@@ -766,7 +762,7 @@ async fn cleans_up_at_boot_and_re_prepares_stale_dirs() {
     let booted = h.make_with(&[&preparer]);
     booted.start().await.unwrap();
     assert!(sorted_entries(&h.staging()).await.is_empty());
-    assert!(!exists(&join(&[&orphan, "current.json"])).await, "a deleted profile's pointer goes at once");
+    assert!(!fs::exists(&join(&[&orphan, "current.json"])).await, "a deleted profile's pointer goes at once");
     assert_ne!(status_of(&booted, &profile.id, CLAUDE).state, State::NotPrepared);
     claude_ready(&booted, &profile.id).await;
     booted.gc().await;
@@ -893,17 +889,17 @@ async fn keeps_a_leased_old_version_and_removes_it_once_unleased() {
     let v2 = claude_ready(&h.lifecycle, &profile.id).await.prepared_dir;
     h.lifecycle.gc().await;
     // v1 was handed out a moment ago (its launch may not hold a lease yet): kept.
-    assert!(exists(&v1).await);
+    assert!(fs::exists(&v1).await);
 
     time.advance(SESSION_PROFILE_HANDOUT_GRACE_MS + 1);
     leases.add(&v1);
     h.lifecycle.gc().await;
-    assert!(exists(&v1).await, "a leased version survives");
+    assert!(fs::exists(&v1).await, "a leased version survives");
 
     leases.set.borrow_mut().clear();
     h.lifecycle.gc().await;
-    assert!(!exists(&v1).await, "an unleased old version goes");
-    assert!(exists(&v2).await, "the current version is never collected");
+    assert!(!fs::exists(&v1).await, "an unleased old version goes");
+    assert!(fs::exists(&v2).await, "the current version is never collected");
     assert_eq!(versions_of(&dirname(&v2)).await, [v2]);
     assert!(h.logs.any(&format!("removed unused prepared dir {v1}")));
 }
@@ -955,7 +951,7 @@ async fn re_reads_the_leases_for_a_key_reached_after_the_handout_grace() {
     pass.await;
     claude_ready(&h.lifecycle, &profile.id).await;
     h.lifecycle.gc().await;
-    assert!(exists(&v1).await, "the stale snapshot must not remove a dir leased since");
+    assert!(fs::exists(&v1).await, "the stale snapshot must not remove a dir leased since");
 }
 
 /// removes an unleased old version right after publishing
@@ -967,7 +963,7 @@ async fn removes_an_unleased_old_version_right_after_publishing() {
     h.describe(&profile, "x").await;
     let v2 = claude_ready(&h.lifecycle, &profile.id).await.prepared_dir;
     gone(&h.root(), v1.clone()).await;
-    assert!(!exists(&v1).await);
+    assert!(!fs::exists(&v1).await);
     assert_eq!(versions_of(&dirname(&v2)).await, [v2]);
 }
 
@@ -983,7 +979,7 @@ async fn deletes_nothing_when_the_leases_are_unknown() {
     claude_ready(&h.lifecycle, &profile.id).await;
     h.lifecycle.gc().await;
     assert!(leases.calls.get() >= 2);
-    assert!(exists(&v1).await);
+    assert!(fs::exists(&v1).await);
     assert!(h.logs.any("keeping them all: agent host unreachable"));
 
     // A lifecycle without a leases source: even a deleted profile's versions stay.
@@ -994,8 +990,8 @@ async fn deletes_nothing_when_the_leases_are_unknown() {
     h.remove(&other).await;
     gone(&h.root(), pointer(&o1)).await;
     plain.gc().await;
-    assert!(!exists(&pointer(&o1)).await);
-    assert!(exists(&o1).await);
+    assert!(!fs::exists(&pointer(&o1)).await);
+    assert!(fs::exists(&o1).await);
     plain.stop();
 }
 
@@ -1008,7 +1004,7 @@ async fn boot_with_unknown_leases(h: &Harness) -> String {
     h.lifecycle.start().await.unwrap();
     claude_ready(&h.lifecycle, &profile.id).await;
     h.lifecycle.gc().await;
-    assert!(exists(&v1).await, "nothing is known yet: kept");
+    assert!(fs::exists(&v1).await, "nothing is known yet: kept");
     v1
 }
 
@@ -1024,7 +1020,7 @@ async fn collects_again_once_the_leases_become_knowable() {
     let collected = gone(&h.root(), v1.clone());
     leases.available.emit(&());
     collected.await;
-    assert!(!exists(&v1).await, "collected as soon as the leases can be read");
+    assert!(!fs::exists(&v1).await, "collected as soon as the leases can be read");
     h.lifecycle.stop();
 }
 
@@ -1041,7 +1037,7 @@ async fn skips_quietly_while_the_host_is_not_adopted_yet() {
     let collected = gone(&h.root(), v1.clone());
     leases.available.emit(&());
     collected.await;
-    assert!(!exists(&v1).await, "collected once the host is adopted");
+    assert!(!fs::exists(&v1).await, "collected once the host is adopted");
     h.lifecycle.stop();
 }
 
@@ -1059,16 +1055,16 @@ async fn runs_a_slow_periodic_pass() {
     h.remove(&profile).await;
     gone(&h.root(), pointer(&v1)).await;
     h.lifecycle.gc().await;
-    assert!(exists(&v1).await, "leased at the delete");
+    assert!(fs::exists(&v1).await, "leased at the delete");
 
     leases.set.borrow_mut().clear();
     rt::time::advance(SESSION_PROFILE_GC_INTERVAL_MS as u64 - 1).await;
-    assert!(exists(&v1).await, "not before the interval");
+    assert!(fs::exists(&v1).await, "not before the interval");
     let profile_dir = join(&[&h.root(), &profile.id]);
     let collected = gone(&h.root(), profile_dir.clone());
     rt::time::advance(1).await;
     collected.await;
-    assert!(!exists(&profile_dir).await);
+    assert!(!fs::exists(&profile_dir).await);
     h.lifecycle.stop();
 }
 
@@ -1087,12 +1083,12 @@ async fn on_delete_removes_pointers_and_unleased_versions() {
 
     h.remove(&profile).await;
     let pointers = [pointer(&one), pointer(&two)];
-    file_state(&h.root(), async move || !exists(&pointers[0]).await && !exists(&pointers[1]).await).await;
+    file_state(&h.root(), async move || !fs::exists(&pointers[0]).await && !fs::exists(&pointers[1]).await).await;
     h.lifecycle.gc().await;
     assert!(code(launch(&h.lifecycle, &profile.id, CODEX, Some("acc-1")).await).starts_with("PROFILE_NOT_FOUND"));
-    assert!(!exists(&pointer(&one)).await);
-    assert!(exists(&one).await, "the leased version survives the delete");
-    assert!(!exists(&dirname(&two)).await, "the unleased key is gone");
+    assert!(!fs::exists(&pointer(&one)).await);
+    assert!(fs::exists(&one).await, "the leased version survives the delete");
+    assert!(!fs::exists(&dirname(&two)).await, "the unleased key is gone");
 
     leases.set.borrow_mut().clear();
     h.lifecycle.gc().await;

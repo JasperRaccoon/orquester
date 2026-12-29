@@ -226,10 +226,6 @@ async fn ensure_box_dir(connection: &dyn BoxConnection, path: &str) -> Result<()
     connection.request(box_methods::FsMkdir, BoxFsMkdirParams { path: path.to_owned(), recursive: Some(true), mode: Some(0o700) }, within()).await
 }
 
-async fn is_file(path: &str) -> bool {
-    fs::stat(path).await.is_ok_and(|info| info.is_file())
-}
-
 async fn remove(path: &str) -> Result<()> {
     fs::rm(path, RmOptions::new().force(true)).await
 }
@@ -754,7 +750,7 @@ impl AgentSsh {
         let tag = AgentSshKeyTag { thread_id: want.thread_id.clone(), box_id: box_id.to_owned() };
         let key_path = self.key_path(want.thread_id.as_deref(), &alias);
         let public_path = format!("{key_path}.pub");
-        if !is_file(&key_path).await || !is_file(&public_path).await {
+        if !fs::is_file(&key_path).await || !fs::is_file(&public_path).await {
             self.generate_key(&key_path, &agent_ssh_key_comment(&tag)?).await?;
         }
         let record = Rc::new(Alias {
@@ -1179,7 +1175,7 @@ impl AgentSsh {
             let key_path = self.key_path(thread_id.as_deref(), &parsed.alias);
             let public_key = normalize_host_key(&fs::read_file_to_string(&format!("{key_path}.pub")).await.unwrap_or_default());
             let key = key_of(&box_id, thread_id.as_deref());
-            if self.aliases.borrow().contains_key(&key) || public_key.is_none() || !is_file(&key_path).await {
+            if self.aliases.borrow().contains_key(&key) || public_key.is_none() || !fs::is_file(&key_path).await {
                 // A config without its key (or a second one for the same chat and box) is of no use.
                 remove(&path).await?;
                 continue;

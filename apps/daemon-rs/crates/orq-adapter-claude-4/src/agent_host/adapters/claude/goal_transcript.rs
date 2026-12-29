@@ -35,10 +35,6 @@ fn claude_project_dir_name(path: &str) -> String {
     path.encode_utf16().map(|unit| u8::try_from(unit).ok().filter(u8::is_ascii_alphanumeric).map_or('-', char::from)).collect()
 }
 
-async fn is_file(path: &str) -> bool {
-    fs::stat(path).await.is_ok_and(|stats| stats.is_file())
-}
-
 /// [`locate_claude_transcript`]'s argument, and `stopped_subagents.rs`'s.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LocateClaudeTranscriptInput {
@@ -65,7 +61,7 @@ pub async fn locate_claude_transcript(input: &LocateClaudeTranscriptInput) -> Op
     for name in names {
         if name.len() <= CLAUDE_PROJECT_DIR_NAME_MAX {
             let candidate = path::join(&[&projects_dir, &name, &file_name]);
-            if is_file(&candidate).await {
+            if fs::is_file(&candidate).await {
                 return Some(candidate);
             }
             continue;
@@ -76,7 +72,7 @@ pub async fn locate_claude_transcript(input: &LocateClaudeTranscriptInput) -> Op
         let prefix = format!("{}-", &name[..CLAUDE_PROJECT_DIR_NAME_MAX]);
         for entry in entries.iter().flatten().filter(|entry| entry.starts_with(&prefix)) {
             let candidate = path::join(&[&projects_dir, entry, &file_name]);
-            if is_file(&candidate).await {
+            if fs::is_file(&candidate).await {
                 return Some(candidate);
             }
         }

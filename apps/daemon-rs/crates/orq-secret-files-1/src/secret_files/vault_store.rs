@@ -475,7 +475,7 @@ impl SecretVaultStore {
     async fn quarantine(&self, detail: &str) {
         let stamp = (self.now)().to_json().unwrap_or_default().replace([':', '.'], "-");
         let mut aside = path::join(&[&self.dir, &format!("{}{stamp}", moved_aside_prefix())]);
-        if fs::stat(&aside).await.is_ok() {
+        if fs::exists(&aside).await {
             aside = format!("{aside}-{}", str16::slice(&crypto::random_uuid(), 0, 8));
         }
         if let Err(error) = fs::rename(&self.index_file, &aside).await {
