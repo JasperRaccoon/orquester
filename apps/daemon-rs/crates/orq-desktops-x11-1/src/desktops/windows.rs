@@ -16,7 +16,7 @@ use futures::try_join;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{DesktopRect, DesktopSize, DesktopWindow, DesktopWindowAction};
 use rt::buffer::{to_latin1, to_utf8};
-use rt::events::Emitter;
+use rt::events::{Emitter, Subscription};
 use rt::stream::Duplex;
 use rt::time::{Timer, now_ms, set_timeout};
 use rt::{Deferred, Error, ErrorClass, LocalBoxFuture, Promise, Result, json, num, str16};
@@ -514,18 +514,25 @@ impl DesktopWindowTracker {
     /// its own when it begins, so this asks again until there is an answer: `_NET_REQUEST_FRAME_EXTENTS`, for a window that is never mapped.
     pub async fn window_manager(&self) -> Result<()> {
         const ASK_AGAIN_MS: i64 = 25;
+        /// Off when dropped: the caller's bound drops this future while it waits.
+        struct Listening(Subscription);
+        impl Drop for Listening {
+            fn drop(&mut self) {
+                self.0.off();
+            }
+        }
         let Some(session) = self.session.borrow().clone() else { return Ok(()) };
         let conn = &session.conn;
         let (ask, extents) = (conn.intern_atom("_NET_REQUEST_FRAME_EXTENTS").await?, conn.intern_atom("_NET_FRAME_EXTENTS").await?);
         let window = conn.allocate_id()?;
         let answered = Deferred::new();
         let (set, closed) = (answered.clone(), answered.clone());
-        let on_event = conn.events.event.on(move |event| {
+        let _on_event = Listening(conn.events.event.on(move |event| {
             if matches!(event, XEvent::PropertyNotify(event) if (event.window, event.atom) == (window, extents)) {
                 set.resolve(());
             }
-        });
-        let on_close = conn.events.close.on(move |_| _ = closed.resolve(()));
+        }));
+        let _on_close = Listening(conn.events.close.on(move |_| _ = closed.resolve(())));
         let values = CreateWindowValues { event_mask: Some(event_mask::PROPERTY_CHANGE), ..Default::default() };
         let rect = DesktopRect { x: -1, y: -1, width: 1, height: 1 };
         conn.request_void(encode_create_window(window, conn.root(), &rect, window_class::INPUT_ONLY, &values)?).await?;
@@ -536,8 +543,6 @@ impl DesktopWindowTracker {
                 break;
             }
         }
-        on_event.off();
-        on_close.off();
         Ok(())
     }
 
