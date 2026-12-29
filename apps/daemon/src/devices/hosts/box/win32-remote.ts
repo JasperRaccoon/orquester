@@ -781,14 +781,14 @@ export function whpxProblem(probe: WindowsAndroidProbe, machine: string): Machin
 
 /**
  * The owner's Windows machine's problems for devices: WHPX ({@link whpxProblem}), and no desktop
- * session — the box lacks the desktop-session helper, so `-gpu host` can't run — unless the
- * golden snapshot already renders on the GPU from the service session (`angle_indirect`).
+ * session — the box lacks the desktop-session helper, or nobody is signed in, so `-gpu host` can't
+ * run — unless the golden snapshot already renders on the GPU from the service session (`angle_indirect`).
  */
 export function windowsProbeProblems(probe: WindowsAndroidProbe, input: { machine: string; desktopSession: boolean; goldenGpu: string | null }): MachineProblem[] {
   const problems: MachineProblem[] = [];
   const whpx = whpxProblem(probe, input.machine);
   if (whpx) problems.push(whpx);
-  if (!input.desktopSession && input.goldenGpu !== WINDOWS_ANGLE_GPU_MODE) {
+  if ((!input.desktopSession || !probe.consoleUser) && input.goldenGpu !== WINDOWS_ANGLE_GPU_MODE) {
     const machine = input.machine;
     problems.push(
       probe.consoleUser

@@ -914,12 +914,12 @@ pub struct WindowsProblemsInput {
 }
 
 /// The owner's Windows machine's problems for devices: WHPX ([`whpx_problem`]), and no desktop session (the box lacks the
-/// desktop-session helper, so `-gpu host` can't run) unless the golden snapshot already renders on the GPU from the service session
+/// desktop-session helper, or nobody is signed in, so `-gpu host` can't run) unless the golden snapshot already renders on the GPU from the service session
 /// (`angle_indirect`).
 pub fn windows_probe_problems(probe: &WindowsAndroidProbe, input: &WindowsProblemsInput) -> Vec<MachineProblem> {
     let machine = &input.machine;
     let mut problems = Vec::from_iter(whpx_problem(probe, machine));
-    if input.desktop_session || input.golden_gpu.as_deref() == Some(WINDOWS_ANGLE_GPU_MODE.as_str()) {
+    if (input.desktop_session && probe.console_user.is_some()) || input.golden_gpu.as_deref() == Some(WINDOWS_ANGLE_GPU_MODE.as_str()) {
         return problems;
     }
     let (message, fix) = if probe.console_user.is_some() {

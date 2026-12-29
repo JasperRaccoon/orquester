@@ -74,6 +74,8 @@ describe("Windows probe", () => {
     assert.match(signedIn[0]!.fix!, /Sign out of minipc and back in/);
     const nobody = windowsProbeProblems({ ...miniPc(), consoleUser: null }, { machine: "minipc", desktopSession: false, goldenGpu: null });
     assert.match(nobody[0]!.fix!, /automatic sign-in for user on minipc: run Sysinternals Autologon/);
+    // The helper is installed, but no session runs it.
+    assert.deepEqual(windowsProbeProblems({ ...miniPc(), consoleUser: null }, { machine: "minipc", desktopSession: true, goldenGpu: null }), nobody);
     assert.deepEqual(windowsProbeProblems(miniPc(), { machine: "minipc", desktopSession: false, goldenGpu: "angle_indirect" }), []);
     // A `-gpu host` snapshot is no use without the session: its leases boot cold in another mode.
     assert.equal(windowsProbeProblems(miniPc(), { machine: "minipc", desktopSession: false, goldenGpu: "host" })[0]?.code, "no-desktop-session");

@@ -70,6 +70,8 @@ fn names_a_missing_desktop_session_with_its_fix() {
     assert!(signed_in[0].fix.as_ref().unwrap().contains("Sign out of minipc and back in"));
     let nobody = problems(&WindowsAndroidProbe { console_user: None, ..mini_pc() }, false, None);
     assert!(nobody[0].fix.as_ref().unwrap().contains("automatic sign-in for user on minipc: run Sysinternals Autologon"));
+    // The helper is installed, but no session runs it.
+    assert_eq!(problems(&WindowsAndroidProbe { console_user: None, ..mini_pc() }, true, None), nobody);
     assert_eq!(problems(&mini_pc(), false, Some("angle_indirect")), []);
     // A `-gpu host` snapshot is no use without the session: its leases boot cold in another mode.
     assert_eq!(problems(&mini_pc(), false, Some("host"))[0].code, MachineProblemCode::NoDesktopSession);
