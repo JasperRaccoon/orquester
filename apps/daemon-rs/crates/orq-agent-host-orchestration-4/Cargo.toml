@@ -24,5 +24,8 @@ orq-api-5.workspace = true
 orq-api-agent-chat-13.workspace = true
 orq-config-3.workspace = true
 
+[dev-dependencies]
+async-trait.workspace = true
+
 [lints]
 workspace = true
