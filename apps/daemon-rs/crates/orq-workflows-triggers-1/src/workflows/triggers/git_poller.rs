@@ -24,7 +24,7 @@ use orq_api_5::api_pkg::{GitTriggerPullRequest, WorkflowNodeType, WorkflowRunSki
 use orq_config_3::config_pkg::{GitRepoRef, GitTriggerCursor, GitTriggerEvent, TriggerGitConfig, WorkflowEtag, WorkflowStateFile};
 use orq_mcp_7::workflows::triggers::git_events::{
     DetectedEvent, Detection, MAX_FIRES_PER_POLL, RepoInfo, detect_pull_requests, detect_push, detect_releases, detect_tags, event_key_of,
-    push_fired, same_sha,
+    push_fired, rebaselined_seen, same_sha,
 };
 use orq_providers_1::providers::types::{ConditionalListOptions, ConditionalPage, MAX_RETRY_AFTER_MS, PullRequestInfo, ReleaseInfo};
 use orq_root_3::workflows::git_remote::{
@@ -129,7 +129,6 @@ pub struct GitPollerDeps {
 /// A git trigger, for the rail.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GitTriggerState {
-    pub repo: Option<RepoInfo>,
     pub baselined: bool,
     pub last_poll_at: Option<String>,
     pub last_error: Option<String>,
@@ -273,6 +272,7 @@ fn fresh_cursor(entry: &TriggerEntry, previous: Option<&GitTriggerCursor>) -> Gi
     GitTriggerCursor {
         repo_key: entry.poller_key.clone(),
         event_key: entry.event_key.clone(),
+        seen: previous.map(|previous| rebaselined_seen(&previous.seen)).unwrap_or_default(),
         // Dedup keys outlive a re-baseline: a key already fired is never fired again.
         fired: previous.map(|previous| previous.fired.clone()).unwrap_or_default(),
         ..Default::default()
@@ -289,8 +289,6 @@ pub struct GitPoller {
     pollers: RefCell<IndexMap<String, Rc<RepoPoller>>>,
     /// Trigger key → why its repository could not be resolved.
     unresolved: RefCell<IndexMap<String, String>>,
-    /// Trigger key → the repo it watches (for `trigger_state`).
-    repo_of_trigger: RefCell<IndexMap<String, RepoInfo>>,
     /// Read-only view of the state, set at the start and in every update made here.
     view: RefCell<Rc<WorkflowStateFile>>,
     chain: RefCell<Promise<()>>,
@@ -308,7 +306,6 @@ pub fn create_git_poller(deps: GitPollerDeps) -> Rc<GitPoller> {
         deps,
         pollers: RefCell::default(),
         unresolved: RefCell::default(),
-        repo_of_trigger: RefCell::default(),
         view: RefCell::new(view),
         chain: RefCell::new(Promise::resolved(())),
         inflight: RefCell::default(),
@@ -377,7 +374,6 @@ impl GitPoller {
             return None;
         }
         Some(GitTriggerState {
-            repo: self.repo_of_trigger.borrow().get(&key).cloned(),
             baselined: cursor.is_some_and(|cursor| cursor.baselined),
             last_poll_at: cursor.and_then(|cursor| cursor.last_poll_at.clone()),
             last_error: problem.or_else(|| cursor?.last_error.clone()),
@@ -461,7 +457,6 @@ impl GitPoller {
         let mut entries: Vec<Rc<TriggerEntry>> = Vec::new();
         let mut wanted: IndexMap<String, Group> = IndexMap::new();
         let mut unresolved = IndexMap::new();
-        let mut repo_of_trigger = IndexMap::new();
         for ((EnabledTrigger { workflow, node }, TriggerGitConfig { repo, event, .. }), target) in live.into_iter().zip(resolved) {
             let key = git_cursor_key(&workflow.id, &node.id);
             live_keys.insert(key.clone());
@@ -480,7 +475,7 @@ impl GitPoller {
             };
             let poller_key = format!("{repo_key}|{}", target.account_id.as_deref().unwrap_or("anonymous"));
             let entry = Rc::new(TriggerEntry {
-                key: key.clone(),
+                key,
                 workflow_id: workflow.id.clone(),
                 node_id: node.id.clone(),
                 event_key: event_key_of(&event),
@@ -489,12 +484,10 @@ impl GitPoller {
                 poller_key: poller_key.clone(),
             });
             entries.push(entry.clone());
-            repo_of_trigger.insert(key, RepoInfo { name: repo_display_name(&url), url: url.clone(), ..Default::default() });
             let group = wanted.entry(poller_key).or_insert_with(|| Group { url, account_id: target.account_id, entries: Vec::new() });
             group.entries.push(entry);
         }
         self.unresolved.replace(unresolved);
-        self.repo_of_trigger.replace(repo_of_trigger);
 
         // Cursors: fresh for new / re-pointed / re-filtered triggers; pruned for gone ones (an unresolved trigger keeps its cursor: a
         // transient failure must not cost its baseline).

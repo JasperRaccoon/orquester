@@ -34,6 +34,7 @@ import {
   eventKeyOf,
   MAX_FIRES_PER_POLL,
   pushFired,
+  rebaselinedSeen,
   type RepoInfo,
   sameSha
 } from "./git-events.ts";
@@ -73,7 +74,6 @@ export interface GitPollerDeps {
 }
 
 export interface GitTriggerState {
-  repo: RepoInfo | null;
   baselined: boolean;
   lastPollAt: string | null;
   lastError: string | null;
@@ -180,7 +180,7 @@ function freshCursor(pollerKey: string, eventKey: string, previous?: GitTriggerC
     repoKey: pollerKey,
     eventKey,
     baselined: false,
-    seen: {},
+    seen: rebaselinedSeen(previous?.seen ?? {}),
     // Dedup keys outlive a re-baseline: a key already fired is never fired again.
     fired: previous?.fired ?? [],
     lastPollAt: null,
@@ -195,8 +195,6 @@ export function createGitPoller(deps: GitPollerDeps): GitPoller {
   const pollers = new Map<string, RepoPoller>();
   /** Trigger key → why its repository could not be resolved. */
   const unresolved = new Map<string, string>();
-  /** Trigger key → the repo it watches (for triggerState). */
-  const repoOfTrigger = new Map<string, RepoInfo>();
   /** Read-only view of the state (the store's own object, set in every update made here). */
   let view: WorkflowStateFile = state.get();
   let chain: Promise<void> = Promise.resolve();
@@ -248,7 +246,6 @@ export function createGitPoller(deps: GitPollerDeps): GitPoller {
     const entries: TriggerEntry[] = [];
     const wanted = new Map<string, { url: string; accountId: string | null; entries: TriggerEntry[] }>();
     unresolved.clear();
-    repoOfTrigger.clear();
     live.forEach(({ workflow, node }, index) => {
       const key = gitCursorKey(workflow.id, node.id);
       liveKeys.add(key);
@@ -280,7 +277,6 @@ export function createGitPoller(deps: GitPollerDeps): GitPoller {
         channel: channelOf(event)
       };
       entries.push(entry);
-      repoOfTrigger.set(key, { url, name: repoDisplayName(url) });
       const group = wanted.get(pollerKey) ?? { url, accountId: target.accountId, entries: [] };
       group.entries.push(entry);
       wanted.set(pollerKey, group);
@@ -664,7 +660,6 @@ export function createGitPoller(deps: GitPollerDeps): GitPoller {
       const problem = unresolved.get(key);
       if (!cursor && problem === undefined) return null;
       return {
-        repo: repoOfTrigger.get(key) ?? null,
         baselined: cursor?.baselined ?? false,
         lastPollAt: cursor?.lastPollAt ?? null,
         lastError: problem ?? cursor?.lastError ?? null,

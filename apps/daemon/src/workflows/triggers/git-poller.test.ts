@@ -6,7 +6,7 @@ after(() => mock.restoreAll());
 import type { GitTriggerPayload } from "@orquester/api";
 import type { LsRemoteResult } from "../git-remote/index.ts";
 import { GitRemoteError, type ConditionalListOptions, type PullRequestInfo, type ReleaseInfo } from "../../providers/types.ts";
-import { ManualClock } from "../testing/manual-trigger-clock.ts";
+import { ManualClock } from "../testing/fakes.ts";
 import { createGitPoller, type GitRemoteReader } from "./git-poller.ts";
 import type { ResolveRepo } from "./repo-resolve.ts";
 import { advance, fakeHost, memoryState, node, silentLogger, workflow } from "./test-support.ts";
@@ -106,7 +106,6 @@ test("push: the first poll only baselines; a later push fires once with previous
   await run(60 * S);
   assert.equal(host.fired.length, 1, "an unchanged head fires nothing");
   assert.deepEqual(poller.triggerState("wf", "g"), {
-    repo: { url: URL, name: "acme/app" },
     baselined: true,
     lastPollAt: "2026-09-28T10:02:05.000Z",
     lastError: null,
@@ -135,7 +134,26 @@ test("push: branch globs; a new matching branch fires with no previousSha; delet
   delete remote.heads["release/2.0"];
   await run(60 * S);
   assert.equal(host.fired.length, 2, "a deletion fires nothing");
-  assert.deepEqual(Object.keys(state.get().git["wf:g"]!.seen), ["refs/heads/release/1.0"]);
+  assert.deepEqual(state.get().git["wf:g"]!.seen, { "@moves": "2", "refs/heads/release/1.0": sha("2") });
+  poller.stop();
+});
+
+test("push: a move made before fires again, also after a changed filter", async () => {
+  const { host, remote, poller, run } = setup([workflow("wf", [gitTrigger("g", { kind: "push", branches: ["main"] })])]);
+  await poller.start();
+  await run(5 * S);
+  for (const head of ["b", "a", "b", "a"]) {
+    remote.heads.main = sha(head);
+    await run(60 * S);
+  }
+  const moves = [[sha("a"), sha("b")], [sha("b"), sha("a")], [sha("a"), sha("b")], [sha("b"), sha("a")]];
+  assert.deepEqual(payloads(host).map((p) => [p.previousSha, p.sha]), moves);
+
+  host.put(workflow("wf", [gitTrigger("g", { kind: "push", branches: ["main", "dev"] })]));
+  await run(10 * S);
+  remote.heads.main = sha("b");
+  await run(60 * S);
+  assert.deepEqual(payloads(host).map((p) => [p.previousSha, p.sha]), [...moves, [sha("a"), sha("b")]]);
   poller.stop();
 });
 
@@ -515,7 +533,7 @@ test("stop() mid-poll commits and fires nothing", async () => {
     await gate;
     return original(...args);
   };
-  clock.advance(60 * S);
+  clock.advanceSync(60 * S);
   poller.stop();
   release();
   await poller.idle();
