@@ -23,14 +23,14 @@ use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::{
 };
 use orq_api_5::api_pkg::{BoxChannelKind, BoxChannelSpec};
 use orq_boxes_1::boxes::contracts::{BoxChannelHandler, BoxHub};
-use rt::fetch::{FetchFn, RequestInit};
+use rt::fetch::RequestInit;
 use rt::http::HttpHeaders;
 use rt::json::{Map, Value};
 use rt::process::{ChildProcess, SIGKILL, SIGTERM, SpawnOptions};
 use rt::stream::Duplex;
 use rt::time::set_timeout;
 use rt::url::Url;
-use rt::{Env, Result};
+use rt::Result;
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -63,31 +63,23 @@ fn log(level: &Option<McpBridgeLog>, message: &str, detail: Value) {
 pub type McpBridgeSpawn = Rc<dyn Fn(&str, &[String], SpawnOptions) -> Result<ChildProcess>>;
 
 /// What the bridges use: [`Self::new`], then the optional fields.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct McpBridgeDeps {
     /// `<appdir>`: where the registry lives.
     pub appdir: String,
     /// The environment a bridged stdio server starts from (its own env goes on top): the session PATH and HOME a terminal gets.
-    /// Default: PATH, HOME, USER, LANG and TMPDIR of this process.
-    pub base_env: Option<Rc<dyn Fn() -> IndexMap<String, String>>>,
+    pub base_env: Rc<dyn Fn() -> IndexMap<String, String>>,
     pub logger: McpBridgeLogger,
     /// Tests. Default `rt::process::spawn`.
     pub spawn: Option<McpBridgeSpawn>,
-    /// Tests: the HTTP transport's fetch.
-    pub fetch: Option<FetchFn>,
     /// Default [`MCP_BRIDGE_MAX_CHANNELS_PER_BOX`].
     pub max_channels_per_box: Option<usize>,
 }
 impl McpBridgeDeps {
-    /// The defaults over `appdir`.
-    pub fn new(appdir: impl Into<String>) -> Self {
-        Self { appdir: appdir.into(), ..Default::default() }
+    /// The required ones; the rest left to their defaults.
+    pub fn new(appdir: impl Into<String>, base_env: Rc<dyn Fn() -> IndexMap<String, String>>) -> Self {
+        Self { appdir: appdir.into(), base_env, logger: McpBridgeLogger::default(), spawn: None, max_channels_per_box: None }
     }
-}
-
-fn default_base_env() -> Env {
-    let keys = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SHELL"];
-    keys.iter().filter_map(|key| Some(((*key).to_owned(), rt::env::get(key)?))).collect()
 }
 
 /// Register the `mcp-bridge` channel handler on the hub.
@@ -95,8 +87,7 @@ pub fn register_mcp_bridge(hub: &dyn BoxHub, deps: McpBridgeDeps) {
     hub.handle_channel(BoxChannelKind::McpBridge, mcp_bridge_channel_handler(deps));
 }
 
-/// The handler itself (public for tests and for a hub that registers handlers its own way).
-pub fn mcp_bridge_channel_handler(deps: McpBridgeDeps) -> BoxChannelHandler {
+fn mcp_bridge_channel_handler(deps: McpBridgeDeps) -> BoxChannelHandler {
     let max = deps.max_channels_per_box.unwrap_or(MCP_BRIDGE_MAX_CHANNELS_PER_BOX);
     // Box id → its open bridge channels, counted from the open (before any lookup or spawn).
     let open: Rc<RefCell<HashMap<String, usize>>> = Rc::default();
@@ -132,6 +123,8 @@ pub fn mcp_bridge_channel_handler(deps: McpBridgeDeps) -> BoxChannelHandler {
         if stream.destroyed() {
             release();
         }
+        // A box may close a channel with an error at any time; `close` follows it and does the work.
+        stream.on_error(|_| {});
         let deps = deps.clone();
         rt::spawn(async move {
             let Some(entry) = read_mcp_bridge_entry(&deps.appdir, &box_id, &server_id).await else {
@@ -139,6 +132,10 @@ pub fn mcp_bridge_channel_handler(deps: McpBridgeDeps) -> BoxChannelHandler {
                 stream.destroy();
                 return;
             };
+            // Closed during the lookup: its `close` will not come again to stop a server started for it.
+            if stream.destroyed() {
+                return;
+            }
             let bridged = match &entry.target {
                 McpBridgeTarget::Stdio(target) => {
                     bridge_stdio(&entry, target, &stream, &deps);
@@ -158,7 +155,7 @@ pub fn mcp_bridge_channel_handler(deps: McpBridgeDeps) -> BoxChannelHandler {
 
 /// Run the stdio server here and pipe it to the channel; either side ending ends the other.
 fn bridge_stdio(entry: &McpBridgeEntry, target: &McpBridgeStdioTarget, stream: &Duplex, deps: &McpBridgeDeps) {
-    let mut env = deps.base_env.as_ref().map_or_else(default_base_env, |base_env| base_env());
+    let mut env = (deps.base_env)();
     env.extend(target.env.clone());
     let options = SpawnOptions { cwd: target.cwd.clone().or_else(|| env.get("HOME").cloned()), env: Some(env), ..Default::default() };
     let spawned = match &deps.spawn {
@@ -195,11 +192,15 @@ fn bridge_stdio(entry: &McpBridgeEntry, target: &McpBridgeStdioTarget, stream: &
             stream.destroy();
         }
     });
-    let (weak, info, ended) = (stream.downgrade(), deps.logger.info.clone(), exited.clone());
+    let (info, ended) = (deps.logger.info.clone(), exited.clone());
     child.on_exit(move |code, signal| {
         ended.set(true);
         let detail = json!({ "code": code, "signal": signal.map(|signal| signal.name()), "stderrLines": stderr_lines.get() });
         log(&info, "boxes: a bridged MCP server exited", detail_with(detail));
+    });
+    // Not on `exit`: output the channel has not taken yet is still to come then.
+    let weak = stream.downgrade();
+    child.on_close(move |_, _| {
         if let Some(stream) = weak.upgrade() {
             stream.end();
         }
@@ -211,7 +212,7 @@ fn bridge_stdio(entry: &McpBridgeEntry, target: &McpBridgeStdioTarget, stream: &
         stdin.on_error(|_| {});
         stream.pipe(stdin);
     }
-    let stop = Rc::new(move || {
+    stream.once_close(move || {
         if exited.get() {
             return;
         }
@@ -224,9 +225,6 @@ fn bridge_stdio(entry: &McpBridgeEntry, target: &McpBridgeStdioTarget, stream: &
         })
         .unref();
     });
-    let on_error = stop.clone();
-    stream.once_close(move || stop());
-    stream.once_error(move |_| on_error());
 }
 
 /// Relay newline-delimited JSON-RPC between the channel and an HTTP MCP server reached from here.
@@ -234,11 +232,10 @@ async fn bridge_http(entry: &McpBridgeEntry, target: &McpBridgeHttpTarget, strea
     let headers: HttpHeaders = target.headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
     let request_init = RequestInit { headers: headers.into(), ..Default::default() };
     let url = Url::parse(&target.url)?;
-    let fetch = deps.fetch.clone();
     let transport: Rc<dyn Transport> = match target.transport {
-        McpBridgeHttpTransport::Sse => SSEClientTransport::new(url, SSEClientTransportOptions { request_init, fetch }),
+        McpBridgeHttpTransport::Sse => SSEClientTransport::new(url, SSEClientTransportOptions { request_init, ..Default::default() }),
         McpBridgeHttpTransport::Http => {
-            StreamableHTTPClientTransport::new(url, StreamableHTTPClientTransportOptions { request_init, fetch, ..Default::default() })
+            StreamableHTTPClientTransport::new(url, StreamableHTTPClientTransportOptions { request_init, ..Default::default() })
         }
     };
     let closed = Rc::new(Cell::new(false));
@@ -275,6 +272,8 @@ async fn bridge_http(entry: &McpBridgeEntry, target: &McpBridgeHttpTarget, strea
     transport.callbacks().set_onerror(move |error| warn("boxes: a bridged HTTP MCP server failed a request", error.message()));
     let on_close = close.clone();
     transport.callbacks().set_onclose(move || on_close());
+    let on_close = close.clone();
+    stream.once_close(move || on_close());
     transport.start().await?;
 
     let buffer = ReadBuffer::new();
@@ -301,10 +300,7 @@ async fn bridge_http(entry: &McpBridgeEntry, target: &McpBridgeHttpTarget, strea
             .detach();
         }
     });
-    let (on_end, on_error) = (close.clone(), close.clone());
-    stream.once_end(move || on_end());
-    stream.once_close(move || close());
-    stream.once_error(move |_| on_error());
+    stream.once_end(move || close());
     Ok(())
 }
 

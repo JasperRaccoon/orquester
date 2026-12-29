@@ -7,6 +7,7 @@ use orq_config_3::config_pkg::StoredBox;
 use rt::Deferred;
 use rt::http;
 use rt::process::node_path;
+use rt::stream::DuplexOptions;
 use rt::testing::{TempDir, temp_dir};
 use std::collections::VecDeque;
 
@@ -94,8 +95,8 @@ fn entry(box_id: &str, name: &str, target: McpBridgeTarget) -> McpBridgeEntry {
         created_at: "2026-10-20T00:00:00.000Z".into(),
     }
 }
-fn path_only() -> Option<Rc<dyn Fn() -> IndexMap<String, String>>> {
-    Some(Rc::new(|| IndexMap::from([("PATH".to_owned(), rt::env::get("PATH").unwrap_or_default())])))
+fn path_only() -> IndexMap<String, String> {
+    IndexMap::from([("PATH".to_owned(), rt::env::get("PATH").unwrap_or_default())])
 }
 /// Opens a bridge of `box_id` on `link` through the handler registered on a hub.
 fn bridges(deps: McpBridgeDeps) -> impl Fn(&str, &Channel) + Clone {
@@ -105,7 +106,7 @@ fn bridges(deps: McpBridgeDeps) -> impl Fn(&str, &Channel) + Clone {
     move |box_id, link| handler(context(box_id), BoxChannelSpec::McpBridge { server_id: SERVER_ID.into() }, link.stream.clone()).unwrap()
 }
 fn deps(appdir: &TempDir) -> McpBridgeDeps {
-    McpBridgeDeps::new(appdir.path())
+    McpBridgeDeps::new(appdir.path(), Rc::new(path_only))
 }
 
 /// "a bridged stdio server runs on the host with its own env, piped to the box, and dies with the channel"
@@ -127,7 +128,7 @@ async fn a_bridged_stdio_server_runs_on_the_host_with_its_own_env() {
             server_exit.resolve(detail.clone());
         }
     });
-    let open = bridges(McpBridgeDeps { base_env: path_only(), logger: McpBridgeLogger { info: Some(info), warn: None }, ..deps(&appdir) });
+    let open = bridges(McpBridgeDeps { logger: McpBridgeLogger { info: Some(info), warn: None }, ..deps(&appdir) });
     let link = channel();
     open("box-1", &link);
     link.send(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
@@ -161,6 +162,61 @@ async fn an_id_the_boxs_directory_does_not_hold_is_refused() {
     open("box-1", &own);
     own.closed.await;
     assert_eq!(starts.get(), 1, "the stored entry is usable by its own box");
+}
+
+/// "a channel the box closes with an error during the lookup starts nothing"
+#[rt::test]
+async fn a_channel_closed_with_an_error_during_the_lookup_starts_nothing() {
+    let appdir = temp_dir("mcp-bridge-");
+    write_mcp_bridge_entry(appdir.path(), &entry("box-1", "fake", stdio(&[], &[]))).await.unwrap();
+    let starts = Rc::new(Cell::new(0));
+    let started = starts.clone();
+    let spawn: McpBridgeSpawn = Rc::new(move |_, _, _| {
+        started.set(started.get() + 1);
+        Err(rt::Error::new("test spawn"))
+    });
+    let open = bridges(McpBridgeDeps { spawn: Some(spawn), ..deps(&appdir) });
+    let gone = channel();
+    open("box-1", &gone);
+    gone.stream.destroy_with(rt::Error::new("reset by the box"));
+    gone.closed.await;
+    // A later channel's lookup ends after the first one's.
+    let next = channel();
+    open("box-1", &next);
+    next.closed.await;
+    assert_eq!(starts.get(), 1);
+}
+
+/// "what a stdio server wrote before it exited reaches a box that reads slowly"
+#[rt::test]
+async fn what_a_server_wrote_before_it_exited_reaches_a_slow_box() {
+    let appdir = temp_dir("mcp-bridge-");
+    let target = stdio(&["-e", "process.stdout.write('x'.repeat(100000))"], &[]);
+    write_mcp_bridge_entry(appdir.path(), &entry("box-1", "fake", target)).await.unwrap();
+    let server_exit = Deferred::new();
+    let exited = server_exit.clone();
+    let info: McpBridgeLog = Rc::new(move |message, _| {
+        if message.contains("exited") {
+            exited.resolve(());
+        }
+    });
+    let hub = HandlerHub::default();
+    register_mcp_bridge(&hub, McpBridgeDeps { logger: McpBridgeLogger { info: Some(info), warn: None }, ..deps(&appdir) });
+    let (stream, box_end) = Duplex::pair_with(DuplexOptions::new().high_water_mark(1024));
+    box_end.on_error(|_| {});
+    let done = Deferred::new();
+    let (ended, closed) = (done.clone(), done.clone());
+    box_end.once_end(move || _ = ended.resolve(()));
+    box_end.once_close(move || _ = closed.resolve(()));
+    hub.channel(BoxChannelKind::McpBridge)(context("box-1"), BoxChannelSpec::McpBridge { server_id: SERVER_ID.into() }, stream.clone()).unwrap();
+    // The box takes nothing until the server exited.
+    server_exit.promise().await;
+    let received = Rc::new(Cell::new(0));
+    let count = received.clone();
+    box_end.on_data(move |chunk| count.set(count.get() + chunk.len()));
+    done.promise().await;
+    assert_eq!(received.get(), 100_000);
+    stream.destroy();
 }
 
 /// "a bridged HTTP server is reached from the host with its headers; the box never sees them"
@@ -238,7 +294,7 @@ async fn a_box_holds_at_most_max_channels_per_box_open_bridges() {
         }
         Ok(child)
     });
-    let bridge = bridges(McpBridgeDeps { max_channels_per_box: Some(2), spawn: Some(spawn), base_env: path_only(), ..deps(&appdir) });
+    let bridge = bridges(McpBridgeDeps { max_channels_per_box: Some(2), spawn: Some(spawn), ..deps(&appdir) });
     let expect_spawn = || {
         let started = Deferred::new();
         spawned.borrow_mut().push_back(started.clone());

@@ -52,25 +52,14 @@ export interface McpBridgeDeps {
   appdir: string;
   /**
    * The environment a bridged stdio server starts from (its own env goes on top): the session
-   * PATH and HOME a terminal gets. Default: PATH, HOME, USER, LANG and TMPDIR of this process.
+   * PATH and HOME a terminal gets.
    */
-  baseEnv?: () => Record<string, string>;
+  baseEnv: () => Record<string, string>;
   logger?: McpBridgeLogger;
   /** Tests. */
   spawn?: typeof nodeSpawn;
-  /** Tests: the HTTP transport's fetch. */
-  fetch?: typeof fetch;
   /** Default {@link MCP_BRIDGE_MAX_CHANNELS_PER_BOX}. */
   maxChannelsPerBox?: number;
-}
-
-function defaultBaseEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const key of ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SHELL"]) {
-    const value = process.env[key];
-    if (value !== undefined) env[key] = value;
-  }
-  return env;
 }
 
 /** Register the `mcp-bridge` channel handler on the hub. */
@@ -78,8 +67,7 @@ export function registerMcpBridge(hub: Pick<BoxHub, "handleChannel">, deps: McpB
   hub.handleChannel("mcp-bridge", mcpBridgeChannelHandler(deps));
 }
 
-/** The handler itself (exported for tests and for a hub that registers handlers its own way). */
-export function mcpBridgeChannelHandler(deps: McpBridgeDeps): BoxChannelHandler {
+function mcpBridgeChannelHandler(deps: McpBridgeDeps): BoxChannelHandler {
   const max = deps.maxChannelsPerBox ?? MCP_BRIDGE_MAX_CHANNELS_PER_BOX;
   /** Box id → its open bridge channels, counted from the open (before any lookup or spawn). */
   const open = new Map<string, number>();
@@ -106,6 +94,8 @@ export function mcpBridgeChannelHandler(deps: McpBridgeDeps): BoxChannelHandler 
     // `close` follows every end of the channel (destroyed, or both sides ended).
     stream.once("close", release);
     if (stream.destroyed) release();
+    // A box may close a channel with an error at any time; `close` follows it and does the work.
+    stream.on("error", () => undefined);
     void (async () => {
       const entry = await readMcpBridgeEntry(deps.appdir, context.boxId, spec.serverId);
       if (entry === null) {
@@ -113,6 +103,8 @@ export function mcpBridgeChannelHandler(deps: McpBridgeDeps): BoxChannelHandler 
         stream.destroy();
         return;
       }
+      // Closed during the lookup: its `close` will not come again to stop a server started for it.
+      if (stream.destroyed) return;
       if (entry.target.transport === "stdio") {
         bridgeStdio(entry, entry.target, stream, deps);
       } else {
@@ -131,7 +123,7 @@ export function mcpBridgeChannelHandler(deps: McpBridgeDeps): BoxChannelHandler 
 /** Run the stdio server here and pipe it to the channel; either side ending ends the other. */
 function bridgeStdio(entry: McpBridgeEntry, target: McpBridgeStdioTarget, stream: Duplex, deps: McpBridgeDeps): void {
   const spawn = deps.spawn ?? nodeSpawn;
-  const env = { ...(deps.baseEnv ?? defaultBaseEnv)(), ...target.env };
+  const env = { ...deps.baseEnv(), ...target.env };
   let child: ChildProcess;
   try {
     child = spawn(target.command, target.args, {
@@ -168,8 +160,9 @@ function bridgeStdio(entry: McpBridgeEntry, target: McpBridgeStdioTarget, stream
       signal,
       stderrLines
     });
-    stream.end();
   });
+  // Not on `exit`: output the channel has not taken yet is still to come then.
+  child.on("close", () => stream.end());
   child.stdin?.on("error", () => undefined);
   child.stdout?.pipe(stream, { end: false });
   stream.pipe(child.stdin!, { end: true });
@@ -182,7 +175,6 @@ function bridgeStdio(entry: McpBridgeEntry, target: McpBridgeStdioTarget, stream
     timer.unref();
   };
   stream.once("close", stop);
-  stream.once("error", stop);
 }
 
 /** The `result.protocolVersion` of an `initialize` answer, which the HTTP transport then sends as a header. */
@@ -197,8 +189,8 @@ async function bridgeHttp(entry: McpBridgeEntry, target: McpBridgeHttpTarget, st
   const url = new URL(target.url);
   const transport: Transport & { setProtocolVersion?: (version: string) => void } =
     target.transport === "sse"
-      ? new SSEClientTransport(url, { requestInit, ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}) })
-      : new StreamableHTTPClientTransport(url, { requestInit, ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}) });
+      ? new SSEClientTransport(url, { requestInit })
+      : new StreamableHTTPClientTransport(url, { requestInit });
   let closed = false;
   const close = (): void => {
     if (closed) return;
@@ -219,6 +211,7 @@ async function bridgeHttp(entry: McpBridgeEntry, target: McpBridgeHttpTarget, st
     });
   };
   transport.onclose = close;
+  stream.once("close", close);
   await transport.start();
 
   const buffer = new ReadBuffer();
@@ -254,6 +247,4 @@ async function bridgeHttp(entry: McpBridgeEntry, target: McpBridgeHttpTarget, st
     }
   });
   stream.once("end", close);
-  stream.once("close", close);
-  stream.once("error", close);
 }
