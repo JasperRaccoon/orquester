@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ProfileItem, ProfileItemDetail } from "@orquester/api";
+import type { ProfileItem, ProfileItemDetail, SecretEntryDraft } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileStashDir } from "@orquester/config";
 import { AgentProfileError } from "../../errors.ts";
 import { ProfileBackups, ProfileStash, parseMarkdownDocument } from "../../infra/index.ts";
@@ -1215,4 +1215,19 @@ test("keepBothNames: the names Claude's own writes would collide with — claude
   // And a keep-both create lands exactly there.
   const created = await f.adapter.create({ kind: "command", document: { name: "deploy", frontmatter: {}, body: "y\n" } }, { onConflict: "keep-both" });
   assert.deepEqual(created.itemIds, ["command:deploy-2"]);
+});
+
+test("a server named like an Object.prototype member is new, and a kept env entry named like one needs a saved value", async (t) => {
+  const f = await fixture(t);
+  const server = (name: string, env: SecretEntryDraft[] = []) => ({ kind: "mcp" as const, mcp: { name, transport: "stdio" as const, command: "x", env } });
+  await assert.rejects(
+    f.adapter.create(server("constructor", [{ key: "toString", keep: true }]), { onConflict: "fail" }),
+    assertCode("INVALID_ITEM")
+  );
+  assert.deepEqual(await f.adapter.keepBothNames([{ kind: "mcp", name: "valueOf" }]), ["valueOf"]);
+  assert.deepEqual((await f.adapter.create(server("constructor"), { onConflict: "fail" })).itemIds, ["mcp:constructor"]);
+  const created = await item(f.adapter, "mcp:constructor");
+  await f.adapter.update(created.id, created.revision, server("toString"));
+  const live = JSON.parse(await readFile(f.claudeJson, "utf8")) as { mcpServers: Record<string, unknown> };
+  assert.deepEqual(Object.keys(live.mcpServers), ["centur", "jira-cloud", "remote", "toString"]);
 });

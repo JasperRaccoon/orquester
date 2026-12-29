@@ -99,7 +99,7 @@ function resolveSecretEntries(
       throw profileErrors.invalidItem(`Every ${field} entry needs a key.`);
     }
     if ("keep" in entry && entry.keep === true) {
-      if (!(entry.key in existing)) {
+      if (!Object.hasOwn(existing, entry.key)) {
         throw profileErrors.invalidItem(`${field} "${entry.key}" has no saved value to keep; enter one.`);
       }
       out[entry.key] = existing[entry.key]!;

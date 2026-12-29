@@ -1202,17 +1202,16 @@ async fn keep_both_names_the_names_claudes_own_writes_would_collide_with() {
     assert_eq!(f.create(command("deploy", json!({}), "y\n"), KeepBoth).await.item_ids, ["command:deploy-2"]);
 }
 
-/// Not in the TS suite: `name in servers` holds for what every JS object inherits, and so does `key in existing` for a kept value.
+/// a server named like an Object.prototype member is new, and a kept env entry named like one needs a saved value
 #[rt::test]
-async fn a_server_named_like_something_every_js_object_inherits_reads_as_taken() {
+async fn a_server_named_like_an_object_prototype_member_is_new() {
     let f = fixture().await;
     let server = |name: &str, env: Value| json!({ "kind": "mcp", "mcp": { "name": name, "transport": "stdio", "command": "x", "env": env } });
-    refused(f.try_create(server("constructor", json!([])), Fail).await, "ITEM_EXISTS");
-    assert_eq!(f.keep_both(&[(ProfileCopyableKind::Mcp, "valueOf")], None).await.unwrap(), ["valueOf-2"]);
-    assert_eq!(f.create(server("constructor", json!([])), KeepBoth).await.item_ids, ["mcp:constructor-2"]);
-    refused(f.try_update(&f.item("mcp:constructor-2").await, server("toString", json!([]))).await, "ITEM_EXISTS");
-    // "replace" finds no definition to replace, and creates it.
-    let env = json!([{ "key": "toString", "keep": true }, { "key": "__proto__", "value": "x" }, { "key": "A", "value": "1" }]);
-    assert_eq!(f.create(server("constructor", env), Replace).await.item_ids, ["mcp:constructor"]);
-    assert_eq!(f.live().await["mcpServers"]["constructor"], json!({ "type": "stdio", "command": "x", "args": [], "env": { "A": "1" } }));
+    let kept = json!([{ "key": "toString", "keep": true }]);
+    refused(f.try_create(server("constructor", kept), Fail).await, "INVALID_ITEM");
+    assert_eq!(f.keep_both(&[(ProfileCopyableKind::Mcp, "valueOf")], None).await.unwrap(), ["valueOf"]);
+    assert_eq!(f.create(server("constructor", json!([])), Fail).await.item_ids, ["mcp:constructor"]);
+    f.try_update(&f.item("mcp:constructor").await, server("toString", json!([]))).await.unwrap();
+    let live = f.live().await;
+    assert_eq!(json::keys(live["mcpServers"].as_object().unwrap()), ["centur", "jira-cloud", "remote", "toString"]);
 }

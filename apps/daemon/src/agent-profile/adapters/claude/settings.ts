@@ -140,7 +140,7 @@ export function setSkillOverride(doc: SettingsDoc, name: string, enabled: boolea
   if (enabled && restore !== undefined) {
     overrides[name] = restore;
   } else if (enabled) {
-    if (!(name in overrides)) return;
+    if (!Object.hasOwn(overrides, name)) return;
     delete overrides[name];
   } else {
     overrides[name] = "off";

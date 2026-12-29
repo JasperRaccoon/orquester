@@ -61,7 +61,7 @@ use rt::path::join;
 use rt::{path, str16};
 use serde_json::json;
 use settings::{
-    HookFragment, SettingsDoc, SettingsHook, allow_mcp, claude_hook_id, deny_mcp, has_key, insert_settings_hook, is_mcp_denied, is_plugin_enabled,
+    HookFragment, SettingsDoc, SettingsHook, allow_mcp, claude_hook_id, deny_mcp, insert_settings_hook, is_mcp_denied, is_plugin_enabled,
     list_settings_hooks, normalize_matcher, parse_settings, patch_settings, remove_settings_hook, replace_settings_hook, set_plugin_enabled,
     set_skill_override, skill_override,
 };
@@ -762,7 +762,7 @@ impl ClaudeProfileAdapter {
             .update_mcp_servers(|servers| {
                 let mut target = name.to_owned();
                 let mut existing = None;
-                if has_key(servers, name) {
+                if servers.contains_key(name) {
                     match on_conflict {
                         ProfileConflictPolicy::Fail => return Err(profile_errors::exists(name).into()),
                         ProfileConflictPolicy::KeepBoth => target = keep_both_mcp_name(servers, name, &IndexSet::new()),
@@ -950,7 +950,7 @@ impl ClaudeProfileAdapter {
         let enabled = !is_mcp_denied(state.settings.as_ref(), name);
         self.update_mcp_servers(|servers| {
             let current = self.unchanged_server(servers, name, enabled, revision)?;
-            if next_name != name && has_key(servers, next_name) {
+            if next_name != name && servers.contains_key(next_name) {
                 return Err(profile_errors::exists(next_name).into());
             }
             let def = definition_from_draft(draft, Some(&current))?;
@@ -1506,7 +1506,7 @@ fn unreadable_catalog(install_location: &str, error: &rt::Error) -> rt::Error {
 
 /// `name`, or the first free `name-<n>` among `servers` (`create_mcp`'s keep-both).
 fn keep_both_mcp_name(servers: &Map<String, Value>, name: &str, also_taken: &IndexSet<String>) -> String {
-    let taken = |candidate: &str| has_key(servers, candidate) || also_taken.contains(candidate);
+    let taken = |candidate: &str| servers.contains_key(candidate) || also_taken.contains(candidate);
     if taken(name) { unique_name(name, taken) } else { name.to_owned() }
 }
 

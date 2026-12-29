@@ -28,29 +28,6 @@ pub fn is_record(value: &Value) -> bool {
     value.is_object()
 }
 
-/// `key in record`: what every JS object inherits counts too.
-pub(super) fn has_key(record: &Map<String, Value>, key: &str) -> bool {
-    record.contains_key(key) || is_inherited_key(key)
-}
-/// A name `Object.prototype` has.
-pub(super) fn is_inherited_key(key: &str) -> bool {
-    matches!(
-        key,
-        "constructor"
-            | "__defineGetter__"
-            | "__defineSetter__"
-            | "hasOwnProperty"
-            | "__lookupGetter__"
-            | "__lookupSetter__"
-            | "isPrototypeOf"
-            | "propertyIsEnumerable"
-            | "toString"
-            | "valueOf"
-            | "__proto__"
-            | "toLocaleString"
-    )
-}
-
 /// A JSON parser's complaint without the text it quotes; see [`parse_json_text`].
 fn safe_json_error(error: &rt::Error) -> String {
     let message = error.message();
@@ -151,7 +128,7 @@ pub fn set_skill_override(doc: &mut SettingsDoc, name: &str, enabled: bool, rest
             overrides.insert(name.to_owned(), restore.into());
         }
         (true, None) => {
-            if !has_key(&overrides, name) {
+            if !overrides.contains_key(name) {
                 return;
             }
             overrides.shift_remove(name);

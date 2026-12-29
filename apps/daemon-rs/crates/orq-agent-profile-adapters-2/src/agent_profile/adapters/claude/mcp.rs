@@ -8,7 +8,6 @@
 //!
 //! Secret values (`env`, `headers`) leave here only as keys (`SecretEntryView`) or, for a copy between agents, in a
 //! [`PortableMcpServer`] that never reaches a client.
-use super::settings::is_inherited_key;
 use indexmap::IndexMap;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::PortableMcpServer;
 use orq_agent_profile_infra_1::agent_profile::errors::profile_errors;
@@ -105,8 +104,6 @@ fn resolve_secret_entries(
         let value = match entry {
             SecretEntryDraft::Keep { keep: true, .. } => match existing.get(key) {
                 Some(saved) => saved,
-                // `key in existing` finds what every object inherits: a function, which JSON leaves out.
-                None if is_inherited_key(key) => continue,
                 None => return Err(profile_errors::invalid_item(format!("{field} \"{key}\" has no saved value to keep; enter one.")).into()),
             },
             SecretEntryDraft::Value { value, .. } => value,

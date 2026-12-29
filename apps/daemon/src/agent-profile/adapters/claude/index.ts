@@ -895,7 +895,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
       (servers) => {
         let target = name;
         let existing: Record<string, unknown> | undefined;
-        if (target in servers) {
+        if (Object.hasOwn(servers, target)) {
           if (onConflict === "fail") throw profileErrors.exists(name);
           if (onConflict === "keep-both") {
             target = keepBothMcpName(servers, name);
@@ -1073,7 +1073,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
         if (!isRecord(current) || contentHash({ content: this.secrets.masked(current), enabled }) !== revision) {
           throw profileErrors.conflict();
         }
-        if (nextName !== name && nextName in servers) throw profileErrors.exists(nextName);
+        if (nextName !== name && Object.hasOwn(servers, nextName)) throw profileErrors.exists(nextName);
         const def = definitionFromDraft(draft, current);
         if (nextName === name) {
           servers[name] = def;
@@ -1521,7 +1521,7 @@ export class ClaudeProfileAdapter implements ProfileAdapter {
 
 /** `name`, or the first free `name-<n>` among `servers` (`createMcp`'s keep-both). */
 function keepBothMcpName(servers: Record<string, unknown>, name: string, alsoTaken: ReadonlySet<string> = NO_NAMES): string {
-  const taken = (candidate: string) => candidate in servers || alsoTaken.has(candidate);
+  const taken = (candidate: string) => Object.hasOwn(servers, candidate) || alsoTaken.has(candidate);
   return taken(name) ? uniqueName(name, taken) : name;
 }
 
