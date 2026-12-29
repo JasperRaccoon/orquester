@@ -336,21 +336,21 @@ struct FfmpegCaps {
     opus: bool,
 }
 
-/// Detects the host once per call for the tools (installing a package lights desktops up without a restart), and once per daemon run for the
-/// ffmpeg capability probe and the tmux version (both spawn a process).
+/// Detects the host once per call for the tools (installing a package lights desktops up without a restart), once per ffmpeg for its
+/// capabilities, and for the tmux version until it is new enough (both spawn a process).
 pub struct DesktopHostProbe {
     options: DesktopHostProbeOptions,
     apt: Rc<dyn HostAptGet>,
     /// By the ffmpeg's path.
     ffmpeg_caps: RefCell<Option<(String, Promise<FfmpegCaps>)>>,
-    tmux_ok: Cell<Option<bool>>,
+    tmux_ok: Cell<bool>,
     installing: RefCell<Option<Promise<Result<DesktopHostStatus>>>>,
 }
 impl DesktopHostProbe {
     /// A probe that has checked nothing yet.
     pub fn new(options: DesktopHostProbeOptions) -> Rc<Self> {
         let apt = options.apt.clone().unwrap_or_else(system_apt_get);
-        Rc::new(Self { options, apt, ffmpeg_caps: RefCell::default(), tmux_ok: Cell::new(None), installing: RefCell::default() })
+        Rc::new(Self { options, apt, ffmpeg_caps: RefCell::default(), tmux_ok: Cell::new(false), installing: RefCell::default() })
     }
 
     /// The host as it is now. A `voxl` that cannot be checked is reported as unavailable, never an error.
@@ -408,8 +408,6 @@ impl DesktopHostProbe {
                 result = self.apt.run(&install).await?;
             }
         }
-        // A newly installed tmux has not had its version checked yet.
-        self.tmux_ok.set(None);
         if result.code != 0 {
             return Err(DesktopHostInstallError::new(
                 DesktopHostInstallErrorReason::Failed,
@@ -429,8 +427,9 @@ impl DesktopHostProbe {
             Some(ffmpeg) => self.ffmpeg_capabilities(ffmpeg).await,
             None => FfmpegCaps::default(),
         };
-        let tmux_version_ok = self.tmux_ok.get().unwrap_or_else(|| tmux_available() && tmux_version_ok());
-        self.tmux_ok.set(Some(tmux_version_ok));
+        // Kept only once it is fine: a missing or old tmux can be replaced while the daemon runs.
+        let tmux_version_ok = self.tmux_ok.get() || (tmux_available() && tmux_version_ok());
+        self.tmux_ok.set(tmux_version_ok);
         let facts = DesktopHostFacts {
             tool_paths,
             ffmpeg_pulse: caps.pulse,

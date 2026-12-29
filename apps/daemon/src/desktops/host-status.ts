@@ -298,12 +298,12 @@ function voxlProbeFailed(error: unknown): DesktopVoxlStatus {
 
 /**
  * Detects the host once per call for the tools (installing a package lights
- * desktops up without a restart), and once per daemon run for the ffmpeg
- * capability probe and the tmux version (both spawn a process).
+ * desktops up without a restart), once per ffmpeg for its capabilities, and
+ * for the tmux version until it is new enough (both spawn a process).
  */
 export class DesktopHostProbe {
   private ffmpegCaps: { path: string; caps: Promise<{ pulse: boolean; opus: boolean }> } | null = null;
-  private tmuxOk: boolean | null = null;
+  private tmuxOk = false;
   private installing: Promise<DesktopHostStatus> | null = null;
   private readonly apt: HostAptGet;
 
@@ -348,8 +348,6 @@ export class DesktopHostProbe {
       const update = await this.apt.run([...APT_OPTIONS, "update"]);
       if (update.code === 0) result = await this.apt.run(install);
     }
-    // A newly installed tmux has not had its version checked yet.
-    this.tmuxOk = null;
     if (result.code !== 0) {
       throw new DesktopHostInstallError(
         "failed",
@@ -366,9 +364,8 @@ export class DesktopHostProbe {
     for (const tool of DESKTOP_TOOLS) toolPaths[tool.name] = resolveTool(tool.name, path);
     const ffmpeg = toolPaths.ffmpeg ?? null;
     const caps = ffmpeg ? await this.ffmpegCapabilities(ffmpeg) : { pulse: false, opus: false };
-    if (this.tmuxOk === null) {
-      this.tmuxOk = tmuxAvailable() && tmuxVersionOk();
-    }
+    // Kept only once it is fine: a missing or old tmux can be replaced while the daemon runs.
+    this.tmuxOk ||= tmuxAvailable() && tmuxVersionOk();
     return evaluateDesktopHost({
       toolPaths,
       ffmpegPulse: caps.pulse,

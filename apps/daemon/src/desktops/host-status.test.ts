@@ -89,6 +89,22 @@ test("a host without the tools is unavailable with an install hint", async (t) =
   );
 });
 
+test("a tmux installed by hand counts at the next status", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-desktop-tmux-"));
+  const path = process.env.PATH;
+  t.after(async () => {
+    process.env.PATH = path;
+    await rm(dir, { recursive: true, force: true });
+  });
+  process.env.PATH = dir;
+  const probe = new DesktopHostProbe({ path: () => dir, apt: fakeApt(dir, { available: false }).apt });
+  assert.equal((await probe.status()).tmuxUsable, false);
+  await writeFile(join(dir, "tmux"), "#!/bin/sh\necho tmux 3.4\n", { mode: 0o755 });
+  const status = await probe.status();
+  assert.equal(status.tmuxUsable, true);
+  assert.ok(!status.warnings.some((warning) => warning.includes("tmux")));
+});
+
 test("voxl is reported as an optional tool: a voxl that cannot be checked never makes desktops unavailable", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "orq-desktop-voxl-"));
   t.after(() => rm(dir, { recursive: true, force: true }));

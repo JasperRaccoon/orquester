@@ -124,6 +124,20 @@ async fn a_host_without_the_tools_is_unavailable_with_an_install_hint() {
     assert_eq!(required, ["Xvnc", "openbox", "dbus-daemon", "tmux"]);
 }
 
+/// "a tmux installed by hand counts at the next status"
+#[rt::test]
+async fn a_tmux_installed_by_hand_counts_at_the_next_status() {
+    let dir = temp_dir("orq-desktop-tmux-");
+    // `process.env` is this test's own.
+    rt::env::set("PATH", dir.path());
+    let probe = probe(&dir, &FakeApt::new(&dir, false, 0), None);
+    assert!(!probe.status().await.unwrap().tmux_usable);
+    sync::write_file_with(&dir.join("tmux"), "#!/bin/sh\necho tmux 3.4\n", WriteFileOptions::new().mode(0o755)).unwrap();
+    let status = probe.status().await.unwrap();
+    assert!(status.tmux_usable);
+    assert!(!status.warnings.iter().any(|warning| warning.contains("tmux")));
+}
+
 /// "voxl is reported as an optional tool: a voxl that cannot be checked never makes desktops unavailable"
 #[rt::test]
 async fn voxl_is_reported_as_an_optional_tool() {
