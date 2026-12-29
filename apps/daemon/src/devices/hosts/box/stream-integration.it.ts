@@ -162,8 +162,8 @@ try {
   const port = (app.server.address() as AddressInfo).port;
   log(`proxy listening on 127.0.0.1:${port}`);
 
-  const lease = await timed("open lease (boot from orq-golden)", () =>
-    service.openLease({ threadId: "it-chat", platform: "android", profile: profile.id, hostId: host.id, fresh: true, openedBy: "agent", rentalApproved: false }, signal)
+  const lease = await timed("open lease (boot from orq-golden)", async () =>
+    (await service.beginOpen({ threadId: "it-chat", platform: "android", profile: profile.id, hostId: host.id, fresh: true, openedBy: "agent", rentalApproved: false }, signal)).done
   );
   if (lease.state !== "ready" || !lease.stream || lease.stream.kind !== "serve-emu") throw new Error(`the lease is not streamable: ${JSON.stringify(lease)}`);
   summary.lease = { state: lease.state, controller: lease.controller, deviceId: lease.deviceId, stream: lease.stream, screen: lease.screen };

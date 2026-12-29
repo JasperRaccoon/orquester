@@ -245,9 +245,36 @@ async fn screenshots_are_kept_until_the_chat_closes() {
     assert_eq!(kept(&first).await, None, "only the most recent twenty screenshots survive");
     close(&t, "t1", json!({})).await.unwrap();
     assert_eq!(kept(&latest).await, Some(bytes), "chat thumbnails outlive their released lease");
-    t.service.release_thread("t1", DeviceLeaseCloseReason::ChatClosed).await;
+    t.service.release_thread("t1").await;
     assert_eq!(t.service.lease_summaries(None), []);
     assert_eq!(kept(&latest).await, None);
+    t.cleanup().await.unwrap();
+}
+
+/// a screenshot still being taken or written when its chat closes is not kept
+#[rt::test]
+async fn a_screenshot_finishing_as_its_chat_closes_is_not_kept() {
+    let gone = Rc::new(Cell::new(false));
+    let closed = gone.clone();
+    let options = TestDeviceServiceOptions::new(local(&FakeDeviceHost::local()))
+        .settings(android_on())
+        .deps(move |deps| deps.thread_exists = Some(Rc::new(move |_| !closed.get())));
+    let t = start_test_device_service(options).await.unwrap();
+    let data = Bytes::from_static(b"png-bytes");
+    let dir = temp_dir("orq-devices-shots-");
+    let shots = DeviceScreenshots::new(dir.join("shots"), Some(silent()));
+    let image = DeviceScreenshotImage { mime_type: DeviceImageMimeType::Png, data: data.clone() };
+    let (saved, ()) = tokio::join!(shots.save("t1", "lease", image), shots.forget_thread("t1"));
+    assert_eq!(shots.read("lease", &saved.unwrap().unwrap()).await, None);
+
+    t.actions.result.replace(Rc::new(move |_| {
+        gone.set(true);
+        let log = DeviceActionLogFields { summary: "Took a screenshot".into(), ..Default::default() };
+        let image = DeviceActionImage { mime_type: DeviceImageMimeType::Png, data: data.clone(), width: 1, height: 1 };
+        Ok(DeviceActionResult { log, image: Some(image), ..Default::default() })
+    }));
+    open_android(&t, "t1").await.unwrap();
+    assert_eq!(act(&t, "t1", None, json!({ "action": "screenshot" })).await.unwrap().screenshot_id, None);
     t.cleanup().await.unwrap();
 }
 
@@ -278,7 +305,53 @@ async fn device_install_reads_only_inside_the_project() {
     t.cleanup().await.unwrap();
 }
 
-/// restart reconcile, a host going away, the idle sweep, and the toolset switch
+/// an action or install that ends after its lease was released answers with the lease as it was, and keeps no log
+#[rt::test]
+async fn a_call_that_outlives_its_lease_answers_with_it_and_keeps_no_log() {
+    let project = temp_dir("orq-devices-project-");
+    let apk = project.write("app.apk", "apk");
+    let host = FakeDeviceHost::local();
+    // The lease the owner releases while the next call runs.
+    let releasing: Rc<RefCell<Option<(Rc<DeviceService>, String)>>> = Rc::default();
+    let pending = releasing.clone();
+    let release = move || {
+        if let Some((service, lease_id)) = pending.take() {
+            rt::spawn(async move { service.release_lease(&lease_id, DeviceLeaseCloseReason::User, ReleaseLeaseOptions::default()).await }).detach();
+        }
+    };
+    let (root, mid_install) = (project.path().to_owned(), release.clone());
+    let options = TestDeviceServiceOptions::new(local(&host)).settings(android_on()).deps(move |deps| {
+        deps.thread_project = Some(Rc::new(move |_| {
+            mid_install();
+            Some(root.clone())
+        }));
+    });
+    let t = start_test_device_service(options).await.unwrap();
+    t.actions.result.replace(Rc::new(move |_| {
+        release();
+        Ok(DeviceActionResult { log: DeviceActionLogFields { summary: "Took a snapshot".into(), ..Default::default() }, ..Default::default() })
+    }));
+    let open_then_release_mid_call = async || {
+        let lease = open_android(&t, "t1").await.unwrap().lease;
+        releasing.replace(Some((t.service.clone(), lease.id.clone())));
+        lease
+    };
+
+    let acted = open_then_release_mid_call().await;
+    let result = act(&t, "t1", None, json!({ "action": "snapshot" })).await.unwrap();
+    assert_eq!(t.service.lease(&acted.id), None);
+    assert_eq!((result.lease.id, result.lease.key, result.entry.summary.as_str()), (acted.id.clone(), acted.key, "Took a snapshot"));
+    assert_eq!(t.service.actions(&acted.id), []);
+
+    let installing = open_then_release_mid_call().await;
+    let installed = t.service.tool_install("t1", of(json!({ "path": apk })), &never()).await.unwrap();
+    assert_eq!(t.service.lease(&installing.id), None);
+    assert_eq!((installed.lease.id, installed.app_id.as_deref()), (installing.id.clone(), Some("com.example.app")));
+    assert_eq!(t.service.actions(&installing.id), []);
+    t.cleanup().await.unwrap();
+}
+
+/// the toolset switch, the idle sweep, and a host going away
 #[rt::test]
 async fn the_toolset_switch_the_idle_sweep_and_a_host_going_away() {
     let host = FakeDeviceHost::local();
@@ -318,7 +391,36 @@ async fn the_toolset_switch_the_idle_sweep_and_a_host_going_away() {
     t.cleanup().await.unwrap();
 }
 
-/// start: a lease whose boot a restart interrupted is lost; one of a closed chat is released
+/// a host that goes away while a device boots: the boot is aborted, its lease stays lost and a device that came up anyway is handed back
+#[rt::test]
+async fn a_host_that_goes_away_during_a_boot_loses_its_lease() {
+    let host = FakeDeviceHost::local();
+    let hosts = factory(DeviceHostKind::Local, ANDROID, &[&host]);
+    let t = start(vec![hosts.clone()], android_on()).await;
+    let ctx = hosts.ctx.borrow().clone().unwrap();
+    let original = host.boot_impl.borrow().clone();
+    for finish in ["boots", "fails"] {
+        // The boot in flight ends once the service aborts it.
+        let original = original.clone();
+        host.boot_impl.replace(Rc::new(move |request, abort| {
+            let original = original.clone();
+            Box::pin(async move {
+                abort.wait().await;
+                if finish == "boots" { original(request, abort).await } else { Err(rt::Error::new("aborted")) }
+            })
+        }));
+        let request = OpenLeaseRequest::new("t1", ANDROID, DeviceActor::User, true);
+        let opening = t.service.begin_open(request, &never(), OpenWait::default()).await.unwrap();
+        ctx.remove_host("local");
+        refused(opening.done.await, "DEVICE_LOST", "Its host is gone");
+        assert_eq!(state_of(&t, &opening.lease.id), Some(DeviceLeaseState::Lost), "{finish}");
+        assert_eq!(host.released.borrow().iter().map(|entry| entry.lease.device_id.as_deref().unwrap_or_default().to_owned()).collect::<Vec<_>>(), ["dev-1"]);
+        ctx.add_host(host.clone());
+    }
+    t.cleanup().await.unwrap();
+}
+
+/// start: a lease whose boot a restart interrupted is lost; one of a closed chat is released and its screenshots go
 #[rt::test]
 async fn a_restart_loses_interrupted_boots_and_releases_closed_chats() {
     let dir = temp_dir("orq-devices-restart-");
@@ -331,6 +433,8 @@ async fn a_restart_loses_interrupted_boots_and_releases_closed_chats() {
     };
     let leases = [base("s", "open", None, "starting"), base("r", "open", Some("emulator-1"), "ready"), base("c", "closed", Some("emulator-2"), "ready")];
     dir.write("device-leases.json", rt::json::stringify(&json!({ "version": 1, "leases": leases })));
+    dir.write("shots/c/thread", "closed");
+    dir.write("shots/c/shot.png", "png-bytes");
     let host = FakeDeviceHost::local();
     let store = |name: &str| DeviceStoreOptions { file: dir.join(name), logger: Some(silent()) };
     let mut deps = DeviceServiceDeps::new(
@@ -349,6 +453,7 @@ async fn a_restart_loses_interrupted_boots_and_releases_closed_chats() {
     let leases: Vec<_> = service.lease_summaries(None).into_iter().map(|lease| (lease.id, lease.state)).collect();
     assert_eq!(leases, [("s".to_owned(), DeviceLeaseState::Lost), ("r".to_owned(), DeviceLeaseState::Ready)]);
     assert_eq!(host.released.borrow().iter().map(|entry| entry.lease.id.clone()).collect::<Vec<_>>(), ["c"]);
+    assert_eq!(service.screenshot("c", "shot").await, None);
     service.stop(DeviceServiceStopOptions::default()).await.unwrap();
 }
 
@@ -376,7 +481,8 @@ async fn a_lease_waits_for_a_starting_host() {
     host.status.replace(status(DeviceHostStatus::Starting, Some("Preparing: installing the device tools…")));
     let t = start(vec![factory(DeviceHostKind::Box, IOS, &[&host])], ios_on()).await;
     let service = t.service.clone();
-    let opening = rt::spawn(async move { service.open_lease(OpenLeaseRequest::new("t1", IOS, DeviceActor::User, true), &never()).await });
+    let request = OpenLeaseRequest::new("t1", IOS, DeviceActor::User, true);
+    let opening = rt::spawn(async move { service.begin_open(request, &never(), OpenWait::default()).await?.done.await });
     // More progress lines than placement has rounds: none of them is a new status.
     for i in 0..10 {
         super::super::test_support::immediate().await;

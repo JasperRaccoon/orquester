@@ -133,7 +133,6 @@ const DEVICE_SWEEP_MS = 5 * 60_000;
 const HOST_WAIT_MS = 10 * 60_000;
 /** Placement rounds before giving up (wait, setup and provision each take one). */
 const PLACEMENT_ROUNDS = 6;
-export { DEVICE_SCREENSHOT_MAX_BASE64_CHARS } from "./screenshot-image.ts";
 
 export interface DeviceServiceDeps {
   settingsStore: DeviceSettingsStore;
@@ -175,7 +174,7 @@ interface SetupRun {
   abort: AbortController;
 }
 
-/** What `openLease` is asked for. */
+/** What `beginOpen` is asked for. */
 interface OpenLeaseRequest {
   threadId: string;
   platform: DevicePlatform;
@@ -320,8 +319,7 @@ export class DeviceService implements DeviceToolsPort {
     this.events.emit("tools");
   }
 
-  /** Stop: cancel setups and opens, stop the factories (devices keep running), flush the stores. */
-  /** `teardown`: the plugin was turned off (factories stop what their hosts run); absent: shutdown (devices keep running). */
+  /** Stop: cancel setups and opens, stop the factories (devices keep running, except with `teardown`: the plugin was turned off), flush the stores. */
   async stop(options: { teardown?: boolean } = {}): Promise<void> {
     this.stopping = true;
     this.running = false;
@@ -354,7 +352,7 @@ export class DeviceService implements DeviceToolsPort {
     let changed = false;
     for (const lease of [...this.leases]) {
       if (this.deps.threadExists && !this.deps.threadExists(lease.threadId)) {
-        await this.releaseLease(lease.id, "chat-closed", { shutdown: true });
+        await this.releaseThread(lease.threadId);
         continue;
       }
       if (!isLiveLease(lease)) continue;
@@ -666,12 +664,6 @@ export class DeviceService implements DeviceToolsPort {
     return { lease: this.summary(lease)!, done };
   }
 
-  /** {@link beginOpen} and wait for the boot. */
-  async openLease(request: OpenLeaseRequest, signal: AbortSignal): Promise<DeviceLeaseSummary> {
-    const opening = await this.beginOpen(request, signal);
-    return opening.done;
-  }
-
   /**
    * The panel's Open: answers once the lease exists — or, as soon as placement has to wait (the
    * pool's queue, a host being rented or started, a setup), at once with a stand-in lease
@@ -759,6 +751,7 @@ export class DeviceService implements DeviceToolsPort {
       // Read before the release below: releasing aborts this very signal.
       const cancelled = signal.aborted;
       const current = this.leases.find((entry) => entry.id === lease.id);
+      if (current && !isLiveLease(current)) throw lostWhileBooting(current);
       if (current) await this.releaseLease(lease.id, "failed", { shutdown: true });
       if (cancelled) throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
       if (isDeviceError(error)) throw error;
@@ -766,9 +759,10 @@ export class DeviceService implements DeviceToolsPort {
       throw new DeviceError("UNAVAILABLE", `${profile.label} did not start. Try again, or ask the owner to check Settings → Devices.`);
     }
     const current = this.leases.find((entry) => entry.id === lease.id);
-    if (!current || signal.aborted) {
-      // Released (or the chat closed) while it booted: hand the device back.
+    if (!current || signal.aborted || !isLiveLease(current)) {
+      // Released (or the chat closed, or its host went away) while it booted: hand the device back.
       await host.release({ ...lease, deviceId: booted.deviceId }, { shutdown: true }).catch(() => undefined);
+      if (current && !isLiveLease(current)) throw lostWhileBooting(current);
       throw new DeviceError("CANCELLED", "The device was released before it finished starting.");
     }
     this.progress.delete(lease.id);
@@ -1146,12 +1140,12 @@ export class DeviceService implements DeviceToolsPort {
   }
 
   /** A chat closed: every lease it holds ends, and its kept screenshots go. */
-  async releaseThread(threadId: string, reason: DeviceLeaseCloseReason = "chat-closed"): Promise<void> {
+  async releaseThread(threadId: string): Promise<void> {
     for (const waiting of [...this.waitingOpens.values()].filter((entry) => entry.lease.threadId === threadId)) {
-      await this.releaseLease(waiting.lease.id, reason);
+      await this.releaseLease(waiting.lease.id, "chat-closed");
     }
     for (const lease of this.leases.filter((entry) => entry.threadId === threadId)) {
-      await this.releaseLease(lease.id, reason, { shutdown: true });
+      await this.releaseLease(lease.id, "chat-closed", { shutdown: true });
     }
     await this.deps.screenshots.forgetThread(threadId);
   }
@@ -1280,10 +1274,13 @@ export class DeviceService implements DeviceToolsPort {
   recordAction(leaseId: string, draft: DeviceActionDraft): DeviceActionEntry {
     const entry = this.actionLog.append(leaseId, draft);
     const lease = this.leases.find((item) => item.id === leaseId);
-    if (lease) {
-      this.replace(touchLease(lease, entry.at));
-      this.deps.publish(DEVICES_ACTION_EVENT, { leaseId, threadId: lease.threadId, entry });
+    if (!lease) {
+      // Released while the action ran: a released lease keeps no log.
+      this.actionLog.forget(leaseId);
+      return entry;
     }
+    this.replace(touchLease(lease, entry.at));
+    this.deps.publish(DEVICES_ACTION_EVENT, { leaseId, threadId: lease.threadId, entry });
     return entry;
   }
 
@@ -1417,14 +1414,16 @@ export class DeviceService implements DeviceToolsPort {
     let screenshotId: string | undefined;
     let image: DeviceToolActionResult["image"];
     if (result.image) {
-      screenshotId = (await this.deps.screenshots.save(threadId, lease.id, { mimeType: result.image.mimeType, data: result.image.data })) ?? undefined;
+      // A chat that closed meanwhile keeps nothing: its screenshots were already deleted.
+      const chatOpen = this.deps.threadExists?.(threadId) ?? true;
+      if (chatOpen) screenshotId = (await this.deps.screenshots.save(threadId, lease.id, { mimeType: result.image.mimeType, data: result.image.data })) ?? undefined;
       const base64 = result.image.data.toString("base64");
       if (base64.length <= DEVICE_SCREENSHOT_MAX_BASE64_CHARS) {
         image = { mimeType: result.image.mimeType, base64, width: result.image.width, height: result.image.height };
       }
     }
     return {
-      lease: this.lease(lease.id)!,
+      lease: this.leaseNow(lease),
       entry,
       ...(result.text !== undefined ? { text: result.text } : {}),
       ...(image ? { image } : {}),
@@ -1441,7 +1440,7 @@ export class DeviceService implements DeviceToolsPort {
     const localPath = await this.projectPath(threadId, input.path);
     const result = await this.deps.actions.install({ host, lease }, localPath, signal);
     this.recordAction(lease.id, { actor: "agent", kind: "open_app", summary: `Installed ${result.appId ?? input.path.split("/").pop() ?? "a build"}`, ok: true });
-    return { lease: this.lease(lease.id)!, appId: result.appId, summary: result.summary };
+    return { lease: this.leaseNow(lease), appId: result.appId, summary: result.summary };
   }
 
   /** `device_forward_port`: list, add or remove one of this chat's device's port forwards. */
@@ -1581,6 +1580,11 @@ export class DeviceService implements DeviceToolsPort {
     return lease;
   }
 
+  /** A tool's lease as it is after the call: one released meanwhile reads as it was. */
+  private leaseNow(lease: StoredDeviceLease): DeviceLeaseSummary {
+    return this.lease(lease.id) ?? this.summary(lease)!;
+  }
+
   private assertRunning(): void {
     if (!this.started || this.stopping) throw new DeviceError(DEVICE_ERROR_CODES.DEVICES_DISABLED, "Device simulators are off.");
   }
@@ -1673,7 +1677,10 @@ export class DeviceService implements DeviceToolsPort {
     const status = host?.state().status;
     const change = !host ? "lost" : status === "unreachable" ? "suspended" : status === "ready" ? "ready" : null;
     if (change) {
-      for (const lease of hostLeasesChanged(this.leases, hostId, change, "Its host is gone.")) this.commit(lease);
+      for (const lease of hostLeasesChanged(this.leases, hostId, change, "Its host is gone.")) {
+        this.commit(lease);
+        if (change === "lost") this.opening.get(lease.id)?.abort();
+      }
     }
     if (this.running && change === "ready") this.ensureForwards(hostId);
     this.publishHosts();
@@ -1706,6 +1713,11 @@ function waitProgress(platform: DevicePlatform, reason: DevicePoolWaitReason, ho
     case "capacity":
       return { step: "queue", label: `Waiting for a free ${label} device${eta}` };
   }
+}
+
+/** The answer to an open whose lease was lost (its host went away) before the device was ready. */
+function lostWhileBooting(lease: StoredDeviceLease): DeviceError {
+  return new DeviceError(DEVICE_ERROR_CODES.DEVICE_LOST, `${lease.name} was lost before it finished starting: ${lease.error ?? "Its host is gone."}`);
 }
 
 function errorText(error: unknown): string {

@@ -230,6 +230,27 @@ test("screenshots are kept per lease (deviceRef), served back, and dropped when 
   }
 });
 
+test("a screenshot still being taken or written when its chat closes is not kept", async () => {
+  const image = { mimeType: "image/png" as const, data: Buffer.from("png-bytes") };
+  let open = true;
+  const t = await startTestDeviceService({ factories: [new FakeHostFactory("local", ["android"], [new FakeDeviceHost()])], settings: ANDROID_ON, deps: { threadExists: () => open } });
+  try {
+    const shots = new DeviceScreenshots(join(t.dir, "shots"));
+    const saved = shots.save("t1", "lease", image);
+    await shots.forgetThread("t1");
+    assert.equal(await shots.read("lease", (await saved)!), null);
+
+    t.actions.result = () => {
+      open = false;
+      return { log: { summary: "Took a screenshot" }, image: { ...image, width: 1, height: 1 } };
+    };
+    await t.service.toolOpen("t1", { platform: "android" }, signal());
+    assert.equal((await t.service.toolAction("t1", undefined, { action: "screenshot" }, signal())).screenshotId, undefined);
+  } finally {
+    await t.cleanup();
+  }
+});
+
 test("device_install reads only inside the chat's project", async () => {
   const project = await mkdtemp(join(tmpdir(), "orq-devices-project-"));
   await mkdir(join(project, "build"), { recursive: true });
@@ -260,7 +281,49 @@ test("device_install reads only inside the chat's project", async () => {
   }
 });
 
-test("restart reconcile, a host going away, the idle sweep, and the toolset switch", async () => {
+test("an action or install that ends after its lease was released answers with the lease as it was, and keeps no log", async () => {
+  const project = await mkdtemp(join(tmpdir(), "orq-devices-project-"));
+  await writeFile(join(project, "app.apk"), "apk");
+  let release = (): void => undefined;
+  const t = await startTestDeviceService({
+    factories: [new FakeHostFactory("local", ["android"], [new FakeDeviceHost()])],
+    settings: ANDROID_ON,
+    deps: {
+      threadProject: () => {
+        release();
+        return project;
+      }
+    }
+  });
+  const openThenReleaseMidCall = async () => {
+    release = () => undefined;
+    const { lease } = await t.service.toolOpen("t1", { platform: "android" }, signal());
+    release = () => void t.service.releaseLease(lease.id, "user");
+    return lease;
+  };
+  try {
+    t.actions.result = () => {
+      release();
+      return { log: { summary: "Took a snapshot" } };
+    };
+    const acted = await openThenReleaseMidCall();
+    const result = await t.service.toolAction("t1", undefined, { action: "snapshot" }, signal());
+    assert.equal(t.service.lease(acted.id), undefined);
+    assert.deepEqual([result.lease.id, result.lease.key, result.entry.summary], [acted.id, acted.key, "Took a snapshot"]);
+    assert.deepEqual(t.service.actions(acted.id), []);
+
+    const installing = await openThenReleaseMidCall();
+    const installed = await t.service.toolInstall("t1", { path: join(project, "app.apk") }, signal());
+    assert.equal(t.service.lease(installing.id), undefined);
+    assert.deepEqual([installed.lease.id, installed.appId], [installing.id, "com.example.app"]);
+    assert.deepEqual(t.service.actions(installing.id), []);
+  } finally {
+    await t.cleanup();
+    await rm(project, { recursive: true, force: true });
+  }
+});
+
+test("the toolset switch, the idle sweep, and a host going away", async () => {
   const host = new FakeDeviceHost();
   const factory = new FakeHostFactory("local", ["android"], [host]);
   let now = Date.parse("2026-10-27T10:00:00.000Z");
@@ -294,7 +357,30 @@ test("restart reconcile, a host going away, the idle sweep, and the toolset swit
   }
 });
 
-test("start: a lease whose boot a restart interrupted is lost; one of a closed chat is released", async () => {
+test("a host that goes away while a device boots: the boot is aborted, its lease stays lost and a device that came up anyway is handed back", async () => {
+  const host = new FakeDeviceHost();
+  const factory = new FakeHostFactory("local", ["android"], [host]);
+  const booted = { deviceId: "late", name: "Pixel 9", osVersion: "Android 15", stream: { kind: "serve-emu" as const, deviceParam: "late" } };
+  host.bootImpl = (_request, abort) => new Promise((resolve) => abort.addEventListener("abort", () => resolve(booted)));
+  const t = await startTestDeviceService({ factories: [factory], settings: ANDROID_ON });
+  try {
+    for (const finish of ["boots", "fails"]) {
+      const { lease, done } = await t.service.beginOpen({ threadId: "t1", platform: "android", openedBy: "user", rentalApproved: true }, signal());
+      // The boot in flight ends once the service aborts it.
+      const refused = assert.rejects(done, (error: DeviceError) => error.code === "DEVICE_LOST" && /Its host is gone/.test(error.message), finish);
+      factory.ctx!.removeHost("local");
+      await refused;
+      assert.equal(t.service.lease(lease.id)?.state, "lost");
+      assert.deepEqual(host.released.map((entry) => entry.lease.deviceId), ["late"]);
+      host.bootImpl = (_request, abort) => new Promise((_resolve, reject) => abort.addEventListener("abort", () => reject(new Error("aborted"))));
+      factory.ctx!.addHost(host);
+    }
+  } finally {
+    await t.cleanup();
+  }
+});
+
+test("start: a lease whose boot a restart interrupted is lost; one of a closed chat is released and its screenshots go", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orq-devices-restart-"));
   const base = { hostId: "local", platform: "android", profile: "pixel-9", name: "Pixel 9", osVersion: "Android 15", controller: "agent", openedBy: "agent", createdAt: "2026-10-27T10:00:00.000Z", lastUsedAt: "2026-10-27T10:00:00.000Z" };
   await writeFile(
@@ -309,6 +395,9 @@ test("start: a lease whose boot a restart interrupted is lost; one of a closed c
     })
   );
   const host = new FakeDeviceHost();
+  await mkdir(join(dir, "shots", "c"), { recursive: true });
+  await writeFile(join(dir, "shots", "c", "thread"), "closed");
+  await writeFile(join(dir, "shots", "c", "shot.png"), "png-bytes");
   const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
   const service = new DeviceService({
     settingsStore: new DeviceSettingsStore({ file: join(dir, "devices.json"), logger: quiet }),
@@ -331,6 +420,7 @@ test("start: a lease whose boot a restart interrupted is lost; one of a closed c
       ]
     );
     assert.deepEqual(host.released.map((entry) => entry.lease.id), ["c"]);
+    assert.equal(await service.screenshot("c", "shot"), null);
   } finally {
     await service.stop();
     await rm(dir, { recursive: true, force: true });
@@ -360,7 +450,7 @@ test("a lease waiting for a starting host sits through its progress lines and go
   host.status = { status: "starting", detail: "Preparing: installing the device tools…" };
   const t = await startTestDeviceService({ factories: [new FakeHostFactory("box", ["ios"], [host])], settings: { ios: { enabled: true } } });
   try {
-    const opening = t.service.openLease({ threadId: "t1", platform: "ios", openedBy: "user", rentalApproved: true }, signal());
+    const opening = t.service.beginOpen({ threadId: "t1", platform: "ios", openedBy: "user", rentalApproved: true }, signal()).then((opened) => opened.done);
     // More progress lines than placement has rounds: none of them is a new status.
     for (let i = 0; i < 10; i += 1) {
       await new Promise((resolve) => setImmediate(resolve));
