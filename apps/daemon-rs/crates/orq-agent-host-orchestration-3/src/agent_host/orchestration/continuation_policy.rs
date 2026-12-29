@@ -21,7 +21,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     UserInputResponseMode,
 };
 use rt::{Error, Regex, date, str16};
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::rc::Rc;
 
 /// Background commands alone revive a thread only this soon after its last turn ended.
@@ -51,11 +51,6 @@ impl Deref for StopMark {
     type Target = ContinuationDetails;
     fn deref(&self) -> &ContinuationDetails {
         &self.details
-    }
-}
-impl DerefMut for StopMark {
-    fn deref_mut(&mut self) -> &mut ContinuationDetails {
-        &mut self.details
     }
 }
 

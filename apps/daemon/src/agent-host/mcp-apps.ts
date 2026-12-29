@@ -31,7 +31,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import { McpAppSessionUnavailableError, type AgentAdapter } from "./adapter.ts";
-import { AgentChatCommandError } from "./orchestration/errors.ts";
+import { AgentChatCommandError, commandRejected as rejected, invalidCommand as invalid } from "./orchestration/errors.ts";
 
 const MAX_ID_LENGTH = 512;
 const MAX_NAME_LENGTH = 256;
@@ -53,14 +53,6 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
-}
-
-function invalid(message: string): AgentChatCommandError {
-  return new AgentChatCommandError("INVALID_COMMAND", message);
-}
-
-function rejected(message: string): AgentChatCommandError {
-  return new AgentChatCommandError("COMMAND_REJECTED", message);
 }
 
 function boundedString(value: unknown, max: number): string | undefined {

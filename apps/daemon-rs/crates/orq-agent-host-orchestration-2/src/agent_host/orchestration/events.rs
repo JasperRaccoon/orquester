@@ -19,7 +19,6 @@ static BUILT_EVENT: LazyLock<rt::Origin> =
 #[derive(Clone, Debug, Default)]
 pub struct EventBuilderOptions {
     pub command_id: Option<String>,
-    pub causation_event_id: Option<String>,
     pub metadata: DomainEventMetadata,
     /// `None`: the clock's now.
     pub occurred_at: Option<String>,
@@ -46,7 +45,7 @@ impl BuildEvent {
             thread_id: thread_id.to_owned(),
             occurred_at: options.occurred_at.unwrap_or_else(|| self.clock.now_iso()),
             command_id: options.command_id,
-            causation_event_id: options.causation_event_id,
+            causation_event_id: None,
             metadata: options.metadata,
             origin: BUILT_EVENT.clone(),
         };

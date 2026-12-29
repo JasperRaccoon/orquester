@@ -26,7 +26,7 @@ impl IdGen for FixedIds {
     }
 }
 
-/// With no options an event is stamped with the clock and names no command, no cause and no metadata; an option replaces its default.
+/// With no options an event is stamped with the clock and names no command and no metadata; an option replaces its default.
 #[test]
 fn an_event_carries_its_defaults_or_what_the_caller_set() {
     let build = create_event_builder(Rc::new(FixedClock), Rc::new(FixedIds));
@@ -40,12 +40,10 @@ fn an_event_carries_its_defaults_or_what_the_caller_set() {
 
     let options = EventBuilderOptions {
         command_id: Some("c1".to_owned()),
-        causation_event_id: Some("e0".to_owned()),
         occurred_at: Some("earlier".to_owned()),
         ..Default::default()
     };
     expected["commandId"] = "c1".into();
-    expected["causationEventId"] = "e0".into();
     expected["occurredAt"] = "earlier".into();
     assert_eq!(serde_json::to_value(build.build("t1", deleted(), options)).unwrap(), expected);
 }
