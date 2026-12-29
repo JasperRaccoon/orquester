@@ -167,4 +167,7 @@ test("releases: an old one a deletion brings back into the page is recorded sile
   assert.deepEqual(step([release(4), release(3, { prerelease: true }), release(2)]), []);
   assert.deepEqual(step([release(4), release(3), release(2)]), ["3"]);
   assert.deepEqual(step([release(6), release(4), release(3)]), ["6"]);
+  // The cursor of an older build holds no publication date.
+  seen = { "release:5": "v5", "release:4": "v4" };
+  assert.deepEqual(step([release(6), release(4), release(2)]), ["6"]);
 });

@@ -210,4 +210,8 @@ fn an_old_release_is_silent_and_a_promoted_one_fires() {
     assert_eq!(step(&[release(4), pre(3), release(2)]), Vec::<String>::new());
     assert_eq!(step(&[release(4), release(3), release(2)]), ["3"]);
     assert_eq!(step(&[release(6), release(4), release(3)]), ["6"]);
+    // The cursor of an older build holds no publication date.
+    let old = IndexMap::from([5, 4].map(|day| (format!("release:{day}"), format!("v{day}"))));
+    let events = detect_releases(false, then(&old), &[release(6), release(4), release(2)], &repo()).events;
+    assert_eq!(events.into_iter().map(|event| event.key).collect::<Vec<_>>(), ["release:6"]);
 }

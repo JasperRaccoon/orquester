@@ -194,7 +194,15 @@ export function detectReleases(
 ): Detection {
   const seen: Record<string, string> = {};
   const events: DetectedEvent[] = [];
-  const newest = cursor.seen[PUBLISHED_KEY] ?? "";
+  // A cursor of an older build has no date: the seen releases still in the page give it.
+  const newest =
+    cursor.seen[PUBLISHED_KEY] ??
+    items
+      .filter((release) => Object.hasOwn(cursor.seen, `release:${release.id}`))
+      .map((release) => release.publishedAt ?? "")
+      .sort()
+      .at(-1) ??
+    "";
   let published = newest;
   // The page is newest first; fire oldest first.
   for (const release of [...items].reverse()) {

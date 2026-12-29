@@ -212,7 +212,11 @@ pub fn detect_tags(pattern: Option<&str>, cursor: SeenCursor<'_>, refs: &LsRemot
 pub fn detect_releases(include_prereleases: bool, cursor: SeenCursor<'_>, items: &[ReleaseInfo], repo: &RepoInfo) -> Detection {
     let mut seen = IndexMap::new();
     let mut events = Vec::new();
-    let newest = cursor.seen.get(PUBLISHED_KEY).map_or("", String::as_str);
+    // A cursor of an older build has no date: the seen releases still in the page give it.
+    let newest = cursor.seen.get(PUBLISHED_KEY).map(String::as_str).unwrap_or_else(|| {
+        let known = items.iter().filter(|release| cursor.seen.contains_key(&format!("release:{}", release.id)));
+        known.filter_map(|release| release.published_at.as_deref()).max().unwrap_or_default()
+    });
     let mut published = newest;
     // The page is newest first; fire oldest first.
     for release in items.iter().rev() {
