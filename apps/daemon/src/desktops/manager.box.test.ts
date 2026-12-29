@@ -338,6 +338,7 @@ test("a stop or a close while the VM installs gives up the install", async (t) =
     new Promise<void>((resolve) => {
       box.ensure = (_onProgress, signal) =>
         new Promise((_resolve, reject) => {
+          if (signal.aborted) return reject(signal.reason);
           signal.addEventListener("abort", () => reject(signal.reason), { once: true });
           resolve();
         });
@@ -355,6 +356,11 @@ test("a stop or a close while the VM installs gives up the install", async (t) =
   await started;
   assert.equal((await manager.stop(id)).status, "stopped");
   assert.equal((await restarting).error, undefined);
+
+  // So does a restart that still waits its turn in the queue.
+  const queued = manager.restart(id);
+  assert.equal((await manager.stop(id)).status, "stopped");
+  assert.equal((await queued).error, undefined);
 
   started = installing();
   const again = manager.restart(id);

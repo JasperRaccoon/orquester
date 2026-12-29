@@ -203,8 +203,8 @@ interface Runtime {
   statusDetail?: string;
   /** boxes: the pending coalesced `updated` for install progress. */
   progressTimer: NodeJS.Timeout | null;
-  /** boxes: ends the wait for the VM's install when the desktop is stopped or closed. */
-  install: AbortController | null;
+  /** boxes: ends the installs asked for so far (also a queued restart's); a stop or a close replaces it. */
+  install: AbortController;
 }
 
 /** A desktop to reconcile, as it was before its machine was read: what an operation changed meanwhile is not undone. */
@@ -503,7 +503,6 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
     // A stop (or close) while the VM installs bumps this: the start is then off.
     const generation = rt.generation;
     if (boxId !== null && needsInstall(host)) {
-      rt.install = new AbortController();
       let installed: DesktopHostStatus | null;
       try {
         installed = await this.installInBox(rt, boxId, rt.install.signal);
@@ -534,7 +533,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   async stop(id: string): Promise<DesktopSummary> {
     const rt = this.mustGet(id);
     // Before the queue, where a restart may be waiting for the install (a stop out of reach is refused below).
-    if (this.hostOf(rt)?.connected) rt.install?.abort();
+    if (this.hostOf(rt)?.connected) giveUpInstall(rt);
     await this.enqueue(rt, async () => {
       if (!this.isCurrent(rt)) return;
       // A VM desktop is stopped in its VM, so the VM must be reachable (close works without).
@@ -551,13 +550,15 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   /** Start a new host for a stopped (or failed) desktop, same record and size; apps are not relaunched. */
   async restart(id: string): Promise<DesktopSummary> {
     const rt = this.mustGet(id);
+    // Taken before the queue: a stop or a close asked for while this waits its turn counts too.
+    const { signal } = rt.install;
     await this.enqueue(rt, async () => {
       if (!this.isCurrent(rt)) return;
       if (rt.status !== "stopped" && rt.status !== "error") {
         throw new DesktopError(409, "DESKTOP_NOT_STOPPED", "Only a stopped desktop can be restarted.");
       }
       if (rt.record.box !== null) {
-        await this.restartInBox(rt, rt.record.box.id);
+        await this.restartInBox(rt, rt.record.box.id, signal);
         return;
       }
       const host = await this.options.hostStatus();
@@ -610,10 +611,9 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
    * (as `create` does), then starts the host there. An install that cannot
    * happen leaves it `error` with the reason and throws 409.
    */
-  private async restartInBox(rt: Runtime, boxId: string): Promise<void> {
+  private async restartInBox(rt: Runtime, boxId: string, signal: AbortSignal): Promise<void> {
     this.reachable(rt);
     this.requireWritable();
-    const { signal } = (rt.install = new AbortController());
     let host: DesktopHostStatus | null = await this.boxHostStatus(boxId);
     rt.status = "starting";
     rt.error = undefined;
@@ -676,7 +676,7 @@ export class DesktopManager extends EventEmitter<DesktopManagerEvents> {
   /** Stop everything and drop the record and its directory (tab close, project delete). */
   async close(id: string): Promise<void> {
     const rt = this.mustGet(id);
-    rt.install?.abort();
+    giveUpInstall(rt);
     await this.enqueue(rt, async () => {
       if (!this.isCurrent(rt)) return;
       await this.teardown(rt);
@@ -1804,8 +1804,13 @@ function newRuntime(record: DesktopRecord): Runtime {
     linkDown: false,
     reconcilePending: false,
     progressTimer: null,
-    install: null
+    install: new AbortController()
   };
+}
+
+function giveUpInstall(rt: Runtime): void {
+  rt.install.abort();
+  rt.install = new AbortController();
 }
 
 function reconcileTarget(rt: Runtime): ReconcileTarget {

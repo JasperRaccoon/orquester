@@ -147,9 +147,12 @@ impl FakeBox {
             started.resolve(());
             let given_up = Deferred::new();
             let ended = given_up.promise();
+            let already = signal.aborted();
             signal.on_abort(move |_| _ = given_up.resolve(()));
             Box::pin(async move {
-                ended.await;
+                if !already {
+                    ended.await;
+                }
                 Err(rt::Error::new("aborted"))
             })
         }));
@@ -582,6 +585,11 @@ async fn a_stop_or_a_close_gives_up_the_install() {
     started.await;
     assert!(is_stopped(&s.manager.stop(&id).await.unwrap()));
     assert_eq!(restarting.await.unwrap().error, None);
+
+    // So does a restart that still waits its turn in the queue.
+    let (_, queued) = restart();
+    assert!(is_stopped(&s.manager.stop(&id).await.unwrap()));
+    assert_eq!(queued.await.unwrap().error, None);
 
     let (started, again) = restart();
     started.await;

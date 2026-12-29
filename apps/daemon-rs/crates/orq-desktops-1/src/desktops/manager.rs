@@ -237,7 +237,7 @@ struct Runtime {
     status_detail: RefCell<Option<String>>,
     /// boxes: the pending coalesced `updated` for install progress.
     progress_timer: RefCell<Option<Timer>>,
-    /// boxes: ends the wait for the VM's install when the desktop is stopped or closed.
+    /// boxes: ends the installs asked for so far (also a queued restart's); a stop or a close replaces it.
     install: RefCell<AbortController>,
 }
 
@@ -340,16 +340,11 @@ impl Runtime {
             install: RefCell::default(),
         })
     }
-    /// The signal of a new install wait; [`Self::give_up_install`] aborts it.
     fn install_signal(&self) -> AbortSignal {
-        let install = AbortController::new();
-        let signal = install.signal();
-        self.install.replace(install);
-        signal
+        self.install.borrow().signal()
     }
     fn give_up_install(&self) {
-        let install = self.install.borrow().clone();
-        install.abort();
+        self.install.replace(AbortController::new()).abort();
     }
 
     fn id(&self) -> String {
@@ -784,6 +779,8 @@ impl DesktopManager {
     /// Start a new host for a stopped (or failed) desktop, same record and size; apps are not relaunched.
     pub async fn restart(&self, id: &str) -> Result<DesktopSummary> {
         let desk = self.must_get(id)?;
+        // Taken before the queue: a stop or a close asked for while this waits its turn counts too.
+        let signal = desk.install_signal();
         let (this, starting) = (self.rc(), desk.clone());
         self.enqueue(&desk, async move {
             if !this.is_current(&starting) {
@@ -793,7 +790,7 @@ impl DesktopManager {
                 return Err(DesktopError::new(409, "DESKTOP_NOT_STOPPED", "Only a stopped desktop can be restarted.").into());
             }
             if let Some(box_id) = starting.box_id() {
-                return this.restart_in_box(&starting, &box_id).await;
+                return this.restart_in_box(&starting, &box_id, signal).await;
             }
             let host = (this.options.host_status)().await?;
             if !host.available {
@@ -849,10 +846,9 @@ impl DesktopManager {
 
     /// boxes: `restart` of a VM desktop: installs what its VM is missing first (as `create` does), then starts the host there. An install that
     /// cannot happen leaves it `error` with the reason and fails with 409.
-    async fn restart_in_box(self: &Rc<Self>, desk: &Rc<Runtime>, box_id: &str) -> Result<()> {
+    async fn restart_in_box(self: &Rc<Self>, desk: &Rc<Runtime>, box_id: &str, signal: AbortSignal) -> Result<()> {
         self.reachable(desk)?;
         self.require_writable()?;
-        let signal = desk.install_signal();
         let mut host = self.box_host_status(box_id).await?;
         desk.status.set(DesktopStatus::Starting);
         desk.set_error(None);
