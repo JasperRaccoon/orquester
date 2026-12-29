@@ -235,12 +235,12 @@ const RUNNER_CHECK: &str = r#"case "$OS:$RUNNER" in
 esac
 "#;
 
-/// The input check step (bash).
+/// The input check step (bash: `[[ =~ ]]` matches the whole value, so one with a second line is refused).
 fn check_step_script() -> String {
     format!(
 r#"set -eu
-printf '%s' "$BOX_ID" | grep -Eq '^[A-Za-z0-9-]{{8,64}}$' || {{ echo "::error::invalid box_id"; exit 1; }}
-printf '%s' "$DAEMON_URL" | grep -Eq '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$' || {{ echo "::error::invalid daemon_url"; exit 1; }}
+[[ "$BOX_ID" =~ ^[A-Za-z0-9-]{{8,64}}$ ]] || {{ echo "::error::invalid box_id"; exit 1; }}
+[[ "$DAEMON_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] || {{ echo "::error::invalid daemon_url"; exit 1; }}
 case "$LIFETIME" in '' | *[!0-9]*) echo "::error::invalid lifetime_minutes"; exit 1 ;; esac
 if [ "$LIFETIME" -lt 1 ] || [ "$LIFETIME" -gt {BLACKSMITH_MAX_LIFETIME_MINUTES} ]; then echo "::error::lifetime_minutes must be 1-{BLACKSMITH_MAX_LIFETIME_MINUTES}"; exit 1; fi
 {RUNNER_CHECK}case "$PREPARE" in none | devices) ;; *) echo "::error::invalid prepare"; exit 1 ;; esac
@@ -252,7 +252,7 @@ if [ "$LIFETIME" -lt 1 ] || [ "$LIFETIME" -gt {BLACKSMITH_MAX_LIFETIME_MINUTES} 
 fn cache_check_step_script() -> String {
     format!(
 r#"set -eu
-printf '%s' "$REQUEST_ID" | grep -Eq '^[A-Za-z0-9-]{{8,64}}$' || {{ echo "::error::invalid request_id"; exit 1; }}
+[[ "$REQUEST_ID" =~ ^[A-Za-z0-9-]{{8,64}}$ ]] || {{ echo "::error::invalid request_id"; exit 1; }}
 {RUNNER_CHECK}"#
 )
 }
