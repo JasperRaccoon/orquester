@@ -575,18 +575,18 @@ async fn scan_codex_rate_limits(file: &FileHandle) -> Result<Option<CodexTokenCo
 }
 
 /// The newest reading in a Codex home's rollout logs, dated when it was logged; `None` when there is none.
-async fn newest_codex_log_reading(codex_home: &str, now: i64) -> Result<Option<AgentUsage>> {
+async fn newest_codex_log_reading(codex_home: &str, now: i64) -> Option<AgentUsage> {
     // A brand-new session writes its rollout file BEFORE the first token_count event, so the newest-by-mtime file may carry no usage
     // yet. Scan recent files newest-first and use the first that has a real reading.
     for file in rollouts_newest_first(&join(&[codex_home, "sessions"])).await.iter().take(8) {
         let Ok(Some(logged)) = last_codex_rate_limits(file).await else { continue };
-        let agent = parse_codex_usage(&logged.rate_limits, now)?;
+        let agent = parse_codex_usage(&logged.rate_limits, now);
         if agent.available {
             let at = (logged.at as i64).min(now);
-            return Ok(Some(AgentUsage { stale: now - at > USAGE_STALE_AFTER_MS, as_of: Some(date::iso(at)), ..agent }));
+            return Some(AgentUsage { stale: now - at > USAGE_STALE_AFTER_MS, as_of: Some(date::iso(at)), ..agent });
         }
     }
-    Ok(None)
+    None
 }
 
 /// The options of [`should_hide_system_usage`]. A home that is `None` or empty is the agent's own default one.
@@ -694,39 +694,39 @@ struct CodexSource {
     backoff_until: Cell<f64>,
 }
 impl CodexSource {
-    async fn from_logs(&self, now: i64) -> Result<Option<AgentUsage>> {
+    async fn from_logs(&self, now: i64) -> Option<AgentUsage> {
         if self.opts.shared_sessions.as_ref().is_some_and(|shared| shared()) {
-            return Ok(None);
+            return None;
         }
         newest_codex_log_reading(&self.codex_home, now).await
     }
 
     /// The newer of the logs' reading and the endpoint's last answer.
-    async fn last_known(&self, api_key: bool, account_id: Option<&str>, now: i64) -> Result<AgentUsage> {
-        let logged = if api_key { None } else { self.from_logs(now).await? };
+    async fn last_known(&self, api_key: bool, account_id: Option<&str>, now: i64) -> AgentUsage {
+        let logged = if api_key { None } else { self.from_logs(now).await };
         let last_good = self.last_good.borrow().clone().filter(|(_, id)| id.as_deref() == account_id).map(|(good, _)| good);
         if let Some(logged) = logged
             && logged.as_of > last_good.as_ref().and_then(|good| good.as_of.clone())
         {
-            return Ok(logged);
+            return logged;
         }
-        let Some(good) = last_good else { return Ok(updating("codex")) };
+        let Some(good) = last_good else { return updating("codex") };
         let current = |window: &Option<UsageWindow>| current_window(window.as_ref(), now);
-        Ok(AgentUsage { stale: true, session: current(&good.session), weekly: current(&good.weekly), ..good })
+        AgentUsage { stale: true, session: current(&good.session), weekly: current(&good.weekly), ..good }
     }
 
     async fn read(&self) -> Result<Option<AgentUsage>> {
         let now = (self.opts.now)();
         // auth.json missing/unreadable: still try the rollout logs (a session may have logged token_count events even without a usable
         // oauth token here).
-        let Ok(auth) = read_json(&self.auth_file).await else { return self.from_logs(now).await };
+        let Ok(auth) = read_json(&self.auth_file).await else { return Ok(self.from_logs(now).await) };
         let api_key = json::truthy_opt(auth.get("OPENAI_API_KEY")) || json::get_str(&auth, &["auth_mode"]) == Some("apikey");
         let Some(access_token) = json::get_str(&auth, &["tokens", "access_token"]).filter(|t| !t.is_empty()) else {
             if api_key {
                 return Ok(None); // no subscription quota
             }
             // Signed in but no usable reading yet: present + updating (not "not logged in").
-            return Ok(self.from_logs(now).await?.or_else(|| json::truthy(&auth).then(|| updating("codex"))));
+            return Ok(self.from_logs(now).await.or_else(|| json::truthy(&auth).then(|| updating("codex"))));
         };
         let account_id = json::get_str(&auth, &["tokens", "account_id"]);
         if (now as f64) >= self.backoff_until.get() {
@@ -739,7 +739,7 @@ impl CodexSource {
                 }
             }
         }
-        self.last_known(api_key, account_id, now).await.map(Some)
+        Ok(Some(self.last_known(api_key, account_id, now).await))
     }
 
     /// The endpoint's reading; `None` when it gave none.
@@ -764,7 +764,7 @@ impl CodexSource {
             self.backoff_until.set((now + 60_000) as f64);
             return Ok(None);
         }
-        let agent = parse_codex_wham_usage(&res.json().await?, now)?;
+        let agent = parse_codex_wham_usage(&res.json().await?, now);
         if !agent.available {
             return Ok(None);
         }

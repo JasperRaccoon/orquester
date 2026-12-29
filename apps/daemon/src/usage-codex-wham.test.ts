@@ -47,6 +47,12 @@ test("week-only primary_window (7d limit, no secondary) → weekly slot", () => 
   assert.equal(a.weekly?.resetsAt, new Date(weekReset * 1000).toISOString());
 });
 
+test("a window whose reset no date can hold is kept, without the reset", () => {
+  const a = parseCodexWhamUsage({ rate_limit: { primary_window: { used_percent: 5, reset_at: resetSec * 1e6 } } }, NOW);
+  assert.equal(a.session?.percent, 5);
+  assert.equal(a.session?.resetsAt, undefined);
+});
+
 test("unparseable payload → available:false", () => {
   const a = parseCodexWhamUsage({ nope: true }, NOW);
   assert.equal(a.available, false);

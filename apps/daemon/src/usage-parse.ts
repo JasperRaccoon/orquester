@@ -16,8 +16,10 @@ function isoOrUndefined(v: unknown): string | undefined {
 }
 
 function epochSecondsToIso(v: unknown): string | undefined {
-  if (typeof v !== "number" || !Number.isFinite(v)) return undefined;
-  return new Date(v * 1000).toISOString();
+  if (typeof v !== "number") return undefined;
+  // A stamp no date can hold is left out: the window itself still counts.
+  const date = new Date(v * 1000);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
 export function claudePlanLabel(creds: ClaudeCreds): string | undefined {
@@ -213,7 +215,7 @@ function whamWindow(w: unknown, now: number): UsageWindow | null {
   if (pct === null) return null;
   const resetSec = typeof o.reset_at === "number" ? o.reset_at : null;
   const win: UsageWindow = { percent: Math.max(0, Math.min(100, pct)) };
-  if (resetSec !== null && resetSec * 1000 > now - 86_400_000) win.resetsAt = new Date(resetSec * 1000).toISOString();
+  if (resetSec !== null && resetSec * 1000 > now - 86_400_000) win.resetsAt = epochSecondsToIso(resetSec);
   return withWindowMinutes(win, codexLimitSeconds(o));
 }
 
