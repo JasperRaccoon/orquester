@@ -32,6 +32,7 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
     CausedBy, CheckpointFile, CheckpointStatus, ThreadActivityItem, ThreadMessageKind, ThreadMessageRole, ThreadMessageSentBy, ThreadReasoningKind,
     ThreadSessionState, TurnState,
 };
+use rt::lenient_enum;
 use rt::serde_ext::{lenient, lenient_int, lenient_list, lenient_vec};
 use serde::de::Deserializer;
 use serde::ser::{SerializeStruct, Serializer};
@@ -41,18 +42,6 @@ use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-/// A required field of an enum without a default of its own: the value of a missing one, and the reader that takes it for a
-/// spelling this build does not know.
-macro_rules! lenient_enum {
-    ($fallback:ident, $read:ident: $name:ident::$variant:ident) => {
-        const fn $fallback() -> $name {
-            $name::$variant
-        }
-        fn $read<'de, D: Deserializer<'de>>(d: D) -> Result<$name, D::Error> {
-            Ok(lenient::<D, Option<$name>>(d)?.unwrap_or($name::$variant))
-        }
-    };
-}
 lenient_enum! { system_home, read_home: AccountHomeKind::System }
 lenient_enum! { default_mode, read_interaction_mode: InteractionMode::Default }
 lenient_enum! { cancel, read_decision: ApprovalDecision::Cancel }

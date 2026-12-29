@@ -64,6 +64,20 @@ pub mod double_option {
 pub fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> Result<T, D::Error> {
     Ok(serde_json::from_value(Value::deserialize(d)?).unwrap_or_default())
 }
+/// A required field of an enum without a default of its own: the fallback, for a missing one, and the reader that takes it
+/// for a spelling this build does not know.
+#[macro_export]
+macro_rules! lenient_enum {
+    ($(#[$meta:meta])* $fallback:ident, $read:ident: $name:ident::$variant:ident) => {
+        $(#[$meta])*
+        const fn $fallback() -> $name {
+            $name::$variant
+        }
+        fn $read<'de, D: $crate::origin::serde::Deserializer<'de>>(d: D) -> ::std::result::Result<$name, D::Error> {
+            Ok($crate::serde_ext::lenient::<D, Option<$name>>(d)?.unwrap_or($name::$variant))
+        }
+    };
+}
 /// A tolerated list: entries of the wrong shape are dropped, anything that is no array is empty.
 /// `#[serde(default, deserialize_with = "rt::serde_ext::lenient_vec")]`.
 pub fn lenient_vec<'de, D: Deserializer<'de>, T: DeserializeOwned>(d: D) -> Result<Vec<T>, D::Error> {

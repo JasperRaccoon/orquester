@@ -157,12 +157,9 @@ pub struct MachineSudoInfo {
     pub passwordless: Option<bool>,
 }
 
-fn hidden() -> MachineVisibility {
-    MachineVisibility::Hidden
-}
-/// An unreadable visibility is `Hidden`: never more open than the owner chose.
-fn visibility_or_hidden<'de, D: Deserializer<'de>>(d: D) -> Result<MachineVisibility, D::Error> {
-    Ok(rt::serde_ext::lenient::<D, Option<MachineVisibility>>(d)?.unwrap_or_else(hidden))
+rt::lenient_enum! {
+    /// Of an unreadable visibility too: never more open than the owner chose.
+    hidden, visibility_or_hidden: MachineVisibility::Hidden
 }
 /// A capability that is missing or no boolean is off; the others are kept.
 fn capabilities_or_off<'de, D: Deserializer<'de>>(d: D) -> Result<MachineCapabilities, D::Error> {
@@ -217,6 +214,13 @@ pub struct MachineSummary {
     /// The `orq-<name>` alias the caller may `ssh` to right now; absent when none.
     #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub ssh_alias: Option<String>,
+    /// The command that opens a shell with `ssh_alias` where the caller runs, `-F <its config>` included while `~/.ssh/config` does not
+    /// read it. Present exactly when `ssh_alias` is.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    pub ssh_command: Option<String>,
+    /// Why `create_box` cannot take the machine now, as it follows "<name> is …"; absent when it can.
+    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
+    pub create_box_block: Option<String>,
     /// The owner's saved "Pair over SSH" settings (owner only; absent when none are saved).
     #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
     pub ssh_overrides: Option<MachineSshOverrides>,

@@ -20,7 +20,7 @@ use orq_api_agent_chat_4::api_pkg::agent_chat::thread::{
 use orq_api_agent_chat_9::api_pkg::agent_chat::turns::started_turns;
 use rt::serde_ext::{lenient, lenient_int, lenient_int_opt, lenient_nullable, lenient_vec};
 use rt::{json, num, uri};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -75,13 +75,7 @@ pub struct ThreadHeadSettledTurn {
 // A head read over the wire is the answer of a host of another version, which TS casts: an odd field reads as its default and
 // never loses the whole head.
 
-const fn default_mode() -> InteractionMode {
-    InteractionMode::Default
-}
-
-fn mode_or_default<'de, D: Deserializer<'de>>(d: D) -> Result<InteractionMode, D::Error> {
-    Ok(lenient::<D, Option<InteractionMode>>(d)?.unwrap_or(InteractionMode::Default))
-}
+rt::lenient_enum! { default_mode, mode_or_default: InteractionMode::Default }
 
 /// `GET …/head`. Field names a snapshot also has (`head`, `seq`, `pending`, `goal`) mean the same there.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

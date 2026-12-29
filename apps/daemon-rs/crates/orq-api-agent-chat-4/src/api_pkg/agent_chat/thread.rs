@@ -28,25 +28,13 @@ use orq_api_agent_chat_2::api_pkg::agent_chat::runtime_events::{
 use orq_api_agent_chat_3::api_pkg::agent_chat::adapter_types::{
     AccountHomeKind, AgentAdapterId, AttachmentRef, ComposerContextRecord, InteractionMode, ModelSelection, ProviderSessionStatus, RuntimeMode,
 };
+use rt::lenient_enum;
 use rt::serde_ext::{lenient, lenient_int, lenient_int_opt, lenient_list, lenient_nullable, lenient_vec};
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::rc::Rc;
 
-/// A required field of an enum without a default of its own: the fallback, for a missing one, and the reader that takes it
-/// for a spelling this build does not know.
-macro_rules! lenient_enum {
-    ($(#[$meta:meta])* $fallback:ident, $read:ident: $name:ident::$variant:ident) => {
-        $(#[$meta])*
-        const fn $fallback() -> $name {
-            $name::$variant
-        }
-        fn $read<'de, D: Deserializer<'de>>(d: D) -> Result<$name, D::Error> {
-            Ok(lenient::<D, Option<$name>>(d)?.unwrap_or($name::$variant))
-        }
-    };
-}
 lenient_enum! { system_home, read_home: AccountHomeKind::System }
 lenient_enum! { permission, read_request_kind: ProviderRequestKind::Permission }
 lenient_enum! {
@@ -264,7 +252,7 @@ pub struct PendingWakeTask {
 }
 rt::as_read!(PendingWakeTask);
 
-/// A pending WAKE (agent-host restart safety, 2026-10-23): a background task finished after the thread's last turn
+/// A pending WAKE (agent-host restart safety): a background task finished after the thread's last turn
 /// settled, on a provider that starts a turn by itself to hand the agent that result (Claude, Grok, OpenCode), and no turn
 /// has started since. While it is set the agent is about to continue on its own: a deploy's drain waits for it, and a host
 /// that stops anyway leaves it on `meta.json`, so the next host hands the agent the results itself. Cleared when any turn
