@@ -469,9 +469,32 @@ fn reports_a_waiting_thread_as_active() {
     assert_eq!(rows, json!([["thread.state.changed", { "state": "active" }]]));
 }
 
-// Frames that lack a member the protocol always sends (not in the TS suite)
+// Codex frames: a member the protocol always sends is missing, or of another type
 
-/// A usage frame with no `last` still moves the thread's total and the turn's usage.
+/// "a finished command without its output, and with a status this build does not know, is still its row"
+#[test]
+fn a_command_without_its_output_is_still_its_row() {
+    let item = json!({ "type": "commandExecution", "id": "c1", "status": "interrupted", "command": 5, "cwd": "/w" });
+    let rows = notify(&normaliser(), "item/completed", &json!({ "threadId": "t", "turnId": 3, "item": item }));
+    let row = &rows[0];
+    assert_eq!((type_of(row).as_str(), row.item_id.as_deref(), row.turn_id.as_deref()), ("item.completed", Some("c1"), None));
+    assert_eq!(payload(row), json!({ "itemType": "command_execution", "data": { "command": 5, "cwd": "/w" } }));
+    assert_eq!(row.raw.as_ref().unwrap().payload["item"], item, "the raw frame is the one that came");
+}
+
+/// "a delta or an error whose text is none is an empty one"
+#[test]
+fn a_text_that_is_none_is_an_empty_one() {
+    let normaliser = normaliser();
+    let delta = json!({ "threadId": "t", "turnId": "turn-1", "itemId": "m1", "delta": null });
+    let delta = notify(&normaliser, "item/agentMessage/delta", &delta);
+    assert_eq!(payload(&delta[0]), json!({ "streamKind": "assistant_text", "delta": "" }));
+    let failed = json!({ "threadId": "t", "turnId": "turn-1", "willRetry": false, "error": { "message": null, "codexErrorInfo": 5 } });
+    let failed = notify(&normaliser, "error", &failed);
+    assert_eq!(payload(&failed[0]), json!({ "message": "", "class": "unknown", "detail": { "codexErrorInfo": 5 } }));
+}
+
+/// "a usage frame without its last call still counts the turn"
 #[test]
 fn a_usage_frame_without_last_still_counts() {
     let normaliser = normaliser();
@@ -498,7 +521,7 @@ fn an_absent_member_is_no_null_in_a_detail() {
 #[test]
 fn a_malformed_frame_fails_as_ts_does() {
     let failure = |params: Value| normaliser().notification("turn/started", &params).expect_err("a refused frame").message().to_owned();
-    assert_eq!(failure(json!(null)), "Cannot read properties of undefined (reading 'turn')");
+    assert_eq!(failure(json!(null)), "Cannot read properties of undefined (reading 'id')");
     assert_eq!(failure(json!({})), "Cannot read properties of undefined (reading 'id')");
-    assert_eq!(failure(json!({ "turn": null })), "Cannot read properties of null (reading 'id')");
+    assert_eq!(failure(json!({ "turn": null })), "Cannot read properties of undefined (reading 'id')");
 }

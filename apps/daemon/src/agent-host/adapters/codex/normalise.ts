@@ -30,8 +30,11 @@ import {
   type UserInputQuestion
 } from "@orquester/api/agent-chat";
 
+import { isRecord } from "@orquester/config/json";
+import { asReceived } from "../../support/frame-shape.ts";
 import type { CodexProtocol, ServerNotificationMethod } from "./_generated/index.ts";
 import { childItemId, notificationThreadId, routeCodexChildNotification } from "./child-routing.ts";
+import { readableParams } from "./frames.ts";
 import { CodexGoalTracker, agentGoalFromCodex } from "./goal.ts";
 import { classifyItem, type ClassifiedItem, type CodexThreadItem } from "./items.ts";
 import { usageWindowsFromRateLimits, CodexUsageTracker } from "./usage.ts";
@@ -257,8 +260,8 @@ export class CodexNormaliser {
   private rememberRateLimitWindows(snapshot: CodexProtocol.v2.RateLimitSnapshot): void {
     const limitId = snapshot.limitId ?? "codex";
     for (const [slot, window] of [
-      ["primary", snapshot.primary],
-      ["secondary", snapshot.secondary]
+      ["primary", snapshot.primary ?? null],
+      ["secondary", snapshot.secondary ?? null]
     ] as const) {
       if (window === null) {
         continue;
@@ -312,7 +315,7 @@ export class CodexNormaliser {
     if (this.turnLimitRaised) {
       return [];
     }
-    const info = turn.error?.codexErrorInfo ?? null;
+    const info = errorInfoOf(turn.error);
     const previous = this.lastTurnErrorInfo;
     const decidedByCompletion =
       info !== null &&
@@ -603,10 +606,11 @@ export class CodexNormaliser {
     // connection-scoped (`account/rateLimits/updated`) and is ours.
     const own = this.ownThreadId();
     const about = notificationThreadId(method, params);
+    const readable = readableParams(method, params);
     if (own !== null && about !== null && about !== own) {
-      return this.childNotification(method, about, params, raw());
+      return this.childNotification(method, about, readable, raw());
     }
-    return this.notificationForOwnThread(method, params);
+    return this.notificationForOwnThread(method, readable);
   }
 
   /**
@@ -621,7 +625,7 @@ export class CodexNormaliser {
     const raw = (): RuntimeEventRaw => ({
       source: CODEX_RAW_NOTIFICATION,
       method,
-      payload: params
+      payload: asReceived(params)
     });
 
     switch (method) {
@@ -768,7 +772,7 @@ export class CodexNormaliser {
             type: "turn.plan.updated",
             payload: {
               explanation: p.explanation,
-              plan: p.plan.map((step) => ({ step: step.step, status: step.status }))
+              plan: p.plan.map((step) => ({ step: step.step, status: step.status ?? "pending" }))
             },
             turnId: p.turnId,
             providerRefs: { providerTurnId: p.turnId },
@@ -790,7 +794,7 @@ export class CodexNormaliser {
         return [
           {
             type: "item.updated",
-            payload: { itemType: "file_change", status: "inProgress", data: p },
+            payload: { itemType: "file_change", status: "inProgress", data: asReceived(p) },
             turnId: p.turnId,
             itemId: p.itemId,
             providerRefs: { providerTurnId: p.turnId, providerItemId: p.itemId },
@@ -804,7 +808,7 @@ export class CodexNormaliser {
           {
             type: "tool.progress",
             payload: {
-              toolUseId: p.itemId,
+              toolUseId: p.itemId ?? "",
               ...(typeof p.message === "string" && p.message.length > 0
                 ? { summary: p.message }
                 : {})
@@ -898,7 +902,8 @@ export class CodexNormaliser {
         const p = params as CodexProtocol.v2.ErrorNotification;
         const message = presentableError(p.error.message);
         this.lastTurnError = p.error.message;
-        this.lastTurnErrorInfo = p.error.codexErrorInfo;
+        const info = errorInfoOf(p.error);
+        this.lastTurnErrorInfo = info;
         // `willRetry` maps DIRECTLY onto "retryable provider errors are
         // runtime.warning, terminal ones runtime.error" — no heuristic needed
         // (fixtures README observation 13).
@@ -914,7 +919,7 @@ export class CodexNormaliser {
         }
         // Only the TERMINAL error names an account failure:
         // a retry that may still succeed is not acted on.
-        const reason = failureReasonOf(p.error.codexErrorInfo);
+        const reason = failureReasonOf(info);
         const resetsAt = reason === "usage_limit" ? this.exhaustedWindowResetsAt() : undefined;
         if (reason === "usage_limit") {
           this.turnLimitRaised = true;
@@ -924,7 +929,7 @@ export class CodexNormaliser {
             type: "runtime.error",
             payload: {
               message,
-              class: errorClassOf(p.error.codexErrorInfo),
+              class: errorClassOf(info),
               detail: { codexErrorInfo: p.error.codexErrorInfo },
               ...(reason !== undefined ? { reason } : {}),
               ...(resetsAt !== undefined ? { resetsAt } : {})
@@ -964,7 +969,7 @@ export class CodexNormaliser {
       }
       case "windows/worldWritableWarning": {
         const p = params as CodexProtocol.v2.WindowsWorldWritableWarningNotification;
-        return [{ type: "runtime.warning", payload: { message: JSON.stringify(p) }, raw: raw() }];
+        return [{ type: "runtime.warning", payload: { message: JSON.stringify(asReceived(p)) }, raw: raw() }];
       }
 
       // --------------------------------------------------------------- account
@@ -1108,7 +1113,7 @@ export class CodexNormaliser {
             type: "runtime.warning",
             payload: {
               message: `Unrecognised codex notification: ${String(method)}`,
-              detail: params
+              detail: asReceived(params)
             },
             raw: raw()
           }
@@ -1177,7 +1182,7 @@ export class CodexNormaliser {
     // captures, but fully typed in the bindings (`AgentMessageDelivery`,
     // `AsyncUserInputQuestion`).
     if (phase === "completed" && item.type === "agentMessage" && item.delivery === "async") {
-      const asyncQuestions = toAsyncUserInputQuestions(item.questions);
+      const asyncQuestions = toAsyncUserInputQuestions(item.questions ?? null);
       if (asyncQuestions.length > 0) {
         events.push({
           type: "user-input.requested",
@@ -1270,7 +1275,7 @@ export class CodexNormaliser {
         this.spawnPrompts.delete(oldest.value);
       }
     }
-    for (const receiver of item.receiverThreadIds) {
+    for (const receiver of item.receiverThreadIds ?? []) {
       if (!this.childTurns.has(receiver)) {
         this.childPrompts.set(receiver, { callId: callKey, prompt });
       }
@@ -1546,8 +1551,8 @@ export class CodexNormaliser {
         return [
           {
             type: "item.updated",
-            payload: { itemType: "file_change", status: "inProgress", data: p, agentId: childThreadId },
-            ...this.childCallEnvelope(childThreadId, p.turnId, p.itemId),
+            payload: { itemType: "file_change", status: "inProgress", data: asReceived(p), agentId: childThreadId },
+            ...this.childCallEnvelope(childThreadId, p.turnId, p.itemId ?? ""),
             raw
           }
         ];
@@ -1557,7 +1562,7 @@ export class CodexNormaliser {
         // writes no row); a child's is the child's heartbeat — its task, so it
         // persists as the agent's "what it is doing now", named by the call.
         const p = params as CodexProtocol.v2.McpToolCallProgressNotification;
-        const envelope = this.childCallEnvelope(childThreadId, p.turnId, p.itemId);
+        const envelope = this.childCallEnvelope(childThreadId, p.turnId, p.itemId ?? "");
         const title = this.openChildItems.get(envelope.itemId)?.title;
         return [
           {
@@ -1586,7 +1591,7 @@ export class CodexNormaliser {
                 method === "item/commandExecution/outputDelta" ? "command_output" : "file_change_output",
               delta: p.delta
             },
-            ...this.childCallEnvelope(childThreadId, p.turnId, p.itemId),
+            ...this.childCallEnvelope(childThreadId, p.turnId, p.itemId ?? ""),
             raw
           }
         ];
@@ -2070,6 +2075,12 @@ function truncate(value: string): string {
   return value.length <= MAX_ERROR_CHARS ? value : `${value.slice(0, MAX_ERROR_CHARS - 1)}…`;
 }
 
+/** An error's `codexErrorInfo` variant: a name, or an object with that one key. */
+function errorInfoOf(error: { codexErrorInfo?: unknown } | null | undefined): CodexProtocol.v2.CodexErrorInfo | null {
+  const info = error?.codexErrorInfo;
+  return typeof info === "string" || isRecord(info) ? (info as CodexProtocol.v2.CodexErrorInfo) : null;
+}
+
 /** The `codexErrorInfo` variant's name: the string itself, or the object's one key. */
 function errorInfoCode(info: CodexProtocol.v2.CodexErrorInfo | null): string | null {
   if (info === null) {
@@ -2244,7 +2255,7 @@ function remember(memory: Set<string>, id: string, cap: number): void {
 }
 
 function hookStderr(run: CodexProtocol.v2.HookRunSummary): string | undefined {
-  const lines = run.entries
+  const lines = (run.entries ?? [])
     .filter((entry) => entry.kind === "error" || entry.kind === "warning")
     .map((entry) => entry.text)
     .filter((text) => text.length > 0);

@@ -619,3 +619,45 @@ describe("codex replay — thread/status/changed carries waitingOnApproval", () 
     ]);
   });
 });
+
+describe("codex frames — a member the protocol always sends is missing, or of another type", () => {
+  const usage = { totalTokens: 7, inputTokens: 5, outputTokens: 2 };
+  const fold = (frames: readonly [string, unknown][]) => {
+    const normaliser = new CodexNormaliser({ usage: new CodexUsageTracker() });
+    return frames.flatMap(([method, params]) => normaliser.notification(method as never, params));
+  };
+  const turn = (status: string) => ({ threadId: "t", turn: { id: "turn-1", status } });
+
+  it("a finished command without its output, and with a status this build does not know, is still its row", () => {
+    const item = { type: "commandExecution", id: "c1", status: "interrupted", command: 5, cwd: "/w" };
+    const [row] = fold([["item/completed", { threadId: "t", turnId: 3, item }]]);
+    assert.deepEqual(
+      [row?.type, row?.itemId, row?.turnId, JSON.parse(JSON.stringify(row?.payload))],
+      ["item.completed", "c1", undefined, { itemType: "command_execution", data: { command: 5, cwd: "/w" } }]
+    );
+    assert.deepEqual((row?.raw?.payload as { item: unknown }).item, item, "the raw frame is the one that came");
+  });
+
+  it("a usage frame without its last call still counts the turn", () => {
+    const events = fold([
+      ["turn/started", turn("inProgress")],
+      ["thread/tokenUsage/updated", { threadId: "t", turnId: "turn-1", tokenUsage: { total: usage } }],
+      ["turn/completed", turn("completed")]
+    ]);
+    const used = events.find((event) => event.type === "thread.token-usage.updated");
+    assert.deepEqual(used?.payload, {
+      usage: { usedTokens: 0, totalProcessedTokens: 7, compactsAutomatically: true }
+    });
+    const settled = events.find((event) => event.type === "turn.completed");
+    assert.equal((settled?.payload as { tokenUsage: { inputTokens: number } }).tokenUsage.inputTokens, 5);
+  });
+
+  it("a delta or an error whose text is none is an empty one", () => {
+    const [delta, failed] = fold([
+      ["item/agentMessage/delta", { threadId: "t", turnId: "turn-1", itemId: "m1", delta: null }],
+      ["error", { threadId: "t", turnId: "turn-1", willRetry: false, error: { message: null, codexErrorInfo: 5 } }]
+    ]);
+    assert.deepEqual(delta?.payload, { streamKind: "assistant_text", delta: "" });
+    assert.deepEqual(failed?.payload, { message: "", class: "unknown", detail: { codexErrorInfo: 5 } });
+  });
+});

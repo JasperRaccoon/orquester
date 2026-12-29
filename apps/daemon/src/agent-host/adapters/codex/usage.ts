@@ -57,8 +57,9 @@ export class CodexUsageTracker {
     // Using `ZERO` instead would charge that turn the whole thread — the exact
     // thing the rule below forbids.
     const previousTotal = this.latestTotal;
-    this.latestTotal = notification.tokenUsage.total;
-    this.latestLast = notification.tokenUsage.last;
+    const { total = ZERO, last = ZERO } = notification.tokenUsage;
+    this.latestTotal = total;
+    this.latestLast = last;
     this.contextWindow = notification.tokenUsage.modelContextWindow;
     if (notification.turnId.length > 0) {
       this.turnObserved.add(notification.turnId);
@@ -74,7 +75,7 @@ export class CodexUsageTracker {
         // thing to a pre-turn snapshot that exists.
         this.turnBaselines.set(
           notification.turnId,
-          previousTotal ?? subtractLast(notification.tokenUsage)
+          previousTotal ?? subtractLast(total, last)
         );
       }
     }
@@ -160,8 +161,7 @@ export class CodexUsageTracker {
  * model call. The one baseline available for a turn whose start we never saw
  * and for which no earlier observation exists.
  */
-function subtractLast(usage: CodexProtocol.v2.ThreadTokenUsage): Breakdown {
-  const { total, last } = usage;
+function subtractLast(total: Breakdown, last: Breakdown): Breakdown {
   return {
     totalTokens: clampNonNegative(total.totalTokens - last.totalTokens),
     inputTokens: clampNonNegative(total.inputTokens - last.inputTokens),
@@ -195,11 +195,11 @@ export function usageWindowsFromRateLimits(
 ): ProviderUsageWindow[] {
   const limitId = snapshot.limitId ?? "codex";
   const windows: ProviderUsageWindow[] = [];
-  const primary = toWindow(`${limitId}:primary`, snapshot.primary, snapshot.limitName);
+  const primary = toWindow(`${limitId}:primary`, snapshot.primary ?? null, snapshot.limitName);
   if (primary !== undefined) {
     windows.push(primary);
   }
-  const secondary = toWindow(`${limitId}:secondary`, snapshot.secondary, snapshot.limitName);
+  const secondary = toWindow(`${limitId}:secondary`, snapshot.secondary ?? null, snapshot.limitName);
   if (secondary !== undefined) {
     windows.push(secondary);
   }

@@ -22,6 +22,7 @@ import {
   type RuntimeItemStatus
 } from "@orquester/api/agent-chat";
 
+import { asReceived } from "../../support/frame-shape.ts";
 import type { CodexProtocol } from "./_generated/index.ts";
 import { imageGenerationFailureDetail } from "./image-generation.ts";
 
@@ -62,6 +63,8 @@ export interface ClassifiedItem {
  * then the spelling decides.
  */
 export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string): ClassifiedItem {
+  // What a row keeps of its item is what the provider sent, not the readable copy of it (`frames.ts`).
+  const sent = asReceived(item) as Record<string, unknown>;
   switch (item.type) {
     case "userMessage":
       return { itemType: "user_message" };
@@ -75,9 +78,9 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
         itemType: "assistant_message",
         ...(item.phase !== null ? { detail: item.phase } : {}),
         data: {
-          phase: item.phase,
-          delivery: item.delivery,
-          questions: item.questions
+          phase: sent.phase,
+          delivery: sent.delivery,
+          questions: sent.questions
         }
       };
 
@@ -85,11 +88,11 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
       return {
         itemType: "dynamic_tool_call",
         title: item.name,
-        data: { name: item.name, namespace: item.namespace }
+        data: { name: sent.name, namespace: sent.namespace }
       };
 
     case "plan":
-      return { itemType: "plan", data: { text: item.text } };
+      return { itemType: "plan", data: { text: sent.text } };
 
     case "reasoning":
       // Observed with EMPTY summary and content on this CLI even with
@@ -108,17 +111,17 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
         item.aggregatedOutput !== null ? boundCommandOutput(item.aggregatedOutput) : null;
       return {
         itemType: "command_execution",
-        status: item.status,
+        status: itemStatus(item.status),
         title: item.command,
         ...(item.aggregatedOutput !== null ? { detail: item.aggregatedOutput } : {}),
         ...(output?.truncated === true ? { truncated: true } : {}),
         data: {
-          command: item.command,
-          cwd: item.cwd,
-          source: item.source,
-          commandActions: item.commandActions,
-          exitCode: item.exitCode,
-          durationMs: item.durationMs,
+          command: sent.command,
+          cwd: sent.cwd,
+          source: sent.source,
+          commandActions: sent.commandActions,
+          exitCode: sent.exitCode,
+          durationMs: sent.durationMs,
           ...(output !== null ? { item: { aggregatedOutput: output.text } } : {})
         }
       };
@@ -127,24 +130,25 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
     case "fileChange":
       return {
         itemType: "file_change",
-        status: item.status,
-        title: fileChangeTitle(item.changes),
-        data: { changes: item.changes }
+        status: itemStatus(item.status),
+        title: fileChangeTitle(item.changes ?? []),
+        data: { changes: sent.changes }
       };
 
     case "mcpToolCall": {
+      const result = item.result ?? null;
       const ours = sessionToolsServer !== undefined ? item.server === sessionToolsServer : isSessionToolsServerName(item.server);
       return {
         itemType: "mcp_tool_call",
-        status: item.status,
-        title: `${item.server}: ${item.tool}`,
-        ...(item.error !== null ? { detail: item.error.message } : {}),
+        status: itemStatus(item.status),
+        title: `${item.server}: ${item.tool ?? ""}`,
+        ...(typeof item.error?.message === "string" ? { detail: item.error.message } : {}),
         data: {
-          server: item.server,
-          tool: item.tool,
-          arguments: item.arguments,
-          readOnlyHint: item.readOnlyHint,
-          durationMs: item.durationMs,
+          server: sent.server,
+          tool: sent.tool,
+          arguments: sent.arguments,
+          readOnlyHint: sent.readOnlyHint,
+          durationMs: sent.durationMs,
           // A session tool's result carries the reference fields its row
           // renders from, and a call whose tool names an MCP App resource
           // replays its result into the app, so those results are kept;
@@ -153,10 +157,10 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
           // persisted bounded as a session tool's is (ingestion): no image
           // bytes, base64 blob or oversized string in `events.ndjson` — the
           // model already had it whole.
-          ...(item.result !== null && ours
-            ? { result: item.result }
-            : item.result !== null && namesMcpAppResource(item)
-              ? { result: boundSessionToolData(item.result) }
+          ...(result !== null && ours
+            ? { result }
+            : result !== null && namesMcpAppResource(item)
+              ? { result: boundSessionToolData(result) }
               : {}),
           // Provenance where the session knows it: a user's own `orquester` server is never ours.
           ...(sessionToolsServer !== undefined ? { sessionToolsServer: ours } : {})
@@ -167,9 +171,9 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
     case "dynamicToolCall":
       return {
         itemType: "dynamic_tool_call",
-        status: item.status,
-        title: item.namespace !== null ? `${item.namespace}: ${item.tool}` : item.tool,
-        data: { tool: item.tool, namespace: item.namespace, arguments: item.arguments }
+        status: itemStatus(item.status),
+        title: item.namespace !== null ? `${item.namespace}: ${item.tool ?? ""}` : (item.tool ?? ""),
+        data: { tool: sent.tool, namespace: sent.namespace, arguments: sent.arguments }
       };
 
     case "collabAgentToolCall":
@@ -179,11 +183,11 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
         title: item.tool,
         ...(item.prompt !== null ? { detail: item.prompt } : {}),
         data: {
-          tool: item.tool,
-          senderThreadId: item.senderThreadId,
-          receiverThreadIds: item.receiverThreadIds,
-          model: item.model,
-          reasoningEffort: item.reasoningEffort
+          tool: sent.tool,
+          senderThreadId: sent.senderThreadId,
+          receiverThreadIds: sent.receiverThreadIds,
+          model: sent.model,
+          reasoningEffort: sent.reasoningEffort
         }
       };
 
@@ -194,9 +198,9 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
       return {
         itemType: "unknown",
         data: {
-          kind: item.kind,
-          agentThreadId: item.agentThreadId,
-          agentPath: item.agentPath
+          kind: sent.kind,
+          agentThreadId: sent.agentThreadId,
+          agentPath: sent.agentPath
         }
       };
 
@@ -204,21 +208,21 @@ export function classifyItem(item: CodexThreadItem, sessionToolsServer?: string)
       return {
         itemType: "web_search",
         title: item.query,
-        data: { query: item.query, action: item.action }
+        data: { query: sent.query, action: sent.action }
       };
 
     case "imageView":
       return {
         itemType: "image_view",
         title: item.path,
-        data: { path: item.path }
+        data: { path: sent.path }
       };
 
     case "sleep":
       return {
         itemType: "unknown",
         title: `sleep ${item.durationMs}ms`,
-        data: { durationMs: item.durationMs }
+        data: { durationMs: sent.durationMs }
       };
 
     case "imageGeneration": {
@@ -313,12 +317,25 @@ function fileChangeTitle(changes: readonly CodexProtocol.v2.FileUpdateChange[]):
   if (changes.length === 1) {
     return changes[0]!.path;
   }
-  return `${changes[0]!.path} +${changes.length - 1} more`;
+  return `${changes[0]!.path ?? ""} +${changes.length - 1} more`;
+}
+
+/** A status this build does not know says nothing of the row. */
+function itemStatus(status: string): RuntimeItemStatus | undefined {
+  switch (status) {
+    case "inProgress":
+    case "completed":
+    case "failed":
+    case "declined":
+      return status;
+    default:
+      return undefined;
+  }
 }
 
 /** `interrupted` has no `RuntimeItemStatus` equivalent; it settles as `failed`. */
-function collabStatus(status: CodexProtocol.v2.CollabAgentToolCallStatus): RuntimeItemStatus {
-  return status === "interrupted" ? "failed" : status;
+function collabStatus(status: CodexProtocol.v2.CollabAgentToolCallStatus): RuntimeItemStatus | undefined {
+  return status === "interrupted" ? "failed" : itemStatus(status);
 }
 
 /** Whether an `mcpToolCall`'s tool names an MCP App (`ui://`) resource, in either field Codex reports it. */

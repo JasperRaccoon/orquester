@@ -233,7 +233,7 @@ fn bound_command_output(text: &str) -> (&str, bool) {
 }
 
 fn file_change_title(changes: Option<&Value>) -> Option<String> {
-    let changes = changes.and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let changes: Vec<&Value> = changes.and_then(Value::as_array).into_iter().flatten().filter(|change| change.is_object()).collect();
     let Some(first) = changes.first() else { return Some("file change".to_owned()) };
     let path = text(first, "path");
     if changes.len() == 1 {

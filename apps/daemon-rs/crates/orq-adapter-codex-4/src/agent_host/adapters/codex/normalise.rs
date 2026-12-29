@@ -510,12 +510,13 @@ impl CodexNormaliser {
                 of_turn(Body::TurnDiffUpdated(TurnDiffUpdatedPayload { unified_diff: diff }), text(params, "turnId"))
             }
             Method::TurnPlanUpdated => {
-                let plan = member(params, "plan", "map")?.as_array().map_or(&[][..], Vec::as_slice);
+                let plan = params.get("plan").and_then(Value::as_array).ok_or_else(|| nothing_to_read("map"))?;
                 of_turn(
                     Body::TurnPlanUpdated(TurnPlanUpdatedPayload {
-                        explanation: params.get("explanation").map(|explanation| explanation.as_str().map(str::to_owned)),
+                        explanation: Some(text(params, "explanation").map(str::to_owned)),
                         plan: plan
                             .iter()
+                            .filter(|step| step.is_object())
                             .map(|step| RuntimePlanStep {
                                 step: string(step, "step"),
                                 status: text(step, "status").map(RuntimePlanStepStatus::from).unwrap_or(RuntimePlanStepStatus::Pending),
@@ -579,7 +580,7 @@ impl CodexNormaliser {
                 let error = member(params, "error", "message")?;
                 let provider_message = string(error, "message");
                 let message = presentable_error(&provider_message);
-                let info = present(error, "codexErrorInfo");
+                let info = error_info_of(error);
                 *self.last_turn_error.borrow_mut() = Some(provider_message);
                 *self.last_turn_error_info.borrow_mut() = info.cloned();
                 let detail = Some(Value::Object(pick(error, &["codexErrorInfo"])));
@@ -747,7 +748,7 @@ impl CodexNormaliser {
         if self.turn_limit_raised.get() {
             return None;
         }
-        let info = present(turn, "error").and_then(|error| present(error, "codexErrorInfo"));
+        let info = turn.get("error").and_then(error_info_of);
         let previous = self.last_turn_error_info.borrow().clone();
         let decided_by_completion =
             info.is_some() && (exhaustion_http_status(info).is_some() || error_info_code(info) != error_info_code(previous.as_ref()));
@@ -803,7 +804,7 @@ impl CodexNormaliser {
                 turn_id: open.turn_id,
                 item_id: Some(item_id),
                 agent_id: Some(open.child_thread_id.clone()),
-                provider_refs: Some(item_refs(Some(&open.child_turn_id), Some(&open.provider_item_id))),
+                provider_refs: Some(item_refs(json::non_empty(Some(&open.child_turn_id)), Some(&open.provider_item_id))),
                 raw: raw.cloned(),
                 ..RuntimeEventDraft::new(RuntimeEventBody::ItemCompleted(ItemLifecyclePayload {
                     status: Some(status),
@@ -1252,18 +1253,18 @@ impl CodexNormaliser {
                 // The child's own spend: the roster's usage, never the parent's meter. `total` is the child thread's running total, which the
                 // roster keeps the largest of.
                 let total = member(member(params, "tokenUsage", "total")?, "total", "totalTokens")?;
-                let count = |key: &str| total.get(key).and_then(json::int);
+                let count = |key: &str| total.get(key).and_then(json::int).unwrap_or(0);
                 Ok(vec![with_base(Body::TaskProgress(TaskProgressPayload {
                     linkage,
                     // No name here: a tick with one writes a progress row too, which would replace the last tool. The linkage carries the title.
                     task_id: task_id(),
                     description: String::new(),
                     usage: Some(RuntimeTaskUsage {
-                        total_tokens: count("totalTokens").unwrap_or(0),
-                        input_tokens: count("inputTokens"),
-                        cached_input_tokens: count("cachedInputTokens"),
-                        output_tokens: count("outputTokens"),
-                        reasoning_output_tokens: count("reasoningOutputTokens"),
+                        total_tokens: count("totalTokens"),
+                        input_tokens: Some(count("inputTokens")),
+                        cached_input_tokens: Some(count("cachedInputTokens")),
+                        output_tokens: Some(count("outputTokens")),
+                        reasoning_output_tokens: Some(count("reasoningOutputTokens")),
                         tool_uses: self.child_tool_uses.borrow().get(child_thread_id).copied(),
                         duration_ms: None,
                     }),
@@ -1469,14 +1470,18 @@ fn raw_notification(method: &str, params: &Value) -> RuntimeEventRaw {
     RuntimeEventRaw { source: CODEX_RAW_NOTIFICATION, method: Some(method.to_owned()), message_type: None, payload: params.clone() }
 }
 
-/// `value[key]` where TS goes on to read `[next]` of it: the `TypeError` it throws on a frame that lacks it.
+/// The object `value[key]`, where TS goes on to read `[next]` of it: the `TypeError` it throws on a frame that lacks it.
 fn member<'a>(value: &'a Value, key: &str, next: &str) -> Result<&'a Value> {
-    present(value, key).ok_or_else(|| {
-        // A `value` that is no object is a frame without `params`.
-        let next = if value.is_null() { key } else { next };
-        let found = if value.get(key).is_some() { "null" } else { "undefined" };
-        Error::type_error(format!("Cannot read properties of {found} (reading '{next}')"))
-    })
+    value.get(key).filter(|value| value.is_object()).ok_or_else(|| nothing_to_read(next))
+}
+
+fn nothing_to_read(next: &str) -> Error {
+    Error::type_error(format!("Cannot read properties of undefined (reading '{next}')"))
+}
+
+/// An error's `codexErrorInfo` variant: a name, or an object with that one key.
+fn error_info_of(error: &Value) -> Option<&Value> {
+    error.get("codexErrorInfo").filter(|info| info.is_string() || info.is_object())
 }
 
 /// `value[key]`, empty when it is not a string.
@@ -1521,7 +1526,7 @@ fn token_usage_notification(params: &Value) -> Result<ThreadTokenUsageUpdatedNot
 /// What the windows are read from; the rest of the snapshot (credits, plan, spend control) is nobody's here.
 fn rate_limit_snapshot(value: &Value) -> RateLimitSnapshot {
     let window = |key: &str| {
-        present(value, key).map(|window| RateLimitWindow {
+        value.get(key).filter(|window| window.is_object()).map(|window| RateLimitWindow {
             used_percent: window.get("usedPercent").and_then(json::num).unwrap_or(f64::NAN),
             window_duration_mins: window.get("windowDurationMins").and_then(json::int),
             resets_at: window.get("resetsAt").and_then(json::int),
