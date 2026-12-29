@@ -375,6 +375,8 @@ elif [ "$target_dir" = "$live_dir" ] || [ "$target_dir" = "$prev_dir_before" ]; 
   # Never delete the release that runs (or the previous one) to rebuild it. Its tree may have been
   # reset in place to another commit (see is_complete): build the one it is deployed as.
   warn "WARNING: $target_dir is not a complete build of ${new_head:0:7}; building it in place."
+  # Its marker may name this very commit: after the reset, a run that takes over or comes later would believe it.
+  $SUDO rm -f -- "$target_dir/$COMPLETE_FILE"
   $SUDO git -C "$target_dir" reset --hard -q "$new_head"
 elif [ "$from_layout_script" -eq 1 ] && [ "$($SUDO git -C "$target_dir" rev-parse HEAD 2>/dev/null)" = "$new_head" ]; then
   fresh=1 # created by the script that handed over, just before

@@ -152,6 +152,8 @@ else
     # in place): rebuilt in place at $sha, as provision always did — never deleted under the daemon
     # that may run from it.
     log "release ${sha:0:12} is live but not a complete build of it — rebuilding it in place"
+    # Its marker may name this very commit: after the reset, a run that comes later would believe it.
+    rm -f -- "$release_dir/$MARKER"
     git -C "$release_dir" reset --hard -q "$sha"
   else
     # A leftover of an interrupted run: start that release over from a clean worktree.

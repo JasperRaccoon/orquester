@@ -717,6 +717,22 @@ test("a release whose tree was reset in place to another commit is rebuilt, not 
   assert.equal(restarts().at(-1), next);
 });
 
+test("a release being rebuilt in place is not taken for complete by the script it is handed to, nor after its build failed", () => {
+  const next = release("ok", "1.1.0", { "deploy/lib/remote-update.sh": `${OURS}# 1.1.0's own\n` });
+  assert.equal(deploy().code, 0);
+  release("ok", "1.2.0");
+  assert.equal(deploy().code, 0);
+  git(dirOf(next), "reset", "-q", "--hard", good);
+  writeFileSync(join(stubs, "fail-install"), "");
+  const failed = deploy({ RESET_REF: next });
+  assert.equal(failed.code, 1, failed.out + failed.err);
+  rmSync(join(stubs, "fail-install"));
+  const result = deploy({ RESET_REF: next });
+  assert.equal(result.code, 0, result.out + result.err);
+  assert.equal(installs().length, 4, "built by both runs");
+  assertRelease(dirOf(next), next);
+});
+
 test("an update that would leave the volume nearly full is refused before anything changes", () => {
   release("ok", "1.1.0");
   const result = deploy({ RELEASE_MIN_FREE_MB: "999999999" });
