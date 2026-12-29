@@ -28,7 +28,7 @@ use orq_api_5::api_pkg::{
 };
 use orq_config_3::config_pkg::{NO_LOOP_LIMIT, TriggerGitConfig, WorkflowProjectSource};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions, DaemonResponse};
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
+use orq_mcp_1::mcp::errors::{ToolError, daemon_error, expect_ok};
 use orq_mcp_1::mcp::result::clip_text;
 use orq_mcp_2::mcp::addressing::{canonical_project, project_names_for};
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, code, diff, fields, flagged_row, row, titled_text};
@@ -720,12 +720,10 @@ pub async fn resolve_saved_prompts(api: &dyn DaemonApi, ids: &[String]) -> Resul
             found.insert(id.clone(), None);
             continue;
         }
-        if res.status >= 400 {
-            return Err(daemon_error(&res, None).into());
-        }
-        let prompt = json::get_str(&res.body, &["body"]).map(|body| ReferencedPrompt {
+        let answer: Value = expect_ok(res)?;
+        let prompt = json::get_str(&answer, &["body"]).map(|body| ReferencedPrompt {
             id: id.clone(),
-            title: text_or(&res.body, "title", ""),
+            title: text_or(&answer, "title", ""),
             body: body.to_owned(),
             sha256: crypto::sha256_hex(body),
         });

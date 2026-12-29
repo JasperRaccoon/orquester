@@ -38,9 +38,9 @@ use orq_api_5::api_pkg::{
 };
 use orq_boxes_temporary_1::boxes::temporary::contract::{BoxExecRequest, BoxExecResult, BoxOutputTail, BoxShell, BoxTransferRequest, BoxTransferResult};
 use orq_contracts_1::mcp::daemon_api_contract::{
-    DaemonApi, DaemonChatBox, DaemonChatBoxTarget, DaemonMethod, DaemonOperationOptions, DaemonRequestOptions, DaemonResponse,
+    DaemonApi, DaemonChatBox, DaemonChatBoxTarget, DaemonMethod, DaemonOperationOptions, DaemonRequestOptions,
 };
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error, invalid, unwrap};
+use orq_mcp_1::mcp::errors::{ToolError, expect_ok, invalid, unwrap};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_2::mcp::addressing::caller_host_path;
 use orq_mcp_catalog_1::mcp::catalog::approval_card::{caution, fields, row, titled_text};
@@ -95,11 +95,6 @@ zod::schema! {
 
 fn unwired() -> rt::Error {
     ToolError::new("BOXES_DISABLED", "Temporary boxes are not available right now.").into()
-}
-
-/// A daemon answer that is not an error.
-fn accepted(res: DaemonResponse) -> Result<Value> {
-    if res.status >= 400 { Err(daemon_error(&res, None).into()) } else { Ok(res.body) }
 }
 
 /// The claim of a transfer: the box call's, plus the host path it reads (upload) or writes (download). The gate classifies that path
@@ -211,7 +206,7 @@ async fn get_json<T: DeserializeOwned>(api: &dyn DaemonApi, path: &str) -> Resul
         )
         .into());
     }
-    json::from_value(accepted(res)?)
+    expect_ok(res)
 }
 
 /// `a, b, c`.
@@ -259,6 +254,10 @@ pub async fn plan_box(api: &dyn DaemonApi, args: PlanBoxArgs<'_>) -> Result<BoxP
     let label = BOX_KIND_LABELS.get(args.kind);
     let availability = kinds.kinds.iter().find(|entry| entry.kind == args.kind);
     let connected = availability.map(|entry| entry.providers.as_slice()).unwrap_or_default();
+    if args.provider == Some(BYO_PROVIDER_ID.as_str()) && !connected.contains(&BYO_PROVIDER_ID) {
+        let rent = if connected.is_empty() { String::new() } else { format!(", or rent one from {}", joined(connected)) };
+        return Err(ToolError::new("BOX_NOT_READY", format!("{} Ask the owner{rent}.", no_machine(api, args.kind).await?)).into());
+    }
     let Some(cheapest) = connected.first().copied() else {
         let candidates = joined(providers.providers.iter().filter(|provider| provider.kinds.contains(&args.kind)).map(|provider| &provider.label));
         let candidates = if candidates.is_empty() { candidates } else { format!(": {candidates}") };
@@ -279,17 +278,6 @@ pub async fn plan_box(api: &dyn DaemonApi, args: PlanBoxArgs<'_>) -> Result<BoxP
     let provider_id = match args.provider {
         Some(name) => {
             let named = BoxProviderId::parse(name);
-            if named == Some(BYO_PROVIDER_ID) && !connected.contains(&BYO_PROVIDER_ID) {
-                return Err(ToolError::new(
-                    "BOX_NOT_READY",
-                    format!(
-                        "None of the owner's own {} machines is free and online right now (they are paired in {SETUP_HINT}). Ask the owner, or rent one from {}.",
-                        kind_words(args.kind),
-                        joined(connected)
-                    ),
-                )
-                .into());
-            }
             named
                 .filter(|named| connected.contains(named))
                 .ok_or_else(|| invalid(format!("provider must be one of the connected providers for {label}: {}.", joined(connected))))?
@@ -449,6 +437,21 @@ async fn listed_machines(api: &dyn DaemonApi) -> Result<Option<Vec<Value>>> {
     Ok(Some(json::get_array(&res.body, &["machines"]).cloned().unwrap_or_default()))
 }
 
+/// Why none of the owner's machines of `kind` can be taken: each one this chat may see, with its reason.
+async fn no_machine(api: &dyn DaemonApi, kind: BoxKind) -> Result<String> {
+    let machines = listed_machines(api).await?.unwrap_or_default();
+    let blocked = machines.iter().filter(|machine| json::get_str(machine, &["os"]) == Some(kind.as_str())).filter_map(|machine| {
+        let block = json::non_empty(json::get_str(machine, &["createBoxBlock"]))?;
+        Some(format!("{} is {block}", json::get_str(machine, &["name"]).unwrap_or_default()))
+    });
+    let (blocked, words) = (blocked.collect::<Vec<_>>().join("; "), kind_words(kind));
+    Ok(if blocked.is_empty() {
+        format!("None of the owner's own {words} machines is free and online right now (they are paired in {SETUP_HINT}).")
+    } else {
+        format!("None of the owner's own {words} machines can be taken right now: {blocked}.")
+    })
+}
+
 /// Machines: whether the plan borrows one of the owner's machines that is Free use with Commands and SSH
 /// on (then no card is shown). Asked of the daemon with the chat's principal: a machine it does not list (Hidden, or unknown) or a
 /// failed read means a card (fail closed).
@@ -564,7 +567,7 @@ async fn run_create_box(args: CreateArgs, ctx: CallContext) -> Result<Map<String
     let (api, signal) = (&*ctx.api, &ctx.signal);
     let Some(wait_ready) = api.optional().box_wait_ready else { return Err(unwired()) };
     let res = api.request(DaemonMethod::Post, temporary_box_routes::LIST, with_body(&body)).await?;
-    let created = json::from_value::<BoxResponse>(accepted(res)?)?.r#box;
+    let created = expect_ok::<BoxResponse>(res)?.r#box;
     let cancelled = || ToolError::new("CANCELLED", "The call was cancelled; the box was destroyed.");
     if signal.aborted() {
         abandon(api, &created.id, "agent").await;
@@ -608,7 +611,7 @@ fn create_box() -> AnyOrquesterTool {
     let spec = box_tool(
         "create_box",
         "Rent a temporary box",
-        "Rent a cloud machine for this chat when the host can't do the job (CPU, RAM, another OS, a GPU, isolation). It COSTS the owner money: each box needs their approval card (up to 30 min); if denied, don't retry: ask. Waits until ready (minutes). It starts empty. Work on it from bash with the result's ssh_command (ssh orq-<name>; scp and rsync the same way); box_exec, box_upload and box_download also work. destroy_box when done; it is also destroyed at its time limit and when this chat closes.",
+        "Rent a cloud machine for this chat when the host can't do the job (CPU, RAM, another OS, a GPU, isolation). It COSTS the owner money: each box needs their approval card (up to 30 min); if denied, don't retry: ask. Waits until ready (minutes). It starts empty. Work on it from bash with the result's ssh_command (scp and rsync with the same -F file); box_exec, box_upload and box_download also work. destroy_box when done; it is also destroyed at its time limit and when this chat closes.",
         Tier::Act,
         hints(false, Some(false), false, true),
         z::shape([
@@ -671,8 +674,8 @@ async fn run_list_boxes(_args: NoArgs, ctx: CallContext) -> Result<Map<String, V
     .await?;
     // No box can be rented, but a chat running in a box may still have lends to see.
     let no_rental = json::get_str(&boxes.body, &["code"]) == Some("BOXES_DISABLED");
-    let boxes = if no_rental { None } else { Some(accepted(boxes)?) };
-    let lends: AccountLendsResponse = json::from_value(accepted(lends)?)?;
+    let boxes = if no_rental { None } else { Some(expect_ok::<Value>(boxes)?) };
+    let lends: AccountLendsResponse = expect_ok(lends)?;
     let mut listed = match boxes {
         Some(boxes) => json::from_value::<TemporaryBoxesResponse>(boxes)?.boxes,
         None => Vec::new(),
@@ -928,7 +931,7 @@ struct DestroyArgs {
 async fn run_destroy_box(args: DestroyArgs, ctx: CallContext) -> Result<Map<String, Value>> {
     chat_caller(&ctx.caller, "destroy_box")?;
     let res = ctx.api.request(DaemonMethod::Delete, &temporary_box_routes::box_(&args.box_id), with_reason("agent")).await?;
-    Ok(box_view(&json::from_value::<BoxResponse>(accepted(res)?)?.r#box))
+    Ok(box_view(&expect_ok::<BoxResponse>(res)?.r#box))
 }
 
 fn destroy_box() -> AnyOrquesterTool {
@@ -983,7 +986,7 @@ async fn default_lend_box(api: &dyn DaemonApi, caller: &ThreadCaller) -> Result<
         return Ok(project_box.clone());
     }
     let res = api.request(DaemonMethod::Get, temporary_box_routes::LIST, DaemonRequestOptions::default()).await?;
-    let boxes = json::from_value::<TemporaryBoxesResponse>(accepted(res)?)?.boxes;
+    let boxes = expect_ok::<TemporaryBoxesResponse>(res)?.boxes;
     // The route keeps a chat's destroyed boxes on the list.
     let gone = |state| matches!(state, BoxState::Destroying | BoxState::DestroyFailed | BoxState::Destroyed);
     let mut live: Vec<String> = boxes.into_iter().filter(|r#box| !gone(r#box.state)).map(|r#box| r#box.id).collect();
@@ -1110,7 +1113,7 @@ async fn approve_lend(args: LendArgs, ctx: ScopeContext) -> Result<ApprovalPrevi
         minutes: args.minutes,
     };
     let res = ctx.api.request(DaemonMethod::Post, &account_lend_routes::preview(&box_id), with_body(&body)).await?;
-    lend_card(&box_id, &json::from_value(accepted(res)?)?, &args.purpose, caller, ctx.now())
+    lend_card(&box_id, &expect_ok(res)?, &args.purpose, caller, ctx.now())
 }
 
 async fn run_box_lend_accounts(args: LendArgs, ctx: CallContext) -> Result<Map<String, Value>> {
@@ -1121,7 +1124,7 @@ async fn run_box_lend_accounts(args: LendArgs, ctx: CallContext) -> Result<Map<S
     };
     let body = LendAccountsRequest { accounts: pinned.accounts, minutes: pinned.minutes, purpose_note: args.purpose };
     let res = ctx.api.request(DaemonMethod::Post, &account_lend_routes::box_(&pinned.box_id), with_body(&body)).await?;
-    let lent: LendAccountsResponse = json::from_value(accepted(res)?)?;
+    let lent: LendAccountsResponse = expect_ok(res)?;
     let account = |lend: &BoxLentAccount| {
         let mut view = Map::new();
         set(&mut view, "agent", lend.agent);
@@ -1184,7 +1187,7 @@ async fn run_box_return_accounts(args: ReturnArgs, ctx: CallContext) -> Result<M
     let thread = chat_caller(&ctx.caller, "box_return_accounts")?;
     let res = ctx.api.request(DaemonMethod::Get, account_lend_routes::ALL, DaemonRequestOptions::default()).await?;
     // This chat's own lends: another chat's on the same VM stay.
-    let mine = json::from_value::<AccountLendsResponse>(accepted(res)?)?.lends;
+    let mine = expect_ok::<AccountLendsResponse>(res)?.lends;
     let box_ids: IndexSet<&str> = mine.iter().map(|lend| lend.box_id.as_str()).collect();
     let own_vm = thread.project_box_id.as_deref().filter(|own| box_ids.contains(own));
     let only = box_ids.first().copied().filter(|_| box_ids.len() == 1);
@@ -1201,7 +1204,7 @@ async fn run_box_return_accounts(args: ReturnArgs, ctx: CallContext) -> Result<M
     let targets: Vec<&AccountLend> = on_box.iter().copied().filter(|lend| named.is_empty() || named.iter().any(|name| is_named(lend, name))).collect();
     for lend in &targets {
         let ended = ctx.api.request(DaemonMethod::Delete, &account_lend_routes::lend(&lend.box_id, &lend.lent.id), DaemonRequestOptions::default()).await?;
-        accepted(ended)?;
+        expect_ok::<Value>(ended)?;
     }
     let not_lent: Vec<&String> = named.iter().filter(|name| !on_box.iter().any(|lend| is_named(lend, name))).map(|(_, name)| *name).collect();
     let returned = |lend: &&AccountLend| {

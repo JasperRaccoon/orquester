@@ -107,14 +107,12 @@ async fn project_repo(api: &dyn DaemonApi, target: &Target) -> Result<Repo> {
 /// The repo's vault in the workspace, or `None` when there is none.
 async fn read_vault(api: &dyn DaemonApi, workspace: &str, repo_key: &str) -> Result<Option<SecretVaultDetail>> {
     let query = [("workspace".to_owned(), workspace.to_owned()), ("repoKey".to_owned(), repo_key.to_owned())].into();
-    let mut res = api.request(DaemonMethod::Get, secret_files_routes::VAULT, DaemonRequestOptions { query: Some(query), ..Default::default() }).await?;
+    let res = api.request(DaemonMethod::Get, secret_files_routes::VAULT, DaemonRequestOptions { query: Some(query), ..Default::default() }).await?;
     if res.status == 404 && json::get_str(&res.body, &["code"]) == Some("VAULT_NOT_FOUND") {
         return Ok(None);
     }
-    if res.status >= 400 {
-        return Err(daemon_error(&res, None).into());
-    }
-    json::from_value(res.body.get_mut("vault").map(Value::take).unwrap_or_default())
+    let mut body: Value = expect_ok(res)?;
+    json::from_value(body.get_mut("vault").map(Value::take).unwrap_or_default())
 }
 
 /// Whether the Secret files plugin is on; `None` when the plugin list could not be read.

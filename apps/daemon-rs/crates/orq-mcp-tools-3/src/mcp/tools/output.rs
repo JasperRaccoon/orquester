@@ -10,7 +10,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     stored_command_output, utf8_sequence_length,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error};
+use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, result_bytes};
 use orq_mcp_4::mcp::reads::require_chat_session;
 use orq_mcp_catalog_1::mcp::catalog::approval_card::row;
@@ -95,14 +95,11 @@ async fn streamed_output(api: &dyn DaemonApi, session_id: &str, item_id: &str, w
     if res.status == 404 {
         return Ok(None);
     }
-    if res.status >= 400 {
-        return Err(daemon_error(&res, None).into());
+    let body: Value = expect_ok(res)?;
+    if is_thread_item_output_window(&body) {
+        return Ok(Some(StreamedOutput::Window(json::from_value(body)?)));
     }
-    if is_thread_item_output_window(&res.body) {
-        return Ok(Some(StreamedOutput::Window(json::from_value(res.body)?)));
-    }
-    let body = &res.body;
-    let whole = (json::get_str(body, &["output"]), json::get_bool(body, &["complete"]), json::get_bool(body, &["truncated"]));
+    let whole = (json::get_str(&body, &["output"]), json::get_bool(&body, &["complete"]), json::get_bool(&body, &["truncated"]));
     let (Some(output), Some(complete), Some(truncated)) = whole else {
         return Err(ToolError::new("INTERNAL", "Expected a tool call's streamed output.").into());
     };
@@ -260,10 +257,8 @@ async fn tool_output(api: &dyn DaemonApi, args: &OutputArgs, budget: i64) -> Res
         )
         .into());
     }
-    if res.status >= 400 {
-        return Err(daemon_error(&res, None).into());
-    }
-    let Some(item) = res.body.get("item").filter(|item| is_thread_item(item)) else {
+    let answer: Value = expect_ok(res)?;
+    let Some(item) = answer.get("item").filter(|item| is_thread_item(item)) else {
         return Err(ToolError::new("INTERNAL", "Expected a thread item.").into());
     };
     let (kind, text, flags) = match item_output(api, &args.session_id, item, asked).await? {

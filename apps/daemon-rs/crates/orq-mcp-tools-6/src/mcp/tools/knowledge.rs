@@ -39,7 +39,7 @@ use orq_api_5::api_pkg::{
     UpdateKnowledgeEntryRequest, knowledge_citation, knowledge_routes, knowledge_worker_text_size,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, daemon_error, expect_ok, tool_error};
+use orq_mcp_1::mcp::errors::{ToolError, expect_ok, tool_error};
 use orq_mcp_1::mcp::result::{cap_text, clip_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, Audience, CallContext, DESTRUCTIVE, MUTATING, OrquesterTool, READ_ONLY, ScopeClaim, ScopeReads, Tier, ToolAnnotations, ToolSpec,
@@ -1758,10 +1758,7 @@ async fn run_insights(args: InsightsArgs, ctx: CallContext) -> Result<String> {
     if missing_route(res.status, &res.body) {
         return Err(tool_error("NOT_FOUND", "This Orquester server has no insights yet (it predates them): use knowledge_search and knowledge_get."));
     }
-    if res.status >= 400 {
-        return Err(daemon_error(&res, None).into());
-    }
-    Ok(render_insights(&json::from_value(res.body)?, &refs))
+    Ok(render_insights(&expect_ok(res)?, &refs))
 }
 
 fn knowledge_insights() -> AnyOrquesterTool {
