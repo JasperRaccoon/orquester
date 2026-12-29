@@ -10,6 +10,9 @@
  */
 
 import {
+  BOX_ARCHES,
+  BOX_DESTROYED_REASONS,
+  BOX_OSES,
   BOX_SETUP_STEP_IDS,
   BOX_STATES,
   isBoxKind,
@@ -20,7 +23,6 @@ import {
   type BlacksmithSetupStep,
   type BlacksmithSetupStepId,
   type BlacksmithSetupStepState,
-  type BoxArch,
   type BoxByoInfo,
   type ByoPairingResponse,
   type BoxConfigChangeFile,
@@ -41,7 +43,6 @@ import {
   type BoxMcpRunInBoxEntry,
   type BoxMcpRunInBoxResponse,
   type BoxOffersResponse,
-  type BoxOs,
   type BoxProjectRef,
   type BoxProviderCredentialField,
   type BoxProviderInfo,
@@ -104,23 +105,11 @@ function listOf<T>(value: unknown, sanitize: (raw: unknown) => T | null, key: (i
 // Boxes
 // ---------------------------------------------------------------------------
 
-const OSES: readonly BoxOs[] = ["linux", "win32", "darwin"];
-const ARCHES: readonly BoxArch[] = ["x64", "arm64"];
 const SETUP_STATES: readonly BoxSetupStepState[] = ["pending", "running", "done", "failed", "skipped"];
-const DESTROYED_REASONS: readonly BoxDestroyedReason[] = [
-  "deleted",
-  "agent",
-  "time-limit",
-  "chat-closed",
-  "provider-gone",
-  "provider-error",
-  "provisioning-failed",
-  "orphan"
-];
 
 /** A destroyed reason this build knows, else null (a newer daemon's reason reads as plain "destroyed"). */
 export function readDestroyedReason(value: unknown): BoxDestroyedReason | null {
-  return oneOf(DESTROYED_REASONS, value) ? value : null;
+  return oneOf(BOX_DESTROYED_REASONS, value) ? value : null;
 }
 
 function sanitizeSetupStep(value: unknown): BoxSetupStep | null {
@@ -187,8 +176,8 @@ export function sanitizeBoxSummary(value: unknown): BoxSummary | null {
     size,
     sizeLabel: nonEmpty(value.sizeLabel) ? value.sizeLabel : size,
     image: stringOrNull(value.image),
-    os: oneOf(OSES, value.os) ? value.os : null,
-    arch: oneOf(ARCHES, value.arch) ? value.arch : null,
+    os: oneOf(BOX_OSES, value.os) ? value.os : null,
+    arch: oneOf(BOX_ARCHES, value.arch) ? value.arch : null,
     state,
     stateReason: stringOrNull(value.stateReason),
     destroyedReason: readDestroyedReason(value.destroyedReason),

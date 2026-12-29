@@ -34,7 +34,9 @@ export const BOX_KIND_LABELS: Readonly<Record<BoxKind, string>> = {
 
 /** The box's operating system as `orq-agent` reports it (Node's `process.platform` names). */
 export type BoxOs = "linux" | "win32" | "darwin";
+export const BOX_OSES: readonly BoxOs[] = ["linux", "win32", "darwin"];
 export type BoxArch = "x64" | "arm64";
+export const BOX_ARCHES: readonly BoxArch[] = ["x64", "arm64"];
 export type BoxLibc = "glibc" | "musl";
 
 /** Every provider the plugin can rent from. */
@@ -156,15 +158,17 @@ export const BOX_STATES: readonly BoxState[] = [
  * - `provisioning-failed` — creation or setup failed and the instance was torn down.
  * - `orphan` — an instance Orquester had no live record for, cleaned up by the reconciler.
  */
-export type BoxDestroyedReason =
-  | "deleted"
-  | "agent"
-  | "time-limit"
-  | "chat-closed"
-  | "provider-gone"
-  | "provider-error"
-  | "provisioning-failed"
-  | "orphan";
+export const BOX_DESTROYED_REASONS = [
+  "deleted",
+  "agent",
+  "time-limit",
+  "chat-closed",
+  "provider-gone",
+  "provider-error",
+  "provisioning-failed",
+  "orphan"
+] as const;
+export type BoxDestroyedReason = (typeof BOX_DESTROYED_REASONS)[number];
 
 /** Whether a box was destroyed by something other than Orquester or its user acting in Orquester. */
 export function boxDestroyedOutsideOrquester(reason: BoxDestroyedReason | undefined): boolean {
@@ -562,9 +566,9 @@ export interface BoxLocalTailscale {
   servePort: number;
   /** `tailscale serve` proxies `servePort` on this machine's name to the daemon. */
   serving: boolean;
-  /** `https://<dnsName>[:<servePort>]`, the address boxes should dial. */
+  /** `https://<dnsName>[:<servePort>]`, the address boxes should dial; null without a MagicDNS name, or when the served ports could not be read. */
   suggestedUrl: string | null;
-  /** The command that serves Orquester on `servePort` (null when Tailscale is not installed). */
+  /** The command that serves Orquester on `servePort` (null when Tailscale is not installed or the served ports could not be read). */
   serveCommand: string | null;
   /**
    * The daemon's user is Tailscale's operator, so `tailscale serve` changes need no sudo.

@@ -10,7 +10,6 @@ use orq_api_5::api_pkg::{
 use orq_boxes_1::boxes::contracts::BoxProviderRegistry;
 use orq_config_3::config_pkg::{StoredAccountLend, StoredBox, StoredBoxSetupStep, parse_stored_account_lends};
 use rt::{date, json, num};
-use serde_json::Value;
 use std::rc::Rc;
 
 const HOUR_MS: f64 = 3_600_000.0;
@@ -71,16 +70,6 @@ pub fn initial_stored_setup(purpose: BoxPurpose) -> Vec<StoredBoxSetupStep> {
         extra: Default::default(),
     };
     setup_step_ids(purpose).into_iter().map(step).collect()
-}
-
-/// Whether an unknown value is a [`BoxState`] (`BoxState::parse` gives a string's).
-pub fn is_box_state(value: &Value) -> bool {
-    BoxState::from_value(value).is_some()
-}
-
-/// Whether an unknown value is a [`BoxDestroyedReason`] (`BoxDestroyedReason::parse` gives a string's).
-pub fn is_destroyed_reason(value: &Value) -> bool {
-    BoxDestroyedReason::from_value(value).is_some()
 }
 
 /// Whether the box may still exist at its provider (anything but `destroyed`; unknown states count as live).
