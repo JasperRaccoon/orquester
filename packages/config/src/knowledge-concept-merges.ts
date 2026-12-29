@@ -6,7 +6,7 @@
 // name guards refused (a merge with `source: "checked"` when they are the same,
 // remembered either way so the same names are never asked again).
 //
-// This module imports only zod: the path helper (`knowledgeConceptMergesPath`) lives in index.ts,
+// This module imports only zod and `records.ts`: the path helper (`knowledgeConceptMergesPath`) lives in index.ts,
 // which re-exports this file.
 //
 // Tolerance (AGENTS.md), the `parseKnowledgeCollectionsConfig` pattern: every record is
