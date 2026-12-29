@@ -93,7 +93,7 @@ impl Listening {
     }
     async fn revoke(&self) {
         let session = self.auth.auth_sessions.verify(Some(&self.auth.token)).unwrap();
-        assert!(self.auth.auth_sessions.revoke(&session.id).await);
+        assert!(self.auth.auth_sessions.revoke(&session.id).await.unwrap());
     }
 }
 

@@ -196,7 +196,9 @@ export const authErrorCodes = {
   invalidProof: "INVALID_PROOF",
   secondFactorEnabled: "SECOND_FACTOR_ENABLED",
   secondFactorDisabled: "SECOND_FACTOR_DISABLED",
-  noPendingSetup: "NO_PENDING_SETUP"
+  noPendingSetup: "NO_PENDING_SETUP",
+  /** A revocation holds until the daemon restarts: the sessions file could not be written. 500. */
+  revocationNotSaved: "REVOCATION_NOT_SAVED"
 } as const;
 
 /** Longest label a session or API token keeps. */

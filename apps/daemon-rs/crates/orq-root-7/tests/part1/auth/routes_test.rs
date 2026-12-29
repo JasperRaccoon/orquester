@@ -275,7 +275,7 @@ async fn ws_accepts_a_session_token_refuses_the_legacy_credential_and_closes_on_
     let client = socket(port, &issued.token);
     client.opened().await.unwrap();
     let closed = client.closed();
-    assert!(h.store.revoke(&issued.session.id).await);
+    assert!(h.store.revoke(&issued.session.id).await.unwrap());
     assert_eq!(closed.await.0, 1008);
     h.close().await;
 }
@@ -348,7 +348,7 @@ async fn dictation_requires_a_session_drains_audio_before_finish_and_ends_on_rev
     let signal = speech.signals.borrow().last().unwrap().clone();
     let abort = aborted.clone();
     signal.on_abort(move |_| _ = abort.resolve(()));
-    h.store.revoke(&issued.session.id).await;
+    h.store.revoke(&issued.session.id).await.unwrap();
     assert_eq!(closed.await.0, 1008);
     aborted.promise().await;
     h.close().await;
@@ -363,7 +363,7 @@ async fn a_revoked_token_polling_from_the_owners_ip_locks_out_only_invalid_token
     let home = "198.51.100.30";
     let stale = h.signed_in(home).await;
     let owner = h.signed_in(home).await.token;
-    assert!(h.store.revoke(&stale.session.id).await);
+    assert!(h.store.revoke(&stale.session.id).await.unwrap());
     let poll = async |token: &str| {
         let request = Inject::get("/api/system/resources").remote_address(home).header("authorization", format!("Bearer {token}"));
         h.remote.inject(request).await.unwrap()
@@ -421,7 +421,7 @@ async fn revoking_a_session_ends_its_open_event_stream() {
     let issued = h.signed_in("203.0.113.1").await;
     let stream = open_stream(h.listen().await, "/events", &issued.token);
     h.bus.added.promise().await;
-    h.store.revoke(&issued.session.id).await;
+    h.store.revoke(&issued.session.id).await.unwrap();
     let cut = responses.borrow().iter().any(|response| response.writable_ended() || response.destroyed());
     assert!(cut, "revocation ended the streaming response before returning");
     stream.terminated.await;
@@ -476,7 +476,7 @@ async fn revoking_a_session_ends_its_terminal_output_stream() {
     let stream = open_stream(h.listen().await, "/api/sessions/s1/output", &issued.token);
     assert_eq!(stream.first_data.await, "replay\n");
     assert_eq!(terminal.subscribed.get(), 1);
-    h.store.revoke(&issued.session.id).await;
+    h.store.revoke(&issued.session.id).await.unwrap();
     stream.terminated.await;
     assert_eq!(terminal.unsubscribed.get(), 1, "the PTY subscription is released");
     h.close().await;
@@ -491,7 +491,7 @@ async fn a_stream_that_opens_after_its_session_was_revoked_is_cut_as_it_opens() 
     // Past the bearer hook, still capturing scrollback (before the route hijacks) when revoked.
     let stream = open_stream(h.listen().await, "/api/sessions/s1/output", &issued.token);
     terminal.scrollback_asked.clone().await;
-    h.store.revoke(&issued.session.id).await;
+    h.store.revoke(&issued.session.id).await.unwrap();
     terminal.gate.resolve(());
     stream.terminated.await;
     assert_eq!(terminal.unsubscribed.get(), terminal.subscribed.get(), "nothing stays subscribed");
@@ -582,7 +582,7 @@ async fn revoking_a_session_ends_its_agent_chat_event_stream_and_the_host_subscr
     let stream = open_stream(h.listen().await, &agent_chat_routes::events("t1"), &issued.token);
     host.upstream.write("{\"kind\":\"synchronized\",\"hostInstanceId\":\"h1\"}\n");
     assert!(stream.first_data.await.contains("synchronized"));
-    h.store.revoke(&issued.session.id).await;
+    h.store.revoke(&issued.session.id).await.unwrap();
     stream.terminated.await;
     assert!(host.aborted.get(), "the host subscription is cancelled too");
     h.close().await;
@@ -634,6 +634,33 @@ async fn logout_list_revoke_one_and_revoke_others() {
     assert_eq!(bare_post(auth_routes::LOGOUT).await.status_code, 204);
     assert_eq!(h.info(&a.token).await, 401);
     assert_eq!(h.remote.inject(Inject::post(auth_routes::LOGOUT)).await.unwrap().status_code, 401, "logout needs a session");
+    h.close().await;
+}
+
+/// a revocation the disk refuses is reported, and a later one saves it
+#[rt::test]
+async fn a_revocation_the_disk_refuses_is_reported_and_a_later_one_saves_it() {
+    let dir = temp_dir("orquester-auth-full-");
+    // The sessions file's directory is a plain file: every write fails until it is gone.
+    let blocker = dir.join("full");
+    fs::write_file(&blocker, "").await.unwrap();
+    let file = format!("{blocker}/auth-sessions.json");
+    let sessions = AuthSessionStoreOptions { file: Some(file.clone()), logger: Some(silent()), ..Default::default() };
+    let h = harness_with(Services::default(), Rc::new(|_| {}), sessions).await;
+    let mine = h.signed_in("203.0.113.5").await;
+    let stolen = h.signed_in("203.0.113.6").await;
+    let bearer = format!("Bearer {}", mine.token);
+
+    let refused = h.remote.inject(Inject::delete(auth_session_path(&stolen.session.id)).header("authorization", bearer.clone())).await.unwrap();
+    assert_eq!((refused.status_code, code_of(&refused)), (500, "REVOCATION_NOT_SAVED".into()));
+    assert_eq!(h.info(&stolen.token).await, 401, "refused all the same until a restart");
+
+    fs::unlink(&blocker).await.unwrap();
+    let again = h.remote.inject(Inject::post(auth_routes::REVOKE_OTHERS).header("authorization", bearer)).await.unwrap();
+    assert_eq!((again.status_code, again.json().unwrap()), (200, json!({ "revoked": 0 })));
+    let saved = rt::json::parse(&fs::read_file_to_string(&file).await.unwrap()).unwrap();
+    let ids: Vec<_> = saved["sessions"].as_array().unwrap().iter().map(|session| session["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [mine.session.id.as_str()], "the file no longer holds the revoked session");
     h.close().await;
 }
 
@@ -982,6 +1009,23 @@ async fn a_flood_of_challenges_from_other_addresses_does_not_evict_the_owners() 
     f.h.close().await;
 }
 
+/// a flood of single challenges from many addresses evicts neither the owner's pending one nor one entered during it
+#[rt::test]
+async fn a_flood_of_single_challenges_evicts_no_pending_one_of_the_owner() {
+    let f = factor_harness().await;
+    let before = f.password_step("192.0.2.50").await;
+    for i in 0..256 {
+        f.password_step(&format!("10.0.1.{i}")).await;
+    }
+    let during = f.password_step("192.0.2.51").await;
+    for i in 0..100 {
+        f.password_step(&format!("10.0.2.{i}")).await;
+    }
+    assert_eq!(f.code_step(&before, &f.fresh_code(), "192.0.2.50").await.status_code, 200);
+    assert_eq!(f.code_step(&during, &f.fresh_code(), "192.0.2.51").await.status_code, 200);
+    f.h.close().await;
+}
+
 /// an expired challenge, another IP's challenge and one from before a password change are refused
 #[rt::test]
 async fn an_expired_or_foreign_or_outdated_challenge_is_refused() {
@@ -1068,8 +1112,7 @@ async fn enabling_needs_the_password_and_the_pending_secrets_code_and_signs_the_
 /// enabling answers the recovery codes even when signing the other devices out fails
 #[rt::test]
 async fn enabling_answers_the_recovery_codes_even_when_signing_the_other_devices_out_fails() {
-    // TS makes `revokeDevicesExcept` throw "disk full". Here it cannot throw, so the disk itself fails it: the sessions file's directory is a
-    // plain file.
+    // The sessions file's directory is a plain file, so the revocation cannot be written.
     let dir = temp_dir("orquester-auth-full-");
     fs::write_file(&dir.join("full"), "").await.unwrap();
     let sessions = AuthSessionStoreOptions { file: Some(dir.join("full/auth-sessions.json")), logger: Some(silent()), ..Default::default() };
@@ -1162,7 +1205,6 @@ async fn an_unreadable_second_factor_file_fails_closed_and_is_left_alone() {
     let status = h.local().inject(Inject::get(auth_routes::SECOND_FACTOR)).await.unwrap();
     let status: AuthSecondFactorStatusResponse = status.json_as().unwrap();
     assert_eq!((status.enabled, status.unavailable), (true, true));
-    factor.flush().await;
     assert_eq!(fs::read_file_to_string(&file).await.unwrap(), garbage);
     h.close().await;
 }

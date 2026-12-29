@@ -114,11 +114,6 @@ export class SecondFactorStore {
     this.opts.logger?.error(`auth-second-factor.json ${detail}; two-step sign-in counts as on and no password login can finish until it is fixed (or reset with \`deploy.sh reset-2fa\`) and the daemon restarts.`);
   }
 
-  /** Wait for every queued write (failed ones included). */
-  flush(): Promise<void> {
-    return this.writes;
-  }
-
   /**
    * Queue a change: in turn, `change` computes the next state from the current one (null: nothing
    * to write), the file is written, and only then does memory take it. Resolves with `change`'s

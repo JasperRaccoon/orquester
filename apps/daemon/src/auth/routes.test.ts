@@ -464,6 +464,30 @@ test("logout, list, revoke one and revoke-others", async (t) => {
   assert.equal((await h.remote.inject({ method: "POST", url: authRoutes.logout })).statusCode, 401, "logout needs a session");
 });
 
+test("a revocation the disk refuses is reported, and a later one saves it", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "orquester-auth-full-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // The sessions file's directory is a plain file: every write fails until it is gone.
+  const blocker = join(dir, "full");
+  await writeFile(blocker, "");
+  const file = join(blocker, "auth-sessions.json");
+  const h = await harness(undefined, { authSessions: new AuthSessionStore({ file, logger: quiet }) });
+  t.after(h.close);
+  const mine = (await login(h, PASSWORD, "203.0.113.5")).json() as AuthIssuedTokenResponse;
+  const stolen = (await login(h, PASSWORD, "203.0.113.6")).json() as AuthIssuedTokenResponse;
+  const headers = { authorization: `Bearer ${mine.token}` };
+
+  const refused = await h.remote.inject({ method: "DELETE", url: authSessionPath(stolen.session.id), headers });
+  assert.deepEqual([refused.statusCode, refused.json().code], [500, "REVOCATION_NOT_SAVED"]);
+  assert.equal((await info(h, stolen.token)).statusCode, 401, "refused all the same until a restart");
+
+  await rm(blocker);
+  const again = await h.remote.inject({ method: "POST", url: authRoutes.revokeOthers, headers });
+  assert.deepEqual([again.statusCode, again.json()], [200, { revoked: 0 }]);
+  const ids = (JSON.parse(await readFile(file, "utf8")) as AuthSessionsResponse).sessions.map((session) => session.id);
+  assert.deepEqual(ids, [mine.session.id], "the file no longer holds the revoked session");
+});
+
 test("the password retype check answers ok/false without failing the session", async (t) => {
   const h = await harness();
   t.after(h.close);
@@ -744,6 +768,16 @@ test("a flood of challenges from other addresses does not evict the owner's pend
   assert.equal((await codeStep(h, pending, freshCode(), ownerIp)).statusCode, 200);
 });
 
+test("a flood of single challenges from many addresses evicts neither the owner's pending one nor one entered during it", async (t) => {
+  const { h, freshCode } = await factorHarness(t);
+  const before = await passwordStep(h, "192.0.2.50");
+  for (let i = 0; i < 256; i += 1) await passwordStep(h, `10.0.1.${i}`);
+  const during = await passwordStep(h, "192.0.2.51");
+  for (let i = 0; i < 100; i += 1) await passwordStep(h, `10.0.2.${i}`);
+  assert.equal((await codeStep(h, before, freshCode(), "192.0.2.50")).statusCode, 200);
+  assert.equal((await codeStep(h, during, freshCode(), "192.0.2.51")).statusCode, 200);
+});
+
 test("an expired challenge, another IP's challenge and one from before a password change are refused", async (t) => {
   const { h, time, freshCode } = await factorHarness(t);
   const ip = "198.51.100.6";
@@ -892,6 +926,5 @@ test("a second-factor file that does not parse: the right password gets 503, nev
   assert.equal((await h.local.inject({ method: "POST", url: authRoutes.secondFactorDisable, payload: {} })).statusCode, 503);
   const status = (await h.local.inject({ method: "GET", url: authRoutes.secondFactor })).json() as AuthSecondFactorStatusResponse;
   assert.deepEqual([status.enabled, status.unavailable], [true, true]);
-  await factor.flush();
   assert.equal(await readFile(file, "utf8"), garbage);
 });

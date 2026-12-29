@@ -158,11 +158,6 @@ impl SecondFactorStore {
         }
     }
 
-    /// Wait for every queued write (failed ones included).
-    pub fn flush(&self) -> Promise<()> {
-        self.writes.borrow().clone()
-    }
-
     fn state(&self) -> Rc<AuthSecondFactorFile> {
         self.state.borrow().clone()
     }

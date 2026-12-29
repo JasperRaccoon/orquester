@@ -155,8 +155,8 @@ async fn revocations_are_heard() {
     let b = device(&store, "b").await;
     let t = api(&store, "t").await;
 
-    assert!(!store.revoke("missing").await);
-    assert!(store.revoke(&b.session.id).await);
+    assert!(!store.revoke("missing").await.unwrap());
+    assert!(store.revoke(&b.session.id).await.unwrap());
     assert_eq!(store.verify(Some(&b.token)), None);
     assert_eq!(*heard.borrow(), [[b.session.id]]);
 
@@ -165,7 +165,7 @@ async fn revocations_are_heard() {
     assert!(listed[0].current);
     assert_eq!(listed.iter().filter(|session| session.current).count(), 1);
 
-    assert_eq!(store.revoke_all_except(Some(&a.session.id)).await, 1);
+    assert_eq!(store.revoke_all_except(Some(&a.session.id)).await.unwrap(), 1);
     assert_eq!(store.verify(Some(&t.token)), None, "revoke-others includes API tokens");
     assert!(store.verify(Some(&a.token)).is_some());
     assert_eq!(heard.borrow()[1], [t.session.id]);

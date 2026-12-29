@@ -56,6 +56,14 @@ export class StalePasswordError extends Error {
   }
 }
 
+/** The revoked sessions are refused for this run, but the file still holds them: a restart would honour them again. */
+export class AuthRevocationNotSavedError extends Error {
+  constructor() {
+    super("Access was revoked, but auth-sessions.json could not be written, so a restart of Orquester would restore it. Fix the disk, then revoke again.");
+    this.name = "AuthRevocationNotSavedError";
+  }
+}
+
 export interface AuthSessionStoreOptions {
   /** Absent: memory only (route tests). */
   file?: string;
@@ -119,7 +127,9 @@ export function deviceLabelFromUserAgent(userAgent: string | undefined): string 
 export class AuthSessionStore {
   private state: AuthSessionsFile = createDefaultAuthSessionsFile();
   private readOnly = false;
-  private writes: Promise<void> = Promise.resolve();
+  private writes: Promise<unknown> = Promise.resolve();
+  /** A revocation is not in the file yet: the next revoke writes again, even when it matches nothing. */
+  private unsavedRevocation = false;
   /** Session id → the `lastUsedAt` (ms) last written to disk. */
   private readonly persistedUse = new Map<string, number>();
   private readonly revokeListeners = new Set<(ids: string[]) => void>();
@@ -134,6 +144,7 @@ export class AuthSessionStore {
   async load(): Promise<void> {
     this.state = createDefaultAuthSessionsFile();
     this.readOnly = false;
+    this.unsavedRevocation = false;
     this.persistedUse.clear();
     if (!this.opts.file) return;
     let text: string;
@@ -174,22 +185,27 @@ export class AuthSessionStore {
   }
 
   /** Wait for every queued write. */
-  flush(): Promise<void> {
-    return this.writes;
+  async flush(): Promise<void> {
+    await this.writes;
   }
 
-  private persist(): Promise<void> {
-    const write = async (): Promise<void> => {
-      if (this.readOnly || !this.opts.file) return;
+  /** Write the state. False when the write failed (logged). */
+  private persist(): Promise<boolean> {
+    const write = async (): Promise<boolean> => {
+      if (this.readOnly || !this.opts.file) return true;
       try {
         // Always 0600: digests are not bearers, but the file says who signed in from where and when.
         await writeFileAtomic(this.opts.file, `${serializeAuthSessionsFile(this.state)}\n`, 0o600, false);
+        this.unsavedRevocation = false;
+        return true;
       } catch (error) {
         this.opts.logger?.error("Failed to persist auth-sessions.json", error instanceof Error ? error.name : typeof error);
+        return false;
       }
     };
-    this.writes = this.writes.then(write, write);
-    return this.writes;
+    const written = this.writes.then(write, write);
+    this.writes = written;
+    return written;
   }
 
   private now(): number {
@@ -324,31 +340,33 @@ export class AuthSessionStore {
       .sort((a, b) => Number(b.current) - Number(a.current) || b.lastUsedAt.localeCompare(a.lastUsedAt));
   }
 
-  /** Revoke one session or API token. False when there is none with that id. */
+  /** Revoke one session or API token. False when there is none with that id. Rejects as {@link revokeWhere}. */
   async revoke(id: string): Promise<boolean> {
-    const revoked = this.removeWhere((session) => session.id === id);
-    if (revoked.length === 0) return false;
-    await this.persist();
-    this.announce(revoked);
-    return true;
+    return (await this.revokeWhere((session) => session.id === id)) > 0;
   }
 
-  /** Revoke every session and API token except `keepId` (none kept when null). */
+  /** Revoke every session and API token except `keepId` (none kept when null). Rejects as {@link revokeWhere}. */
   async revokeAllExcept(keepId: string | null): Promise<number> {
-    const revoked = this.removeWhere((session) => session.id !== keepId);
-    if (revoked.length > 0) {
-      await this.persist();
-      this.announce(revoked);
-    }
-    return revoked.length;
+    return this.revokeWhere((session) => session.id !== keepId);
   }
 
-  /** Revoke every DEVICE session except `keepId` (none kept when null); API tokens stay. */
+  /** Revoke every DEVICE session except `keepId` (none kept when null); API tokens stay. Rejects as {@link revokeWhere}. */
   async revokeDevicesExcept(keepId: string | null): Promise<number> {
-    const revoked = this.removeWhere((session) => session.kind === "device" && session.id !== keepId);
-    if (revoked.length > 0) {
-      await this.persist();
-      this.announce(revoked);
+    return this.revokeWhere((session) => session.kind === "device" && session.id !== keepId);
+  }
+
+  /**
+   * Revoke, write, announce. How many. Rejects with {@link AuthRevocationNotSavedError} when the
+   * write failed: the sessions are refused and announced all the same.
+   */
+  private async revokeWhere(doomed: (session: AuthSessionRecord) => boolean): Promise<number> {
+    const revoked = this.removeWhere(doomed);
+    if (revoked.length === 0 && !this.unsavedRevocation) return 0;
+    const saved = await this.persist();
+    this.announce(revoked);
+    if (!saved) {
+      this.unsavedRevocation = true;
+      throw new AuthRevocationNotSavedError();
     }
     return revoked.length;
   }

@@ -2,8 +2,8 @@
 //!
 //! Auth routes of both transports (`auth_routes`):
 //!
-//! - `info` and `login` are public on the remote transport (the bearer hook lets them through); everything else is gated there like any `/api`
-//!   route. Over the unix socket all of them work without a token, and there is no "current" session.
+//! - `info`, `login` and `second_factor_login` are public on the remote transport (the bearer hook lets them through); everything else is gated
+//!   there like any `/api` route. Over the unix socket all of them work without a token, and there is no "current" session.
 //! - `login` and `verify_password` bcrypt-check a password. Each wrong guess counts against the per-IP password throttle (no burst collapse), and one
 //!   IP runs at most one check at a time, so parallel guesses cannot outrun the count.
 //! - Second factor: while it is on, a correct password at `login` (remote transport) answers a challenge, and
@@ -15,7 +15,8 @@
 //!   proof is 403 `INVALID_PROOF`, never 401. Over the unix socket no proof is asked for.
 use super::second_factor::{SecondFactorEnableResult, SecondFactorStore, SecondFactorUnavailableError};
 use super::sessions::{
-    AuthSessionStore, AuthSessionsUnavailableError, StalePasswordError, VerifiedAuthSession, clean_label, device_label_from_user_agent,
+    AuthRevocationNotSavedError, AuthSessionStore, AuthSessionsUnavailableError, StalePasswordError, VerifiedAuthSession, clean_label,
+    device_label_from_user_agent,
 };
 use super::throttle::{LoginThrottle, LoginThrottleOptions, client_ip};
 use super::totp::{OtpauthUriInput, generate_totp_secret, otpauth_uri};
@@ -58,8 +59,8 @@ const CHALLENGE_TTL_MS: i64 = 5 * 60 * 1000;
 const CHALLENGE_MAX_ATTEMPTS: i64 = 5;
 /// Pending challenges one IP keeps at most; its oldest goes first.
 const CHALLENGES_PER_IP_MAX: usize = 3;
-/// Pending challenges kept at most (a memory bound): past it, the oldest challenge of the IP with the most goes, so a flood from other addresses never
-/// evicts the owner's.
+/// Pending challenges kept at most (a memory bound): past it, the oldest challenge of the IP with the most goes. Among IPs that tie, the one in the middle
+/// by age: a flood from other addresses never evicts a challenge that was there before it, nor soon one that came during it.
 const CHALLENGES_MAX: usize = 256;
 /// Wrong sign-in codes from every IP together that lock all public code entry (15 min doubling).
 const GLOBAL_CODE_MAX_FAILS: i64 = 20;
@@ -203,6 +204,14 @@ fn factor_unavailable(reply: &Reply) -> Result<Payload> {
 
 fn sessions_unavailable(reply: &Reply) -> Result<Payload> {
     refuse(reply, 503, "AUTH_SESSIONS_UNAVAILABLE", &AuthSessionsUnavailableError.message())
+}
+
+/// A revocation the disk refused answers 500 with its message.
+fn or_not_saved(reply: &Reply, answer: Result<Payload>) -> Result<Payload> {
+    match answer {
+        Err(error) if error.is::<AuthRevocationNotSavedError>() => refuse(reply, 500, auth_error_codes::REVOCATION_NOT_SAVED, error.message()),
+        answer => answer,
+    }
 }
 
 fn challenge_expired(reply: &Reply) -> Result<Payload> {
@@ -417,10 +426,9 @@ impl AuthRoutes {
                 *counts.entry(&challenge.ip).or_default() += 1;
             }
             let most = counts.values().max().copied();
-            let Some(busiest) = challenges.values().map(|challenge| &challenge.ip).find(|ip| counts.get(ip.as_str()).copied() == most).cloned() else {
-                break;
-            };
-            evict_oldest_of(&mut challenges, &busiest);
+            let busiest: Vec<&str> = counts.iter().filter(|(_, count)| Some(**count) == most).map(|(ip, _)| *ip).collect();
+            let victim = busiest[busiest.len() / 2].to_owned();
+            evict_oldest_of(&mut challenges, &victim);
         }
         let challenge = base64::encode_url(crypto::random_bytes(32));
         let expires_at = at + CHALLENGE_TTL_MS;
@@ -574,9 +582,11 @@ impl AuthRoutes {
             SecondFactorEnableResult::Codes(codes) => codes,
         };
         self.pending_setups.borrow_mut().shift_remove(&setup_key);
-        // Sessions from before the factor go; the caller just proved password and code. API tokens stay. (TS logs a failure here and goes on: this
-        // one cannot fail, and the codes must be answered whatever it does.)
-        self.deps.store.revoke_devices_except(session_id(request).as_deref()).await;
+        // Sessions from before the factor go; the caller just proved password and code. API tokens stay. The factor is on, so its recovery codes are
+        // answered whatever this does: the owner must never be left with a factor whose codes they have not seen.
+        if let Err(error) = self.deps.store.revoke_devices_except(session_id(request).as_deref()).await {
+            self.logger.error(&format!("auth: two-step sign-in is on, but signing out the other devices failed {}", error.name()));
+        }
         Ok(Payload::json(&AuthRecoveryCodesResponse { recovery_codes }))
     }
 
@@ -685,24 +695,27 @@ pub fn register_auth_routes(app: &Fastify, deps: AuthRouteDeps) {
         routes.or_unavailable(reply, dismissed.and_then(|()| reply.code(204).send(())))
     });
     route!(post, auth_routes::LOGOUT, |routes, request, reply| {
-        if let Some(id) = session_id(request) {
-            routes.deps.store.revoke(&id).await;
-        }
-        reply.code(204).send(())
+        let revoked = match session_id(request) {
+            Some(id) => routes.deps.store.revoke(&id).await,
+            None => Ok(false),
+        };
+        or_not_saved(reply, revoked.and_then(|_| reply.code(204).send(())))
     });
     route!(post, auth_routes::VERIFY_PASSWORD, |routes, request, reply| routes.verify_password(request, reply).await);
     route!(get, auth_routes::SESSIONS, |routes, request, _reply| {
         Ok(Payload::json(&AuthSessionsResponse { sessions: routes.deps.store.list(session_id(request).as_deref()) }))
     });
-    route!(post, auth_routes::REVOKE_OTHERS, |routes, request, _reply| {
+    route!(post, auth_routes::REVOKE_OTHERS, |routes, request, reply| {
         let revoked = routes.deps.store.revoke_all_except(session_id(request).as_deref()).await;
-        Ok(Payload::json(&RevokeAuthSessionsResponse { revoked }))
+        or_not_saved(reply, revoked.map(|revoked| Payload::json(&RevokeAuthSessionsResponse { revoked })))
     });
     route!(delete, &format!("{}/:id", auth_routes::SESSIONS), |routes, request, reply| {
-        if !routes.deps.store.revoke(request.param("id")).await {
-            return refuse(reply, 404, "NOT_FOUND", "No such session.");
-        }
-        reply.code(204).send(())
+        let answer = match routes.deps.store.revoke(request.param("id")).await {
+            Ok(true) => reply.code(204).send(()),
+            Ok(false) => refuse(reply, 404, "NOT_FOUND", "No such session."),
+            Err(error) => Err(error),
+        };
+        or_not_saved(reply, answer)
     });
     route!(post, auth_routes::TOKENS, |routes, request, reply| routes.or_unavailable(reply, routes.create_token(request, reply).await));
 }

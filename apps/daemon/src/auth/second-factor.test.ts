@@ -184,6 +184,5 @@ test("a file it cannot parse counts as on, refuses every check and change, and i
   ]) {
     await assert.rejects(attempt(), SecondFactorUnavailableError);
   }
-  await store.flush();
   assert.equal(await readFile(file, "utf8"), garbage);
 });

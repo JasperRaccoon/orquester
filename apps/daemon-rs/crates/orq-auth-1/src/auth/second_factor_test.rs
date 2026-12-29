@@ -247,7 +247,6 @@ async fn an_unparsable_file_fails_closed() {
         store.dismiss_alert().await.unwrap_err(),
     ];
     assert!(refusals.iter().all(|error| error.is::<SecondFactorUnavailableError>()));
-    store.flush().await;
     assert_eq!(fs::read_file_to_string(&file).await.unwrap(), garbage);
 }
 
