@@ -66,7 +66,7 @@ export function createBlacksmithSetupDriver(options: BlacksmithSetupDriverOption
       const result = await checkGithubAccount(org, call(token, signal));
       if (result.problem !== null) {
         let actionUrl: string;
-        if (result.scopes === null || result.missingScopes.length > 0) actionUrl = TOKENS_URL;
+        if (result.scopes === null || result.missingScopes.length > 0 || result.membershipRefusal !== null) actionUrl = TOKENS_URL;
         else if (result.orgRole === null) actionUrl = `https://github.com/orgs/${orgPath(org)}/people`;
         else if (result.membershipState === "pending") actionUrl = `https://github.com/orgs/${orgPath(org)}/invitation`;
         else actionUrl = `https://github.com/organizations/${orgPath(org)}/settings/member_privileges`;

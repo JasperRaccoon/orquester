@@ -71,7 +71,7 @@ impl BlacksmithSetupDriver for GithubSetupDriver {
         let login = &result.login;
         if let Some(problem) = result.problem {
             let path = encode_uri_component(org);
-            let action_url = if result.scopes.is_none() || !result.missing_scopes.is_empty() {
+            let action_url = if result.scopes.is_none() || !result.missing_scopes.is_empty() || result.membership_refusal.is_some() {
                 TOKENS_URL.to_owned()
             } else if result.org_role.is_none() {
                 format!("https://github.com/orgs/{path}/people")

@@ -75,6 +75,10 @@ test("checkOrg sends each membership problem to the page that fixes it", async (
   const outsider = await setup(t, { role: null }).driver.checkOrg(TOKEN, "Org", signal);
   assert.deepEqual(outsider, { ok: false, message: "octo is not a member of Org.", actionUrl: "https://github.com/orgs/Org/people" });
 
+  const sso = "Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization.";
+  const refused = await setup(t, { membershipRefusal: sso }).driver.checkOrg(TOKEN, "Org", signal);
+  assert.deepEqual(refused, { ok: false, message: `GitHub refused to show octo's membership of Org: ${sso}`, actionUrl: "https://github.com/settings/tokens" });
+
   const invited = await setup(t, { membershipState: "pending" }).driver.checkOrg(TOKEN, "Org", signal);
   assert.deepEqual(invited, { ok: false, message: "Accept the invitation to Org on GitHub first.", actionUrl: "https://github.com/orgs/Org/invitation" });
 

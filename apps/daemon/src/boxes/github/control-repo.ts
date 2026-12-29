@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 
 import type { ProviderCallOptions } from "../contracts.ts";
-import { providerRequest, ProviderHttpError } from "../providers/http.ts";
+import { providerErrorMessage, providerRequest, ProviderHttpError } from "../providers/http.ts";
 import {
   BLACKSMITH_CONTROL_REPO_NAME,
   BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH,
@@ -125,10 +125,12 @@ export interface GithubAccountCheck {
   scopes: string[] | null;
   /** Required scopes the token lacks (all of them when `scopes` is null). */
   missingScopes: string[];
-  /** The account's role in the org; null when it is not a member. */
+  /** The account's role in the org; null when it is not a member or GitHub refused to say. */
   orgRole: "admin" | "member" | null;
   /** `pending` = invited but not accepted yet. */
   membershipState: "active" | "pending" | null;
+  /** GitHub's reason when it refused to show the membership (a token the org's SSO does not accept, a rate limit), else null. */
+  membershipRefusal: string | null;
   /** Whether the account can create private repos in the org; null when GitHub does not say (members of some orgs). */
   canCreateRepo: boolean | null;
   /** One line for the setup step when something is missing, else null. */
@@ -152,7 +154,7 @@ export async function checkGithubToken(options: GithubCallOptions): Promise<Gith
   return { login: user.data.login, scopes, missingScopes, problem };
 }
 
-/** Check the token's scopes and its membership in `org`. Throws only on network/server failures. */
+/** Check the token's scopes and its membership in `org`. Throws on network/server failures and a rejected token. */
 export async function checkGithubAccount(org: string, options: GithubCallOptions): Promise<GithubAccountCheck> {
   const token = await checkGithubToken(options);
   const { login, scopes, missingScopes } = token;
@@ -162,6 +164,7 @@ export async function checkGithubAccount(org: string, options: GithubCallOptions
     okStatuses: [403, 404]
   });
   const member = membership.status === 200;
+  const membershipRefusal = membership.status === 403 ? providerErrorMessage(membership.data, "HTTP 403") : null;
   const orgRole = member ? (membership.data.role === "admin" ? "admin" : "member") : null;
   const membershipState = member ? (membership.data.state === "pending" ? "pending" : "active") : null;
 
@@ -175,21 +178,23 @@ export async function checkGithubAccount(org: string, options: GithubCallOptions
     });
     const value = orgInfo.data?.members_can_create_private_repositories ?? orgInfo.data?.members_can_create_repositories;
     canCreateRepo = typeof value === "boolean" ? value : null;
-  } else {
+  } else if (membershipRefusal === null) {
     canCreateRepo = false;
   }
 
   // The token's scopes come first.
   let problem: string | null = token.problem;
-  if (problem !== null) return { login, scopes, missingScopes, orgRole, membershipState, canCreateRepo, problem };
-  if (orgRole === null) {
+  if (problem !== null) return { login, scopes, missingScopes, orgRole, membershipState, membershipRefusal, canCreateRepo, problem };
+  if (membershipRefusal !== null) {
+    problem = `GitHub refused to show ${login}'s membership of ${org}: ${membershipRefusal}`;
+  } else if (orgRole === null) {
     problem = `${login} is not a member of ${org}.`;
   } else if (membershipState === "pending") {
     problem = `Accept the invitation to ${org} on GitHub first.`;
   } else if (canCreateRepo === false) {
     problem = `${login} cannot create private repositories in ${org}; ask an org owner to allow it or to make them an owner.`;
   }
-  return { login, scopes, missingScopes, orgRole, membershipState, canCreateRepo, problem };
+  return { login, scopes, missingScopes, orgRole, membershipState, membershipRefusal, canCreateRepo, problem };
 }
 
 export interface BlacksmithAppStatus {

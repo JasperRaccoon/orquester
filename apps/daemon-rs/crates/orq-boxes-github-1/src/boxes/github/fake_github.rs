@@ -76,6 +76,8 @@ pub struct FakeGithubOptions {
     pub role: Option<GithubOrgRole>,
     /// `Pending` = invited, not accepted yet.
     pub membership_state: GithubMembershipState,
+    /// The membership request is answered 403 with this message.
+    pub membership_refusal: Option<String>,
     /// Omitted from GET /orgs/:org when `None` (GitHub does not say).
     pub members_can_create_private_repos: Option<bool>,
     pub installations: FakeInstallations,
@@ -90,6 +92,7 @@ impl FakeGithubOptions {
             org: "Org".into(),
             role: Some(GithubOrgRole::Admin),
             membership_state: GithubMembershipState::Active,
+            membership_refusal: None,
             members_can_create_private_repos: Some(false),
             installations: FakeInstallations::List(vec![FakeInstallation {
                 app_slug: "blacksmith-sh".into(),
@@ -211,6 +214,9 @@ impl FakeGithub {
         if method == "GET"
             && let Some(found) = rt::re!(r"^\/user\/memberships\/orgs\/([^/]+)$").exec(&path)
         {
+            if let Some(refusal) = &options.membership_refusal {
+                return message(403, refusal);
+            }
             let Some(role) = options.role.filter(|_| found.str(1) == options.org) else { return message(404, "Not Found") };
             return reply(200, &json!({ "state": options.membership_state, "role": role }));
         }

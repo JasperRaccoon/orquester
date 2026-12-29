@@ -16,7 +16,7 @@ use super::workflow_template::{
 };
 use indexmap::IndexMap;
 use orq_boxes_1::boxes::contracts::ProviderCallOptions;
-use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, provider_request};
+use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, provider_error_message, provider_request};
 use rt::abort::AbortSignal;
 use rt::date::Date;
 use rt::uri::encode_uri_component;
@@ -170,9 +170,11 @@ pub struct GithubAccountCheck {
     pub scopes: Option<Vec<String>>,
     /// Required scopes the token lacks (all of them when `scopes` is `None`).
     pub missing_scopes: Vec<String>,
-    /// The account's role in the org; `None` when it is not a member.
+    /// The account's role in the org; `None` when it is not a member or GitHub refused to say.
     pub org_role: Option<GithubOrgRole>,
     pub membership_state: Option<GithubMembershipState>,
+    /// GitHub's reason when it refused to show the membership (a token the org's SSO does not accept, a rate limit).
+    pub membership_refusal: Option<String>,
     /// Whether the account can create private repos in the org; `None` when GitHub does not say (members of some orgs).
     pub can_create_repo: Option<bool>,
     /// One line for the setup step when something is missing.
@@ -211,13 +213,14 @@ pub async fn check_github_token(options: &GithubCallOptions) -> Result<GithubTok
     Ok(GithubTokenCheck { login: text(&user.data, "login"), scopes, missing_scopes, problem })
 }
 
-/// Check the token's scopes and its membership in `org`. Fails only on network/server failures.
+/// Check the token's scopes and its membership in `org`. Fails on network/server failures and a rejected token.
 pub async fn check_github_account(org: &str, options: &GithubCallOptions) -> Result<GithubAccountCheck> {
     let GithubTokenCheck { login, scopes, missing_scopes, problem } = check_github_token(options).await?;
 
     let path = format!("/user/memberships/orgs/{}", encode_uri_component(org));
     let membership = gh(options, GhRequest { path, ok_statuses: &[403, 404], ..Default::default() }).await?;
     let member = membership.status == 200;
+    let membership_refusal = (membership.status == 403).then(|| provider_error_message(&membership.data, "HTTP 403"));
     let is = |key: &str, value: &str| json::get_str(&membership.data, &[key]) == Some(value);
     let org_role = member.then(|| if is("role", "admin") { GithubOrgRole::Admin } else { GithubOrgRole::Member });
     let membership_state = member.then(|| if is("state", "pending") { GithubMembershipState::Pending } else { GithubMembershipState::Active });
@@ -230,12 +233,14 @@ pub async fn check_github_account(org: &str, options: &GithubCallOptions) -> Res
             let given = |key: &str| org_info.data.get(key).filter(|value| !value.is_null());
             given("members_can_create_private_repositories").or_else(|| given("members_can_create_repositories")).and_then(Value::as_bool)
         }
-        _ => Some(false),
+        _ => membership_refusal.is_none().then_some(false),
     };
 
     // The token's scopes come first.
     let problem = if problem.is_some() {
         problem
+    } else if let Some(refusal) = &membership_refusal {
+        Some(format!("GitHub refused to show {login}'s membership of {org}: {refusal}"))
     } else if org_role.is_none() {
         Some(format!("{login} is not a member of {org}."))
     } else if membership_state == Some(GithubMembershipState::Pending) {
@@ -245,7 +250,7 @@ pub async fn check_github_account(org: &str, options: &GithubCallOptions) -> Res
     } else {
         None
     };
-    Ok(GithubAccountCheck { login, scopes, missing_scopes, org_role, membership_state, can_create_repo, problem })
+    Ok(GithubAccountCheck { login, scopes, missing_scopes, org_role, membership_state, membership_refusal, can_create_repo, problem })
 }
 
 /// What [`detect_blacksmith_app`] answers.

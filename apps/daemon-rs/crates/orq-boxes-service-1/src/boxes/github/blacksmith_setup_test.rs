@@ -92,6 +92,10 @@ async fn check_org_sends_each_problem_to_its_page() {
     let outsider = check(FakeGithubOptions { role: None, ..defaults() }).await;
     assert_eq!(outsider, refused("octo is not a member of Org.", "https://github.com/orgs/Org/people"));
 
+    let sso = "Resource protected by organization SAML enforcement. You must grant your Personal Access token access to this organization.";
+    let blocked = check(FakeGithubOptions { membership_refusal: Some(sso.into()), ..defaults() }).await;
+    assert_eq!(blocked, refused(&format!("GitHub refused to show octo's membership of Org: {sso}"), "https://github.com/settings/tokens"));
+
     let invited = check(FakeGithubOptions { membership_state: GithubMembershipState::Pending, ..defaults() }).await;
     assert_eq!(invited, refused("Accept the invitation to Org on GitHub first.", "https://github.com/orgs/Org/invitation"));
 
