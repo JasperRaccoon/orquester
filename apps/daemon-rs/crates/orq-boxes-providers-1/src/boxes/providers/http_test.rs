@@ -1,6 +1,6 @@
 //! What every adapter relies on in `http.ts`, `vm-common.ts` and `gpu-common.ts` and no TS test covers: retries, waits, error
 //! texts, odd timestamps.
-use super::super::{gpu_common::checked_iso_time, vastai::vastai_adapter, vultr::vultr_adapter};
+use super::super::{gpu_common::iso_time, vastai::vastai_adapter, vultr::vultr_adapter};
 use super::{ProviderHttpError, ProviderRequest, provider_error_message, provider_request};
 use orq_api_5::api_pkg::BoxKind;
 use orq_boxes_1::boxes::contracts::{ProviderCallOptions, ProviderCreateRequest, ProviderCredentials};
@@ -106,8 +106,8 @@ fn error_messages_come_from_the_common_body_shapes() {
 /// `new Date(value).toISOString()` throws out of a date's range: the listing fails, no box loses its creation time silently.
 #[rt::test]
 async fn a_start_date_out_of_range_fails_the_listing() {
-    assert_eq!(checked_iso_time(&json!(1_760_000_000)).unwrap().as_deref(), Some("2025-10-09T08:53:20.000Z"));
-    assert_eq!(checked_iso_time(&json!(0)).unwrap(), None);
+    assert_eq!(iso_time(&json!(1_760_000_000)).unwrap().as_deref(), Some("2025-10-09T08:53:20.000Z"));
+    assert_eq!(iso_time(&json!(0)).unwrap(), None);
     let (_seen, _fetch) = answering(|_, _| {
         reply(200, r#"{"instances":[{"id":1,"label":"orq-box-000001","start_date":1760000000000000000}],"next_token":null}"#, &[])
     });

@@ -36,6 +36,7 @@ test("vastai: offers search verified on-demand single-GPU offers and keep the be
   assert.equal(body.type, "on-demand");
   assert.equal(body.allocated_storage, 64);
   assert.deepEqual(body.order, [["dph_total", "asc"]]);
+  assert.deepEqual(body.cuda_max_good, { gte: 12.8 }, "a listed price and country hold for every image, the default one too");
 
   assert.equal(offers.priceSource, "live");
   assert.deepEqual(

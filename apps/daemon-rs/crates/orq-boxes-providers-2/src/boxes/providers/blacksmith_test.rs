@@ -70,7 +70,7 @@ impl World {
 }
 
 fn run_ref(id: impl ToString) -> ProviderInstanceRef {
-    instance_ref([("repository", Some(REPO.into())), ("runId", Some(id.to_string().into()))])
+    object([("repository", Some(REPO.into())), ("runId", Some(id.to_string().into()))])
 }
 
 /// The macOS box every create starts from.
@@ -271,12 +271,9 @@ async fn create_recommits_stale_workflows() {
 async fn device_cache_runs_are_started_and_followed() {
     mock_clock();
     let world = set_up();
-    let warm = async |os: BlacksmithOs, size: Option<&str>| {
-        let request = DeviceCacheWarmRequest { os, size: size.map(Into::into), image: None };
-        dispatch_device_cache_warm(&world.account, &request, &world.options).await
-    };
+    let warm = async |os: BlacksmithOs| dispatch_device_cache_warm(&world.account, &DeviceCacheWarmRequest { os }, &world.options).await;
     let follow = async |id: &str| device_cache_warm_status(&world.account, id, &world.options).await.unwrap();
-    let linux = warm(BlacksmithOs::Linux, None).await.unwrap();
+    let linux = warm(BlacksmithOs::Linux).await.unwrap();
     let run = world.run(&linux.run_id);
     assert_eq!(run.workflow_file, "orquester-device-cache.yml");
     assert_eq!(run.inputs["os"], "linux");
@@ -285,11 +282,8 @@ async fn device_cache_runs_are_started_and_followed() {
     assert_eq!(run.display_title, format!("orq-cache-linux-{}", run.inputs["request_id"]));
     assert_eq!(linux.runner, "blacksmith-8vcpu-ubuntu-2404");
 
-    let mac = warm(BlacksmithOs::Macos, Some("12vcpu")).await.unwrap();
-    assert_eq!(world.run(&mac.run_id).inputs["runner"], "blacksmith-12vcpu-macos-26");
-    assert_rejects(warm(BlacksmithOs::Linux, Some("6vcpu")).await, "unknown Linux size");
-    // TS refuses an unknown OS when called; here no request can hold one.
-    assert!(rt::json::from_value::<DeviceCacheWarmRequest>(json!({ "os": "windows" })).is_err());
+    let mac = warm(BlacksmithOs::Macos).await.unwrap();
+    assert_eq!(world.run(&mac.run_id).inputs["runner"], "blacksmith-6vcpu-macos-26");
 
     assert_same(
         follow(&linux.run_id).await,
@@ -332,7 +326,7 @@ async fn status_follows_the_run_and_its_job() {
     let gone = status_of(ProviderInstanceState::Gone, Some("macOS time limit reached".into()));
     assert_eq!(world.status(&ref_).await.unwrap(), gone);
     assert_eq!(world.status(&run_ref(1)).await.unwrap().state, ProviderInstanceState::Gone);
-    assert_rejects(world.status(&instance_ref([])).await, "no workflow run reference");
+    assert_rejects(world.status(&object([])).await, "no workflow run reference");
 }
 
 /// destroy cancels, force-cancels a run that does not stop, and is idempotent

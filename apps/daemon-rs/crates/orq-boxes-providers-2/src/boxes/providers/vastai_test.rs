@@ -50,6 +50,7 @@ async fn offers_keep_the_best_price_per_gpu_model() {
     assert_eq!(body["type"], "on-demand");
     assert_eq!(body["allocated_storage"], 64);
     assert_eq!(body["order"], json!([["dph_total", "asc"]]));
+    assert_eq!(body["cuda_max_good"], json!({ "gte": 12.8 }), "a listed price and country hold for every image, the default one too");
 
     assert_eq!(offers.price_source.as_str(), "live");
     assert_eq!(

@@ -11,10 +11,10 @@
 //! (`detached_start_command`). There are no tags: the marker is the instance name
 //! `orq-<boxId>`. Prices are the inventory's `price_cents_per_hour`.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, checked_iso_time, detached_start_command, entries, gone, gpu_size_label, hourly, is_not_found, list, no_offers, num, object, present,
-    sort_by_price, str, text, text_or_null, validate_with,
+    GpuSizeLabelExtras, bearer, detached_start_command, entries, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, present, shown,
+    sort_by_price, str, text_or_null, validate_with,
 };
-use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, provider_request};
+use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_request};
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
@@ -24,6 +24,7 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
+use rt::abort::AbortSignal;
 use rt::intl::locale_compare;
 use rt::uri::encode_uri_component;
 use rt::{Error, Result, json, str16};
@@ -244,7 +245,7 @@ impl BoxProviderAdapter for MassedAdapter {
         }
         sort_by_price(&mut sizes);
         let image_offers = image_list.iter().filter(|image| num(image.get("vm_image_id")).is_some()).map(|image| {
-            let id = text(image.get("vm_image_id"));
+            let id = shown(image.get("vm_image_id"));
             BoxImageOffer { label: text_or_null(image.get("vm_image_name")).unwrap_or_else(|| format!("Image {id}")), id }
         });
         let mut found: Vec<BoxRegionOffer> = regions.into_values().collect();
@@ -306,20 +307,24 @@ impl BoxProviderAdapter for MassedAdapter {
             timeout_ms: Some(90_000),
             ..Default::default()
         };
-        let data = match provider_request(PROVIDER, launch, options).await {
-            Ok(response) => response.data,
+        let launched = match provider_request(PROVIDER, launch, options).await {
+            Ok(response) => str(response.data.get("response"))
+                .map(str::to_owned)
+                .ok_or_else(|| Error::new(format!("{PROVIDER}: the launch response carried no instance id"))),
+            Err(error) => Err(error),
+        };
+        let uuid = match launched {
+            Ok(uuid) => uuid,
             Err(error) => {
-                // A 4xx launched nothing: drop the key again. Anything else may have launched; destroy removes it.
+                // Drop the key here: without an instance nothing else finds it. A launch cut off by the daemon's stop may have started
+                // one, which the next daemon takes over with its key.
                 if let Some(id) = ssh_key_id
-                    && error.downcast_ref::<ProviderHttpError>().is_some_and(|error| (400..500).contains(&error.status))
+                    && !options.signal.aborted()
                 {
-                    let _ = delete_ssh_key(credentials, id, options).await;
+                    let _ = delete_ssh_key(credentials, id, &ProviderCallOptions { signal: AbortSignal::timeout(30_000) }).await;
                 }
                 return Err(error);
             }
-        };
-        let Some(uuid) = str(data.get("response")) else {
-            return Err(Error::new(format!("{PROVIDER}: the launch response carried no instance id")));
         };
         Ok(ProviderCreateResult {
             ref_: object([
@@ -399,7 +404,7 @@ impl BoxProviderAdapter for MassedAdapter {
                 ]),
                 name: name.to_owned(),
                 box_id: box_id_from_instance_name(name),
-                created_at: checked_iso_time(instance.get("created"))?,
+                created_at: iso_time(instance.get("created"))?,
                 state: instance_state(instance),
             });
         }

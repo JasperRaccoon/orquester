@@ -34,6 +34,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { providerRequest } from "./http.ts";
 import { roundUsd } from "./price-tables.ts";
 import {
@@ -42,7 +43,6 @@ import {
   isGpuKind,
   isManagedName,
   isNotFound,
-  isoOrNull,
   managedBoxId,
   refString,
   requireCredential,
@@ -407,7 +407,7 @@ export const digitaloceanAdapter: BoxProviderAdapter = {
       ref: { dropletId: droplet.id, region: droplet.region?.slug ?? null, sshKeyName: droplet.name },
       name: droplet.name,
       boxId: managedBoxId(boxIdFromTags(droplet.tags), droplet.name),
-      createdAt: isoOrNull(droplet.created_at),
+      createdAt: isoTime(droplet.created_at),
       state: mapState(droplet.status)
     }));
   }

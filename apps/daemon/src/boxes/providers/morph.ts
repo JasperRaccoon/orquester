@@ -35,7 +35,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
-import { selfDeletingScript } from "./gpu-common.ts";
+import { isoTime, selfDeletingScript } from "./gpu-common.ts";
 import { providerRequest } from "./http.ts";
 import { MORPH_MCU_DISK_GB, MORPH_MCU_RAM_GB, MORPH_USD_PER_MCU, roundUsd } from "./price-tables.ts";
 import {
@@ -46,7 +46,6 @@ import {
   BOX_TAG_KEY,
   isManagedName,
   isNotFound,
-  isoOrNull,
   managedBoxId,
   ProviderInputError,
   refString,
@@ -343,7 +342,7 @@ export const morphAdapter: BoxProviderAdapter = {
         ref: { instanceId: instance.id, snapshotId: instance.refs?.snapshot_id ?? null },
         name,
         boxId: managedBoxId(tag, name),
-        createdAt: isoOrNull(instance.created),
+        createdAt: isoTime(instance.created),
         state: mapState(instance.status)
       });
     }

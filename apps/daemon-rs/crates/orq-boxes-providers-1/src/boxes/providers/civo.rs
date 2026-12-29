@@ -20,12 +20,12 @@
 //! - Disk image ids differ per region, so offers name images by their name
 //!   (`ubuntu-noble`…) and create resolves the id in the chosen region.
 //! - Errors come as `{ code, reason, details? }`; the reason is the message.
-use super::gpu_common::object;
+use super::gpu_common::{iso_time, object, present, shown};
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, provider_request};
 use super::price_tables::{CIVO_INSTANCE_HOURLY_USD, CivoInstanceFamily, round_usd};
 use super::vm_common::{
-    BOX_TAG_KEY, ProviderInputError, assert_kind, finite, instance_ref, is_managed_name, iso_or_null, items, managed_box_id, mb_to_gb, number,
-    present, read, ref_string, require_credential, shown, sort_sizes, spread, text, validate_with,
+    BOX_TAG_KEY, ProviderInputError, assert_kind, box_id_from_tags, finite, is_managed_name, items, managed_box_id, mb_to_gb, number, read,
+    ref_string, require_credential, sort_sizes, spread, text, validate_with,
 };
 use async_trait::async_trait;
 use futures::try_join;
@@ -201,11 +201,6 @@ fn tags_for(request: &ProviderCreateRequest) -> String {
     std::iter::once(BOX_TAG_KEY.to_owned()).chain(tags).collect::<Vec<_>>().join(" ")
 }
 
-fn box_id_from_tags(tags: Option<&Value>) -> Option<&str> {
-    let tags = tags?.as_array()?;
-    tags.iter().filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(BOX_TAG_KEY)?.strip_prefix('='))
-}
-
 async fn list_instances(credentials: &ProviderCredentials, region: &str, options: &ProviderCallOptions) -> Result<Vec<Value>> {
     let mut items = Vec::new();
     let mut page = 1;
@@ -379,7 +374,7 @@ impl BoxProviderAdapter for CivoAdapter {
         let data = civo_request(create, options).await?.data;
         // The response's initial_password is dropped: no one logs in.
         Ok(ProviderCreateResult {
-            ref_: instance_ref([("instanceId", read(&data, &["id"])?.cloned()), ("region", Some(request.region.as_str().into()))]),
+            ref_: object([("instanceId", read(&data, &["id"])?.cloned()), ("region", Some(request.region.as_str().into()))]),
             hourly_usd: size.as_ref().and_then(size_hourly),
             ..Default::default()
         })
@@ -444,10 +439,10 @@ impl BoxProviderAdapter for CivoAdapter {
                     continue;
                 }
                 managed.push(ProviderManagedInstance {
-                    ref_: instance_ref([("instanceId", instance.get("id").cloned()), ("region", region.get("code").cloned())]),
+                    ref_: object([("instanceId", instance.get("id").cloned()), ("region", region.get("code").cloned())]),
                     box_id: managed_box_id(box_id_from_tags(instance.get("tags")), &hostname),
                     name: hostname,
-                    created_at: iso_or_null(instance.get("created_at"))?,
+                    created_at: iso_time(instance.get("created_at"))?,
                     state: map_state(instance.get("status"))?,
                 });
             }

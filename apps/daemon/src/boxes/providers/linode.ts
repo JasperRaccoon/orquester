@@ -35,6 +35,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { providerRequest, ProviderHttpError, type ProviderRequest, type ProviderResponse } from "./http.ts";
 import { roundUsd } from "./price-tables.ts";
 import {
@@ -46,7 +47,6 @@ import {
   isGpuKind,
   isManagedName,
   isNotFound,
-  isoOrNull,
   managedBoxId,
   offersByRegionalPrice,
   refString,
@@ -234,7 +234,7 @@ function eligibleRegion(region: LinodeRegion): boolean {
 /** Linode timestamps are UTC without a zone suffix (`2026-10-19T23:00:37`). */
 function createdAt(value: string | undefined): string | null {
   if (!value) return null;
-  return isoOrNull(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
+  return isoTime(/(Z|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value}Z`);
 }
 
 function tagsFor(request: ProviderCreateRequest): string[] {

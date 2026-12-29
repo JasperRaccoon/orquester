@@ -90,10 +90,9 @@ export function gpuSizeLabel(gpu: BoxGpuInfo, extras: { vcpu?: number; ramGb?: n
   return parts.join(" · ");
 }
 
-/** ISO string from an epoch-seconds number, an ISO/date string, or null. */
+/** ISO string from an epoch number (seconds or milliseconds) or an ISO/date string; else null. */
 export function isoTime(value: unknown): string | null {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    // Epoch seconds (providers here never send ms below year 2001 in seconds form).
     return new Date(value < 1e12 ? value * 1000 : value).toISOString();
   }
   if (typeof value === "string" && value.length > 0) {
@@ -159,9 +158,4 @@ export function selfDeletingScript(posixScript: string): string {
 export function detachedStartCommand(posixScript: string): string {
   const encoded = Buffer.from(selfDeletingScript(posixScript), "utf8").toString("base64");
   return `f=$(mktemp) && echo ${encoded} | base64 -d > "$f" && { nohup sh "$f" > "$f.log" 2>&1 & }`;
-}
-
-/** Throws `signal.reason` when aborted (between multi-call steps). */
-export function throwIfAborted(signal: AbortSignal): void {
-  if (signal.aborted) throw signal.reason;
 }

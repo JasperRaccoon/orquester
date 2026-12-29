@@ -35,6 +35,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { providerRequest, ProviderHttpError, type ProviderRequest, type ProviderResponse } from "./http.ts";
 import { CIVO_INSTANCE_HOURLY_USD, roundUsd, type CivoInstanceFamily } from "./price-tables.ts";
 import {
@@ -42,7 +43,6 @@ import {
   BOX_TAG_KEY,
   boxIdFromTags,
   isManagedName,
-  isoOrNull,
   managedBoxId,
   ProviderInputError,
   refString,
@@ -408,7 +408,7 @@ export const civoAdapter: BoxProviderAdapter = {
           ref: { instanceId: instance.id, region: region.code },
           name: instance.hostname,
           boxId: managedBoxId(boxIdFromTags(instance.tags), instance.hostname),
-          createdAt: isoOrNull(instance.created_at),
+          createdAt: isoTime(instance.created_at),
           state: mapState(instance.status)
         });
       }

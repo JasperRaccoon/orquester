@@ -105,7 +105,7 @@ export function managedBoxId(tagValue: string | null | undefined, name: string):
   return boxIdFromInstanceName(name);
 }
 
-/** Whether an instance carries Orquester's marker (the tag, or an `orq-<boxId>` name). */
+/** Whether an instance's name is Orquester's marker (`orq-<boxId>`). */
 export function isManagedName(name: string): boolean {
   return boxIdFromInstanceName(name) !== null;
 }
@@ -149,18 +149,6 @@ export function sortSizes(sizes: BoxSizeOffer[]): BoxSizeOffer[] {
   return sizes.sort(
     (a, b) => (a.hourlyUsd ?? Infinity) - (b.hourlyUsd ?? Infinity) || a.vcpu - b.vcpu || a.ramGb - b.ramGb || a.id.localeCompare(b.id)
   );
-}
-
-/** ISO string or null from a provider timestamp (seconds, milliseconds or a date string). */
-export function isoOrNull(value: unknown): string | null {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return new Date(value < 1e12 ? value * 1000 : value).toISOString();
-  }
-  if (typeof value === "string" && value.length > 0) {
-    const parsed = Date.parse(value);
-    return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
-  }
-  return null;
 }
 
 /**

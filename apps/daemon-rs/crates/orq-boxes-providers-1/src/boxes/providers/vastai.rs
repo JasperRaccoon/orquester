@@ -6,12 +6,13 @@
 //!
 //! Offers and size ids: `offers()` searches rentable, verified, on-demand,
 //! single-GPU offers from hosts with ≥ 98 % reliability, room for the box disk and
-//! a CUDA driver new enough for the images below, and returns one size per GPU
-//! model at its best price. A size id is the vast.ai `gpu_name` (`RTX 4090`); a
-//! region id is a two-letter country code or `any`. `create()` re-runs that same
-//! search narrowed to the size (and country) and rents the cheapest offer; when
-//! the offer was taken in between (404/410 `no_such_ask`, nothing rented) it tries
-//! the next one, up to three. Rents are never retried on any other failure.
+//! a CUDA driver new enough for every image below, and returns one size per GPU
+//! model at its best price: what is listed can be rented with any image. A size id
+//! is the vast.ai `gpu_name` (`RTX 4090`); a region id is a two-letter country code
+//! or `any`. `create()` repeats that search with the chosen image's CUDA floor,
+//! narrowed to the size (and country), and rents the cheapest offer; when the offer
+//! was taken in between (404/410 `no_such_ask`, nothing rented) it tries the next
+//! one, up to three. Rents are never retried on any other failure.
 //!
 //! Bootstrap: `runtype: "ssh"` keeps vast.ai's own init in the container (it keeps
 //! the container alive) and runs `onstart`, which vast.ai caps at 4048 characters:
@@ -23,8 +24,8 @@
 //! already carries. No ports are mapped; `orq-agent` dials out. The marker is the instance `label`
 //! (`orq-<boxId>`). Prices (`dph_total`) include the disk's storage.
 use super::gpu_common::{
-    GpuSizeLabelExtras, bearer, checked_iso_time, gone, gpu_size_label, hourly, list, no_offers, num, object, provider_request_worded, sort_by_price, str, text,
-    text_or_null, throw_if_aborted, validate_with,
+    GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, provider_request_worded, shown, sort_by_price,
+    str, text_or_null, validate_with,
 };
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, box_id_from_instance_name};
 use async_trait::async_trait;
@@ -69,6 +70,10 @@ const VAST_DEFAULT_IMAGE: &str = VAST_IMAGES[0].id;
 /// `LOWEST_CUDA`.
 fn lowest_cuda() -> f64 {
     VAST_IMAGES.iter().map(|image| image.min_cuda).fold(f64::INFINITY, f64::min)
+}
+/// `HIGHEST_CUDA`: the floor every image runs on: what is listed with it can be rented with any of them.
+fn highest_cuda() -> f64 {
+    VAST_IMAGES.iter().map(|image| image.min_cuda).fold(f64::NEG_INFINITY, f64::max)
 }
 
 fn headers(credentials: &ProviderCredentials) -> Result<IndexMap<String, String>> {
@@ -231,13 +236,13 @@ impl BoxProviderAdapter for VastaiAdapter {
         if kind != BoxKind::LinuxGpu {
             return Ok(no_offers());
         }
-        let offers = search_offers(credentials, SearchFilters { gpu_name: None, country: None, min_cuda: lowest_cuda(), limit: 1000 }, options).await?;
+        let offers = search_offers(credentials, SearchFilters { gpu_name: None, country: None, min_cuda: highest_cuda(), limit: 1000 }, options).await?;
         // Offers arrive cheapest first, so the first offer per GPU model is its best price.
         let mut by_model: IndexMap<String, (&Value, IndexSet<String>)> = IndexMap::new();
         let mut countries: IndexSet<String> = IndexSet::new();
         for offer in &offers {
             let country = vast_country(json::get_str(offer, &["geolocation"]));
-            let (_, where_) = by_model.entry(text(offer.get("gpu_name"))).or_insert_with(|| (offer, IndexSet::new()));
+            let (_, where_) = by_model.entry(shown(offer.get("gpu_name"))).or_insert_with(|| (offer, IndexSet::new()));
             if let Some(country) = country {
                 where_.insert(country.clone());
                 countries.insert(country);
@@ -294,17 +299,16 @@ impl BoxProviderAdapter for VastaiAdapter {
             let place = country.map(|country| format!(" in {country}")).unwrap_or_default();
             return Err(Error::new(format!("{PROVIDER}: no rentable {} offer{place} right now", request.size)));
         }
-        let box_id = request.tags.get("orquester-box").unwrap_or(&request.box_id);
         let mut env = vast_env(&request.bootstrap.env);
-        env.insert("ORQUESTER_BOX_ID".into(), box_id.clone());
+        env.insert("ORQUESTER_BOX_ID".into(), request.box_id.clone());
         let mut last_error = None;
         for offer in candidates {
-            throw_if_aborted(&options.signal)?;
+            options.signal.throw_if_aborted()?;
             let rent = async {
                 // One attempt per offer: a retried rent could rent twice.
                 let request = ProviderRequest {
                     method: Some(ProviderMethod::Put),
-                    url: format!("{API}/v0/asks/{}/", text(offer.get("id"))),
+                    url: format!("{API}/v0/asks/{}/", shown(offer.get("id"))),
                     headers: headers(credentials)?,
                     body: Some(json!({
                         "client_id": "me",
@@ -391,7 +395,7 @@ impl BoxProviderAdapter for VastaiAdapter {
         let mut managed = vec![];
         let mut token: Option<String> = None;
         loop {
-            throw_if_aborted(&options.signal)?;
+            options.signal.throw_if_aborted()?;
             let after = token.map(|token| format!("&after_token={}", encode_uri_component(&token))).unwrap_or_default();
             let request = ProviderRequest { url: format!("{API}/v1/instances/?limit=25{after}"), headers: headers(credentials)?, ..Default::default() };
             let data = vast_request(request, options).await?.data;
@@ -401,7 +405,7 @@ impl BoxProviderAdapter for VastaiAdapter {
                     ref_: object([("instanceId", instance.get("id").cloned()), ("gpuName", Some(instance["gpu_name"].clone()))]),
                     name: label.to_owned(),
                     box_id: box_id_from_instance_name(label),
-                    created_at: checked_iso_time(instance.get("start_date"))?,
+                    created_at: iso_time(instance.get("start_date"))?,
                     state: instance_state(instance),
                 });
             }

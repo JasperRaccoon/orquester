@@ -26,13 +26,16 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
-use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, provider_request};
+use orq_boxes_providers_1::boxes::providers::gpu_common::{iso_time, object, present, shown};
+use orq_boxes_providers_1::boxes::providers::http::{
+    ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, abortable_delay, is_not_found, provider_request,
+};
 use orq_boxes_providers_1::boxes::providers::price_tables::{
     IONOS_BALANCED_EUR_PER_GB_30_DAYS, IONOS_RAM_EUR_PER_GB_HOUR, IONOS_VCPU_EUR_PER_HOUR, eur_to_usd, round_usd,
 };
 use orq_boxes_providers_1::boxes::providers::vm_common::{
-    ProviderInputError, abortable_delay, assert_kind, base64, instance_ref, is_managed_name, is_not_found, iso_or_null, managed_box_id, number,
-    present, read, ref_string, require_credential, shown, sort_sizes, spread, validate_with,
+    ProviderInputError, assert_kind, base64, is_managed_name, managed_box_id, number, read, ref_string, require_credential, sort_sizes, spread,
+    validate_with,
 };
 use rt::abort::AbortSignal;
 use rt::json::{get, truthy};
@@ -244,25 +247,29 @@ fn status_of(state: ProviderInstanceState, detail: &str) -> ProviderInstanceStat
     ProviderInstanceStatus { state, detail: Some(detail.to_owned()), public_ip: None, hourly_usd: None }
 }
 
-/// A listed data center with its server's state.
-async fn managed_instance(credentials: &ProviderCredentials, datacenter: &Value, options: &ProviderCallOptions) -> Result<ProviderManagedInstance> {
+/// A listed data center with its server's state; `None` when it was deleted since the listing.
+async fn managed_instance(credentials: &ProviderCredentials, datacenter: &Value, options: &ProviderCallOptions) -> Result<Option<ProviderManagedInstance>> {
     let id = datacenter.get("id");
-    let servers = list_all(credentials, &format!("{}/servers?depth=1", datacenter_path(&shown(id))), options).await?;
+    let servers = list_all(credentials, &format!("{}/servers?depth=1", datacenter_path(&shown(id))), options).await;
+    let servers = match servers {
+        Err(error) if is_not_found(&error) => return Ok(None),
+        servers => servers?,
+    };
     let server = servers.first().filter(|server| truthy(server));
     let property = |key: &str| get(datacenter, &["properties", key]);
     let name = shown(property("name"));
-    Ok(ProviderManagedInstance {
+    Ok(Some(ProviderManagedInstance {
         // A data center whose server never got created still has to be destroyed; destroy needs only its id.
-        ref_: instance_ref([
+        ref_: object([
             ("datacenterId", id.cloned()),
             ("serverId", server.and_then(|server| server.get("id")).cloned()),
             ("location", property("location").cloned()),
         ]),
         box_id: managed_box_id(box_id_from_description(property("description")).as_deref(), &name),
         name,
-        created_at: iso_or_null(get(datacenter, &["metadata", "createdDate"]))?,
+        created_at: iso_time(get(datacenter, &["metadata", "createdDate"]))?,
         state: server.map_or(ProviderInstanceState::Error, map_state),
-    })
+    }))
 }
 
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {
@@ -464,7 +471,7 @@ impl BoxProviderAdapter for IonosAdapter {
         };
 
         Ok(ProviderCreateResult {
-            ref_: instance_ref([("datacenterId", datacenter_id.cloned()), ("serverId", server_id), ("location", Some(region.into()))]),
+            ref_: object([("datacenterId", datacenter_id.cloned()), ("serverId", server_id), ("location", Some(region.into()))]),
             hourly_usd: Some(hourly_usd(cores, ram_gb)),
             ..Default::default()
         })
@@ -532,11 +539,12 @@ impl BoxProviderAdapter for IonosAdapter {
                 managed.push(datacenter);
             }
         }
-        rt::promise::all(managed.into_iter().map(|datacenter| {
+        let instances = rt::promise::all(managed.into_iter().map(|datacenter| {
             let (credentials, options) = (credentials.clone(), options.clone());
             async move { managed_instance(&credentials, &datacenter, &options).await }
         }))
-        .await
+        .await?;
+        Ok(instances.into_iter().flatten().collect())
     }
 }
 

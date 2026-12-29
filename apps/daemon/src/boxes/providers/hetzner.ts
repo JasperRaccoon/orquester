@@ -23,6 +23,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { providerRequest } from "./http.ts";
 import { eurToUsd, roundUsd } from "./price-tables.ts";
 import {
@@ -30,7 +31,6 @@ import {
   BOX_TAG_KEY,
   baseSizeId,
   isNotFound,
-  isoOrNull,
   managedBoxId,
   offersByRegionalPrice,
   refString,
@@ -329,7 +329,7 @@ export const hetznerAdapter: BoxProviderAdapter = {
       ref: { serverId: server.id, location: server.location?.name ?? server.datacenter?.location?.name ?? null },
       name: server.name,
       boxId: managedBoxId(server.labels[BOX_TAG_KEY], server.name),
-      createdAt: isoOrNull(server.created),
+      createdAt: isoTime(server.created),
       state: mapState(server.status)
     }));
   }

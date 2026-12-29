@@ -30,13 +30,13 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
-use orq_boxes_providers_1::boxes::providers::gpu_common::{list, object};
-use orq_boxes_providers_1::boxes::providers::http::{ProviderMethod, ProviderRequest, provider_request};
+use orq_boxes_providers_1::boxes::providers::gpu_common::{iso_time, list, object, present, shown};
+use orq_boxes_providers_1::boxes::providers::http::{ProviderMethod, ProviderRequest, is_not_found, provider_request};
 use orq_boxes_providers_1::boxes::providers::price_tables::{OVH_CAD_TO_USD, eur_to_usd, round_usd};
 use orq_boxes_providers_1::boxes::providers::vm_common::{
-    ProviderInputError, RegionalSizeBase, assert_kind, base_size_id, cloudbase_init_user_data, finite, instance_ref, is_gpu_kind, is_managed_name,
-    is_not_found, is_windows_kind, iso_or_null, items, managed_box_id, number, offers_by_regional_price, optional_credential, present, read, ref_string,
-    require_credential, shown, sort_sizes, text, validate_with,
+    ProviderInputError, RegionalSizeBase, assert_kind, base_size_id, cloudbase_init_user_data, finite, is_gpu_kind, is_managed_name, is_windows_kind,
+    items, managed_box_id, number, offers_by_regional_price, optional_credential, read, ref_string, require_credential, sort_sizes, text,
+    validate_with,
 };
 use rt::abort::AbortSignal;
 use rt::intl::{CollatorOptions, locale_compare_with};
@@ -374,7 +374,7 @@ fn public_ip(instance: &Value) -> Option<String> {
 
 /// `region`: the instance's, or what stands in for it.
 fn ref_of(project_id: &str, instance: &Value, region: Option<Value>, ssh_key_id: Option<&Value>) -> ProviderInstanceRef {
-    instance_ref([
+    object([
         ("projectId", Some(project_id.into())),
         ("instanceId", instance.get("id").cloned()),
         ("region", region),
@@ -724,7 +724,7 @@ impl BoxProviderAdapter for OvhAdapter {
                 ref_: ref_of(&project_id, instance, instance.get("region").cloned(), instance.get("sshKeyId")),
                 name: name.to_owned(),
                 box_id: managed_box_id(None, name),
-                created_at: iso_or_null(instance.get("created"))?,
+                created_at: iso_time(instance.get("created"))?,
                 state: map_state(instance.get("status")),
             });
         }

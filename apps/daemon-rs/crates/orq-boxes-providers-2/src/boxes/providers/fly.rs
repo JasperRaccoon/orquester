@@ -30,14 +30,14 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
-use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, provider_request};
+use orq_boxes_providers_1::boxes::providers::gpu_common::{iso_time, object, present, shown};
+use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, is_not_found, provider_request};
 use orq_boxes_providers_1::boxes::providers::price_tables::{
     FLY_INCLUDED_RAM_GB_PER_VCPU, FLY_REGION_PRICE_MULTIPLIERS, FLY_USD_PER_RAM_GB_SECOND, FLY_USD_PER_VCPU_SECOND, FlyCpuKind, round_usd,
 };
 use orq_boxes_providers_1::boxes::providers::vm_common::{
-    BOX_TAG_KEY, ProviderInputError, RegionalSizeBase, assert_kind, base_size_id, base64, instance_ref, is_managed_name, is_not_found, iso_or_null,
-    items, managed_box_id, offers_by_regional_price, optional_credential, present, read, ref_string, require_credential, shown, sort_sizes, spread,
-    validate_with,
+    BOX_TAG_KEY, ProviderInputError, RegionalSizeBase, assert_kind, base64, base_size_id, is_managed_name, items, managed_box_id,
+    offers_by_regional_price, optional_credential, read, ref_string, require_credential, sort_sizes, spread, validate_with,
 };
 use rt::Result;
 use rt::abort::AbortSignal;
@@ -384,7 +384,7 @@ impl BoxProviderAdapter for FlyAdapter {
         };
 
         Ok(ProviderCreateResult {
-            ref_: instance_ref([
+            ref_: object([
                 ("app", Some(app.into())),
                 ("machineId", read(&machine, &["id"])?.cloned()),
                 ("region", Some(present(machine.get("region")).cloned().unwrap_or_else(|| request.region.as_str().into()))),
@@ -453,10 +453,10 @@ impl BoxProviderAdapter for FlyAdapter {
             let machine = machines.into_iter().next().filter(truthy);
             let field = |key: &str| machine.as_ref().and_then(|machine| machine.get(key));
             managed.push(ProviderManagedInstance {
-                ref_: instance_ref([("app", Some(name.as_str().into())), ("machineId", field("id").cloned()), ("region", field("region").cloned())]),
+                ref_: object([("app", Some(name.as_str().into())), ("machineId", field("id").cloned()), ("region", field("region").cloned())]),
                 box_id: managed_box_id(machine.as_ref().and_then(|machine| get(machine, &["config", "metadata", BOX_TAG_KEY])?.as_str()), &name),
                 name,
-                created_at: iso_or_null(field("created_at"))?,
+                created_at: iso_time(field("created_at"))?,
                 // An app without a Machine is a create in progress (or one that failed half-way).
                 state: if machine.is_some() { map_state(field("state")) } else { ProviderInstanceState::Pending },
             });

@@ -38,6 +38,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { ProviderHttpError, providerRequest } from "./http.ts";
 import {
   FLY_INCLUDED_RAM_GB_PER_VCPU,
@@ -53,7 +54,6 @@ import {
   baseSizeId,
   isManagedName,
   isNotFound,
-  isoOrNull,
   managedBoxId,
   offersByRegionalPrice,
   optionalCredential,
@@ -450,7 +450,7 @@ export const flyAdapter: BoxProviderAdapter = {
         ref: machine ? { app: app.name, machineId: machine.id, region: machine.region } : { app: app.name },
         name: app.name,
         boxId: managedBoxId(machine?.config?.metadata?.[BOX_TAG_KEY], app.name),
-        createdAt: isoOrNull(machine?.created_at),
+        createdAt: isoTime(machine?.created_at),
         // An app without a Machine is a create in progress (or one that failed half-way).
         state: machine ? mapState(machine.state) : "pending"
       });

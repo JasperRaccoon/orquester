@@ -47,6 +47,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { ProviderHttpError, providerRequest, type ProviderRequest, type ProviderResponse } from "./http.ts";
 import { monthlyToHourly, ORACLE_PART_PRICES_USD, roundUsd } from "./price-tables.ts";
 import {
@@ -56,7 +57,6 @@ import {
   BOX_TAG_KEY,
   isManagedName,
   isNotFound,
-  isoOrNull,
   isWindowsKind,
   managedBoxId,
   optionalCredential,
@@ -933,7 +933,7 @@ export const oracleAdapter: BoxProviderAdapter = {
         ref: instanceRef(instance, ctx.region),
         name: instance.displayName,
         boxId: managedBoxId(instance.freeformTags?.[BOX_TAG_KEY], instance.displayName),
-        createdAt: isoOrNull(instance.timeCreated),
+        createdAt: isoTime(instance.timeCreated),
         state: mapState(instance.lifecycleState)
       }));
   }

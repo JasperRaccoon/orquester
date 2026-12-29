@@ -12,12 +12,12 @@
 //!   "boot" startup script once at first boot (`C:\image\firstboot.cmd`, as
 //!   Administrator); the script created for the box is a cmd/PowerShell
 //!   polyglot that runs `powershell_script`, and is deleted with the box.
-use super::gpu_common::object;
-use super::http::{ProviderMethod, ProviderRequest, provider_request};
+use super::gpu_common::{iso_time, object, present, shown};
+use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_request};
 use super::price_tables::{VULTR_WINDOWS_LICENCE_USD_PER_VCPU_MONTH, monthly_to_hourly, round_usd};
 use super::vm_common::{
-    BOX_TAG_KEY, assert_kind, base64, instance_ref, is_managed_name, is_not_found, is_windows_kind, iso_or_null, items, managed_box_id, mb_to_gb,
-    number, present, read, ref_string, require_credential, shown, sort_sizes, spread, text, validate_with,
+    BOX_TAG_KEY, assert_kind, base64, box_id_from_tags, is_managed_name, is_windows_kind, items, managed_box_id, mb_to_gb, number, read, ref_string,
+    require_credential, sort_sizes, spread, text, validate_with,
 };
 use async_trait::async_trait;
 use futures::try_join;
@@ -57,10 +57,9 @@ async fn list_all(credentials: &ProviderCredentials, path: &str, key: &str, opti
     let mut items = Vec::new();
     let mut cursor = String::new();
     loop {
-        let separator = if path.contains('?') { "&" } else { "?" };
         let after = if cursor.is_empty() { String::new() } else { format!("&cursor={}", encode_uri_component(&cursor)) };
         let request = ProviderRequest {
-            url: format!("{API}{path}{separator}per_page={PAGE_SIZE}{after}"),
+            url: format!("{API}{path}?per_page={PAGE_SIZE}{after}"),
             headers: headers(credentials)?,
             ..Default::default()
         };
@@ -198,11 +197,6 @@ async fn resolve_os_id(credentials: &ProviderCredentials, request: &ProviderCrea
 
 fn tags_for(request: &ProviderCreateRequest) -> Vec<String> {
     std::iter::once(BOX_TAG_KEY.to_owned()).chain(request.tags.iter().map(|(key, value)| format!("{key}={value}"))).collect()
-}
-
-fn box_id_from_tags(tags: Option<&Value>) -> Option<&str> {
-    let tags = tags?.as_array()?;
-    tags.iter().filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(BOX_TAG_KEY)?.strip_prefix('='))
 }
 
 static CREDENTIAL_FIELDS: LazyLock<Vec<BoxProviderCredentialField>> = LazyLock::new(|| {
@@ -383,7 +377,7 @@ impl BoxProviderAdapter for VultrAdapter {
 
         let password = instance.as_ref().and_then(|instance| instance.get("default_password")).and_then(Value::as_str);
         Ok(ProviderCreateResult {
-            ref_: instance_ref([("instanceId", read(instance.as_ref(), &["id"])?.cloned()), ("startupScriptId", script_id)]),
+            ref_: object([("instanceId", read(instance.as_ref(), &["id"])?.cloned()), ("startupScriptId", script_id)]),
             hourly_usd: plan.map(|plan| plan_hourly(&plan, windows)),
             // Linux root passwords are dropped (no one logs in); the Windows Administrator password is kept on the host.
             windows_password: password.filter(|password| windows && !password.is_empty()).map(str::to_owned),
@@ -464,10 +458,10 @@ impl BoxProviderAdapter for VultrAdapter {
             }
             let script_id = script_by_name.get(&label).cloned().flatten();
             managed.push(ProviderManagedInstance {
-                ref_: instance_ref([("instanceId", instance.get("id").cloned()), ("startupScriptId", script_id)]),
+                ref_: object([("instanceId", instance.get("id").cloned()), ("startupScriptId", script_id)]),
                 box_id: managed_box_id(box_id_from_tags(instance.get("tags")), &label),
                 name: label,
-                created_at: iso_or_null(instance.get("date_created"))?,
+                created_at: iso_time(instance.get("date_created"))?,
                 state: map_state(instance),
             });
         }

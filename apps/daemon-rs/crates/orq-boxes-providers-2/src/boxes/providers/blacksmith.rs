@@ -31,8 +31,8 @@ use orq_boxes_github_1::boxes::github::workflow_template::{
     BlacksmithDeviceCacheInputs, BlacksmithOs, BlacksmithPrepare, BlacksmithSizeInfo, BlacksmithTailscale, BlacksmithWorkflowInputs,
     BlacksmithWorkflowOptions, blacksmith_runner_label, blacksmith_runner_os, is_blacksmith_image, is_blacksmith_linux_image,
 };
+use orq_boxes_providers_1::boxes::providers::gpu_common::object;
 use orq_boxes_providers_1::boxes::providers::http::{box_id_from_instance_name, is_auth_error};
-use orq_boxes_providers_1::boxes::providers::vm_common::instance_ref;
 use orq_boxes_temporary_1::boxes::bootstrap::bootstrap::ORQ_AGENT_ENV;
 use rt::date::Date;
 use rt::{Error, Result, json, str16};
@@ -71,7 +71,7 @@ const FORCE_CANCEL_WAIT_MS: i64 = 120_000;
 /// How long GitHub may take to accept a dispatch.
 const DISPATCH_DEADLINE_MS: i64 = 60_000;
 
-/// The runner the cache-warming run uses when the device service names none.
+/// The size of the runner a cache-warming run uses, on the OS's default image (the one device hosts use).
 fn device_cache_default_size(os: BlacksmithOs) -> &'static str {
     match os {
         BlacksmithOs::Linux => "8vcpu",
@@ -339,7 +339,7 @@ impl BoxProviderAdapter for BlacksmithAdapter {
         };
         let run = dispatch_box_run(dispatch, &access.call, Some(DISPATCH_DEADLINE_MS)).await?;
         Ok(ProviderCreateResult {
-            ref_: instance_ref([
+            ref_: object([
                 ("repository", Some(repo.repository.into())),
                 ("runId", Some(run.run_id.to_string().into())),
                 ("workflowFile", Some(BLACKSMITH_WORKFLOW_FILE.into())),
@@ -408,7 +408,7 @@ impl BoxProviderAdapter for BlacksmithAdapter {
             .filter(|run| run.status != "completed" && run.display_title.starts_with("orq-"))
             .map(|run| ProviderManagedInstance {
                 state: run_state(&run),
-                ref_: instance_ref([
+                ref_: object([
                     ("repository", Some(access.repository.as_str().into())),
                     ("runId", Some(run.id.to_string().into())),
                     ("workflowFile", Some(BLACKSMITH_WORKFLOW_FILE.into())),
@@ -425,16 +425,9 @@ impl BoxProviderAdapter for BlacksmithAdapter {
 // Device caches
 
 /// What [`dispatch_device_cache_warm`] builds the caches for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceCacheWarmRequest {
     pub os: BlacksmithOs,
-    /// A size id of the OS (default: `8vcpu` on Linux, `6vcpu` on macOS).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub size: Option<String>,
-    /// An image id of the OS (default: the OS's default image, the one device hosts use).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub image: Option<String>,
 }
 
 /// A dispatched device-cache run.
@@ -471,8 +464,7 @@ pub async fn dispatch_device_cache_warm(
     options: &ProviderCallOptions,
 ) -> Result<DeviceCacheWarmRun> {
     let access = github(credentials, options)?;
-    let size = request.size.as_deref().unwrap_or(device_cache_default_size(request.os));
-    let (runner, _) = runner_for(request.os, size, request.image.as_deref())?;
+    let (runner, _) = runner_for(request.os, device_cache_default_size(request.os), None)?;
     let repo = ready_control_repo(credentials, &access).await?;
     let inputs = BlacksmithDeviceCacheInputs { request_id: rt::crypto::random_uuid(), os: request.os, runner: runner.clone() };
     let dispatch = DispatchWorkflowRunRequest {

@@ -35,6 +35,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { providerRequest, type ProviderRequest } from "./http.ts";
 import { roundUsd } from "./price-tables.ts";
 import {
@@ -44,7 +45,6 @@ import {
   BOX_TAG_KEY,
   isManagedName,
   isNotFound,
-  isoOrNull,
   isWindowsKind,
   managedBoxId,
   ProviderInputError,
@@ -489,7 +489,7 @@ export const exoscaleAdapter: BoxProviderAdapter = {
         ref: { instanceId: instance.id, zone },
         name: instance.name,
         boxId: managedBoxId(instance.labels?.[BOX_TAG_KEY], instance.name),
-        createdAt: isoOrNull(instance["created-at"]),
+        createdAt: isoTime(instance["created-at"]),
         state: mapState(instance.state)
       }));
   }

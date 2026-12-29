@@ -35,6 +35,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { providerRequest, ProviderHttpError, type ProviderRequest } from "./http.ts";
 import { eurToUsd, roundUsd } from "./price-tables.ts";
 import {
@@ -43,7 +44,6 @@ import {
   baseSizeId,
   BOX_TAG_KEY,
   isNotFound,
-  isoOrNull,
   managedBoxId,
   offersByRegionalPrice,
   optionalCredential,
@@ -477,7 +477,7 @@ export const upcloudAdapter: BoxProviderAdapter = {
       ref: { serverUuid: server.uuid, zone: server.zone },
       name: server.title,
       boxId: managedBoxId(boxIdLabel(server), server.title),
-      createdAt: isoOrNull(server.created),
+      createdAt: isoTime(server.created),
       state: mapState(server.state)
     }));
   }

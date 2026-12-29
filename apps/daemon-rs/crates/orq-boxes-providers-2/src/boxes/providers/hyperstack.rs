@@ -23,13 +23,14 @@ use orq_boxes_1::boxes::contracts::{
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
 use orq_boxes_providers_1::boxes::providers::gpu_common::{
-    GpuSizeLabelExtras, checked_iso_time, gone, gpu_size_label, hourly, is_not_found, list, no_offers, num, object, poll_until, present, require_credential,
-    sort_by_price, str, text, text_or_null, throw_if_aborted, validate_with,
+    GpuSizeLabelExtras, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, poll_until, present, require_credential, shown,
+    sort_by_price, str, text_or_null, validate_with,
 };
 use orq_boxes_providers_1::boxes::providers::gpu_price_tables::table_hourly_usd;
 use orq_boxes_providers_1::boxes::providers::http::{
-    ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, provider_request,
+    ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, is_not_found, provider_request,
 };
+use rt::abort::AbortSignal;
 use rt::json::{get, get_str, non_empty};
 use rt::uri::encode_uri_component;
 use rt::{Error, Promise, Result, str16};
@@ -281,7 +282,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
             if count < 1.0 || flavor["stock_available"] != true {
                 continue;
             }
-            let name = text(flavor.get("name"));
+            let name = shown(flavor.get("name"));
             if let Some(existing) = by_name.get_mut(&name) {
                 existing.regions.push(region.to_owned());
                 continue;
@@ -347,7 +348,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
         let Some(image) = image else { return Err(Error::new(format!("{PROVIDER}: no Ubuntu CUDA image in {}", request.region))) };
 
         let environment = ensure_environment(credentials, &request.region, options).await?;
-        throw_if_aborted(&options.signal)?;
+        options.signal.throw_if_aborted()?;
         let key_request = ProviderRequest {
             method: Some(ProviderMethod::Post),
             url: format!("{API}/core/keypairs"),
@@ -390,25 +391,29 @@ impl BoxProviderAdapter for HyperstackAdapter {
             timeout_ms: Some(90_000),
             ..Default::default()
         };
-        let data = match provider_request(PROVIDER, vm_request, options).await {
-            Ok(response) => response.data,
+        let created = match provider_request(PROVIDER, vm_request, options).await {
+            Ok(response) => get(&response.data, &["instances", "0", "id"])
+                .filter(|id| num(*id).is_some())
+                .cloned()
+                .ok_or_else(|| Error::new(format!("{PROVIDER}: the create response carried no VM id"))),
+            Err(error) => Err(error),
+        };
+        let id = match created {
+            Ok(id) => id,
             Err(error) => {
-                // Nothing billable was accepted with a 4xx: drop the key pair again. Other failures may have
-                // created the VM; the key pair stays with it for destroy/the reconciler to remove.
+                // Drop the key pair here: without a VM nothing else finds it. A create cut off by the daemon's stop may have made one,
+                // which the next daemon takes over with its key pair.
                 if let Some(id) = keypair_id
-                    && error.downcast_ref::<ProviderHttpError>().is_some_and(|error| (400..500).contains(&error.status))
+                    && !options.signal.aborted()
                 {
-                    let _ = delete_keypair(credentials, id, options).await;
+                    let _ = delete_keypair(credentials, id, &ProviderCallOptions { signal: AbortSignal::timeout(30_000) }).await;
                 }
                 return Err(error);
             }
         };
-        let Some(id) = get(&data, &["instances", "0", "id"]).filter(|id| num(*id).is_some()) else {
-            return Err(Error::new(format!("{PROVIDER}: the create response carried no VM id")));
-        };
         Ok(ProviderCreateResult {
             ref_: object([
-                ("vmId", Some(id.clone())),
+                ("vmId", Some(id)),
                 ("region", Some(json!(request.region))),
                 ("environment", Some(json!(environment))),
                 ("keypairId", Some(keypair_id.map_or(Value::Null, rt::json::number))),
@@ -476,7 +481,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
         let mut managed = vec![];
         let mut page: usize = 1;
         loop {
-            throw_if_aborted(&options.signal)?;
+            options.signal.throw_if_aborted()?;
             let request = ProviderRequest {
                 url: format!("{API}/core/virtual-machines?page={page}&pageSize={PAGE_SIZE}"),
                 headers: headers(credentials)?,
@@ -500,7 +505,7 @@ impl BoxProviderAdapter for HyperstackAdapter {
                     ]),
                     name,
                     box_id,
-                    created_at: checked_iso_time(vm.get("created_at"))?,
+                    created_at: iso_time(vm.get("created_at"))?,
                     state: instance_state(vm.get("status")),
                 });
             }

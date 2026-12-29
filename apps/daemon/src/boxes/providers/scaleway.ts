@@ -41,6 +41,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { ProviderHttpError, providerRequest } from "./http.ts";
 import { eurToUsd, roundUsd, SCALEWAY_BLOCK_EUR_PER_GB_HOUR, SCALEWAY_IPV4_EUR_PER_HOUR } from "./price-tables.ts";
 import {
@@ -52,7 +53,6 @@ import {
   isGpuKind,
   isManagedName,
   isNotFound,
-  isoOrNull,
   managedBoxId,
   offersByRegionalPrice,
   ProviderInputError,
@@ -709,7 +709,7 @@ export const scalewayAdapter: BoxProviderAdapter = {
         ref: { serverId: server.id, zone: server.zone, volumeIds: blockVolumeIds(server) },
         name: server.name,
         boxId: managedBoxId(boxIdFromTags(server.tags), server.name),
-        createdAt: isoOrNull(server.creation_date),
+        createdAt: isoTime(server.creation_date),
         state: mapState(server.state)
       }));
     const held = new Set(servers.flatMap((server) => refVolumeIds(server.ref)));
@@ -720,7 +720,7 @@ export const scalewayAdapter: BoxProviderAdapter = {
           ref: { zone: volume.zone ?? entry.zone, volumeIds: [volume.id] },
           name: volume.name,
           boxId: managedBoxId(boxIdFromTags(volume.tags ?? []), volume.name),
-          createdAt: isoOrNull(volume.created_at),
+          createdAt: isoTime(volume.created_at),
           // Billing with no server: a live record holding it is destroyed, an orphan swept.
           state: "error" as const
         }))

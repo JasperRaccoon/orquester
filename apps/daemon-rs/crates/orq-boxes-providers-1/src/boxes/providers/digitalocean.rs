@@ -19,11 +19,12 @@
 //! - GPU Droplets boot DO's AI/ML-ready image (drivers and CUDA preinstalled);
 //!   its slug depends on the plan (single NVIDIA GPU, 8 NVIDIA GPUs, AMD), so
 //!   the offered image is a virtual id resolved per size at create.
-use super::http::{ProviderMethod, ProviderRequest, provider_request};
+use super::gpu_common::{iso_time, object, present, shown};
+use super::http::{ProviderMethod, ProviderRequest, is_not_found, provider_request};
 use super::price_tables::round_usd;
 use super::vm_common::{
-    BOX_TAG_KEY, assert_kind, finite, instance_ref, is_gpu_kind, is_managed_name, is_not_found, iso_or_null, items, managed_box_id, mb_to_gb, number,
-    present, read, ref_string, require_credential, shown, sort_sizes, spread, text, validate_with,
+    BOX_TAG_KEY, assert_kind, finite, is_gpu_kind, is_managed_name, items, managed_box_id, mb_to_gb, number, read, ref_string, require_credential,
+    sort_sizes, spread, text, validate_with,
 };
 use async_trait::async_trait;
 use futures::try_join;
@@ -393,7 +394,7 @@ impl BoxProviderAdapter for DigitaloceanAdapter {
             None => finite(present(read(droplet.as_ref(), &["size"])?).and_then(|size| size.get("price_hourly"))),
         };
         Ok(ProviderCreateResult {
-            ref_: instance_ref([
+            ref_: object([
                 ("dropletId", read(droplet.as_ref(), &["id"])?.cloned()),
                 ("region", Some(request.region.as_str().into())),
                 ("sshKeyId", Some(ssh_key_id.into())),
@@ -470,10 +471,10 @@ impl BoxProviderAdapter for DigitaloceanAdapter {
                 let name = read(droplet, &["name"])?;
                 let region = present(get(droplet, &["region", "slug"])).cloned().unwrap_or_default();
                 Ok(ProviderManagedInstance {
-                    ref_: instance_ref([("dropletId", droplet.get("id").cloned()), ("region", Some(region)), ("sshKeyName", name.cloned())]),
+                    ref_: object([("dropletId", droplet.get("id").cloned()), ("region", Some(region)), ("sshKeyName", name.cloned())]),
                     name: shown(name),
                     box_id: managed_box_id(box_id_from_tags(droplet.get("tags")), &shown(name)),
-                    created_at: iso_or_null(droplet.get("created_at"))?,
+                    created_at: iso_time(droplet.get("created_at"))?,
                     state: map_state(droplet.get("status")),
                 })
             })

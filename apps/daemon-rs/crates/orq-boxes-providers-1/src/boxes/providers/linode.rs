@@ -18,12 +18,12 @@
 //!   and never kept; the box's throwaway public key goes in `authorized_keys`.
 //! - Errors come as `{ errors: [{ field?, reason }] }`; the reasons become the
 //!   error message.
-use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, provider_request};
+use super::gpu_common::{iso_time, object, present, shown};
+use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, is_not_found, provider_request};
 use super::price_tables::round_usd;
 use super::vm_common::{
-    BOX_TAG_KEY, RegionalSizeBase, assert_kind, base_size_id, base64, finite, instance_ref, is_gpu_kind, is_managed_name, is_not_found, iso_or_null,
-    items, managed_box_id, mb_to_gb, number, offers_by_regional_price, present, read, ref_string, require_credential, shown, sort_sizes, spread, text,
-    validate_with,
+    BOX_TAG_KEY, RegionalSizeBase, assert_kind, base64, base_size_id, box_id_from_tags, finite, is_gpu_kind, is_managed_name, items, managed_box_id,
+    mb_to_gb, number, offers_by_regional_price, read, ref_string, require_credential, sort_sizes, spread, text, validate_with,
 };
 use async_trait::async_trait;
 use futures::try_join;
@@ -104,10 +104,9 @@ async fn list_all(
     let mut items = Vec::new();
     let mut page = 1;
     loop {
-        let separator = if path.contains('?') { "&" } else { "?" };
         let mut headers = headers(credentials)?;
         headers.extend(extra_headers.clone());
-        let request = ProviderRequest { url: format!("{API}{path}{separator}page={page}&page_size={PAGE_SIZE}"), headers, ..Default::default() };
+        let request = ProviderRequest { url: format!("{API}{path}?page={page}&page_size={PAGE_SIZE}"), headers, ..Default::default() };
         let data = linode_request(request, options).await?.data;
         items.extend(spread(read(&data, &["data"])?)?);
         if f64::from(page) >= present(data.get("pages")).map_or(1.0, |pages| number(Some(pages))) {
@@ -200,12 +199,7 @@ fn eligible_region(region: &Value) -> Result<bool> {
 fn created_at(value: Option<&Value>) -> Result<Option<String>> {
     let Some(value) = value.and_then(Value::as_str).filter(|value| !value.is_empty()) else { return Ok(None) };
     let zoned = if rt::re!(r"(Z|[+-]\d\d:?\d\d)$").test(value) { value.to_owned() } else { format!("{value}Z") };
-    iso_or_null(&Value::String(zoned))
-}
-
-fn box_id_from_tags(tags: Option<&Value>) -> Option<&str> {
-    let tags = tags?.as_array()?;
-    tags.iter().filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(BOX_TAG_KEY)?.strip_prefix('='))
+    iso_time(&Value::String(zoned))
 }
 
 fn tags_for(request: &ProviderCreateRequest) -> Vec<String> {
@@ -397,7 +391,7 @@ impl BoxProviderAdapter for LinodeAdapter {
         };
         let data = linode_request(create, options).await?.data;
         Ok(ProviderCreateResult {
-            ref_: instance_ref([("linodeId", read(&data, &["id"])?.cloned()), ("region", Some(request.region.as_str().into()))]),
+            ref_: object([("linodeId", read(&data, &["id"])?.cloned()), ("region", Some(request.region.as_str().into()))]),
             hourly_usd: match linode_type.filter(rt::json::truthy) {
                 Some(linode_type) => hourly_in(&linode_type, &request.region)?,
                 None => None,
@@ -464,7 +458,7 @@ impl BoxProviderAdapter for LinodeAdapter {
                 continue;
             }
             managed.push(ProviderManagedInstance {
-                ref_: instance_ref([("linodeId", instance.get("id").cloned()), ("region", instance.get("region").cloned())]),
+                ref_: object([("linodeId", instance.get("id").cloned()), ("region", instance.get("region").cloned())]),
                 box_id: managed_box_id(box_id_from_tags(instance.get("tags")), &label),
                 name: label,
                 created_at: created_at(instance.get("created"))?,

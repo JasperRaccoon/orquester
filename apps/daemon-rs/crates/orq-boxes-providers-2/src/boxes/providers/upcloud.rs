@@ -29,13 +29,14 @@ use orq_boxes_1::boxes::contracts::{
     BoxProviderAdapter, OkOrMessage, ProviderCallOptions, ProviderCreateRequest, ProviderCreateResult, ProviderCredentials, ProviderInstanceRef,
     ProviderInstanceState, ProviderInstanceStatus, ProviderManagedInstance, ProviderOffers,
 };
-use orq_boxes_providers_1::boxes::providers::gpu_common::object;
-use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, provider_request};
+use orq_boxes_providers_1::boxes::providers::gpu_common::{iso_time, object, present, shown};
+use orq_boxes_providers_1::boxes::providers::http::{
+    ProviderHttpError, ProviderMethod, ProviderRequest, abortable_delay, is_not_found, provider_request,
+};
 use orq_boxes_providers_1::boxes::providers::price_tables::{eur_to_usd, round_usd};
 use orq_boxes_providers_1::boxes::providers::vm_common::{
-    BOX_TAG_KEY, ProviderInputError, RegionalSizeBase, abortable_delay, assert_kind, base_size_id, base64, instance_ref, is_not_found, iso_or_null,
-    items, managed_box_id, mb_to_gb, number, offers_by_regional_price, optional_credential, present, read, ref_string, shown, sort_sizes, spread,
-    text, validate_with,
+    BOX_TAG_KEY, ProviderInputError, RegionalSizeBase, assert_kind, base64, base_size_id, items, managed_box_id, mb_to_gb, number,
+    offers_by_regional_price, optional_credential, read, ref_string, sort_sizes, spread, text, validate_with,
 };
 use rt::json::{get, truthy_opt};
 use rt::uri::encode_uri_component;
@@ -486,7 +487,7 @@ impl BoxProviderAdapter for UpcloudAdapter {
         };
         let data = up_request(credentials, create, options).await?;
         Ok(ProviderCreateResult {
-            ref_: instance_ref([("serverUuid", read(&data, &["server", "uuid"])?.cloned()), ("zone", Some(request.region.as_str().into()))]),
+            ref_: object([("serverUuid", read(&data, &["server", "uuid"])?.cloned()), ("zone", Some(request.region.as_str().into()))]),
             hourly_usd: prices.and_then(|prices| plan_hourly(plan, prices.zones.get(&request.region), &prices.currency)),
             ..Default::default()
         })
@@ -581,10 +582,10 @@ impl BoxProviderAdapter for UpcloudAdapter {
             .map(|server| {
                 let title = shown(read(server, &["title"])?);
                 Ok(ProviderManagedInstance {
-                    ref_: instance_ref([("serverUuid", server.get("uuid").cloned()), ("zone", server.get("zone").cloned())]),
+                    ref_: object([("serverUuid", server.get("uuid").cloned()), ("zone", server.get("zone").cloned())]),
                     box_id: managed_box_id(box_id_label(server), &title),
                     name: title,
-                    created_at: iso_or_null(server.get("created"))?,
+                    created_at: iso_time(server.get("created"))?,
                     state: map_state(server.get("state")),
                 })
             })

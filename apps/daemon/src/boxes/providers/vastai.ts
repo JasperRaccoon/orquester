@@ -5,12 +5,13 @@
  *
  * Offers and size ids: `offers()` searches rentable, verified, on-demand,
  * single-GPU offers from hosts with ≥ 98 % reliability, room for the box disk and
- * a CUDA driver new enough for the images below, and returns one size per GPU
- * model at its best price. A size id is the vast.ai `gpu_name` (`RTX 4090`); a
- * region id is a two-letter country code or `any`. `create()` re-runs that same
- * search narrowed to the size (and country) and rents the cheapest offer; when
- * the offer was taken in between (404/410 `no_such_ask`, nothing rented) it tries
- * the next one, up to three. Rents are never retried on any other failure.
+ * a CUDA driver new enough for every image below, and returns one size per GPU
+ * model at its best price: what is listed can be rented with any image. A size id
+ * is the vast.ai `gpu_name` (`RTX 4090`); a region id is a two-letter country code
+ * or `any`. `create()` repeats that search with the chosen image's CUDA floor,
+ * narrowed to the size (and country), and rents the cheapest offer; when the offer
+ * was taken in between (404/410 `no_such_ask`, nothing rented) it tries the next
+ * one, up to three. Rents are never retried on any other failure.
  *
  * Bootstrap: `runtype: "ssh"` keeps vast.ai's own init in the container (it keeps
  * the container alive) and runs `onstart`, which vast.ai caps at 4048 characters:
@@ -37,7 +38,7 @@ import type {
   ProviderOffers
 } from "../contracts.ts";
 import { ORQ_AGENT_ENV } from "../bootstrap/bootstrap.ts";
-import { gpuSizeLabel, hourly, isoTime, num, providerRequestWorded, requireCredential, str, throwIfAborted, validateWith } from "./gpu-common.ts";
+import { gpuSizeLabel, hourly, isoTime, num, providerRequestWorded, requireCredential, str, validateWith } from "./gpu-common.ts";
 import { ProviderHttpError, boxIdFromInstanceName } from "./http.ts";
 import type { ProviderRequest, ProviderResponse } from "./http.ts";
 
@@ -59,6 +60,8 @@ const VAST_IMAGES: ReadonlyArray<BoxImageOffer & { minCuda: number }> = [
 ];
 const VAST_DEFAULT_IMAGE = VAST_IMAGES[0]!.id;
 const LOWEST_CUDA = Math.min(...VAST_IMAGES.map((image) => image.minCuda));
+/** The floor every image runs on: what is listed with it can be rented with any of them. */
+const HIGHEST_CUDA = Math.max(...VAST_IMAGES.map((image) => image.minCuda));
 
 interface VastOffer {
   id: number;
@@ -199,7 +202,7 @@ export const vastaiAdapter: BoxProviderAdapter = {
 
   async offers(credentials, kind, options): Promise<ProviderOffers> {
     if (kind !== "linux-gpu") return { sizes: [], regions: [], images: [], priceSource: "live" };
-    const offers = await searchOffers(credentials, { minCuda: LOWEST_CUDA, limit: 1000 }, options);
+    const offers = await searchOffers(credentials, { minCuda: HIGHEST_CUDA, limit: 1000 }, options);
     // Offers arrive cheapest first, so the first offer per GPU model is its best price.
     const byModel = new Map<string, { best: VastOffer; countries: Set<string> }>();
     const countries = new Set<string>();
@@ -251,10 +254,9 @@ export const vastaiAdapter: BoxProviderAdapter = {
     if (candidates.length === 0) {
       throw new Error(`${PROVIDER}: no rentable ${request.size} offer${country ? ` in ${country}` : ""} right now`);
     }
-    const boxId = request.tags["orquester-box"] ?? request.boxId;
     let lastError: unknown;
     for (const offer of candidates) {
-      throwIfAborted(options.signal);
+      options.signal.throwIfAborted();
       try {
         // One attempt per offer: a retried rent could rent twice.
         const { data } = await vastRequest<{ success?: boolean; new_contract?: number; msg?: string; error?: string }>(
@@ -269,7 +271,7 @@ export const vastaiAdapter: BoxProviderAdapter = {
               label: request.name,
               runtype: "ssh",
               onstart,
-              env: { ...vastEnv(request.bootstrap.env), ORQUESTER_BOX_ID: boxId },
+              env: { ...vastEnv(request.bootstrap.env), ORQUESTER_BOX_ID: request.boxId },
               cancel_unavail: true
             },
             attempts: 1,
@@ -326,7 +328,7 @@ export const vastaiAdapter: BoxProviderAdapter = {
     const managed: ProviderManagedInstance[] = [];
     let token: string | null = null;
     do {
-      throwIfAborted(options.signal);
+      options.signal.throwIfAborted();
       const url: string = `${API}/v1/instances/?limit=25${token ? `&after_token=${encodeURIComponent(token)}` : ""}`;
       const response = await vastRequest<{ instances?: VastInstance[]; next_token?: string | null }>(
         { url, headers: headers(credentials) },

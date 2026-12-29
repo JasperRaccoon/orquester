@@ -15,8 +15,8 @@
 //! one YAML-safe line). The marker is the instance name `orq-<boxId>` plus the tag
 //! `orquester-box=<boxId>`. Prices (`cost_per_hour`) are cents.
 use super::gpu_common::{
-    GpuSizeLabelExtras, checked_iso_time, detached_start_command, entries, gone, gpu_size_label, hourly, list, no_offers, num, object, present, require_credential,
-    sort_by_price, str, text, text_or_null, validate_with,
+    GpuSizeLabelExtras, detached_start_command, entries, gone, gpu_size_label, hourly, iso_time, list, no_offers, num, object, present,
+    require_credential, shown, sort_by_price, str, text_or_null, validate_with,
 };
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, box_id_from_instance_name, provider_request};
 use async_trait::async_trait;
@@ -81,7 +81,7 @@ fn pick_cloudrift_image(recipes: &[Value], support: Option<&str>) -> Option<Stri
     let image_url = |recipe: &Value| json::get(recipe, &["details", "VirtualMachine", "image_url"]).filter(|url| json::truthy(url)).map(json::string);
     let proprietary = |recipe: &Value| tagged(recipe, "nvidia-driver-proprietary");
     let score = |recipe: &Value| {
-        let name = text(recipe.get("name"));
+        let name = shown(recipe.get("name"));
         let version = |found: Option<rt::regex::Match>| {
             found.map_or(0.0, |found| rt::num::number(found.str(1)) * 100.0 + rt::num::number(found.str(2)))
         };
@@ -218,14 +218,14 @@ impl BoxProviderAdapter for CloudriftAdapter {
                 }
                 let gib = |value: Option<f64>| value.filter(|bytes| *bytes != 0.0).map(|bytes| rt::num::round(bytes / GIB));
                 let gpu = BoxGpuInfo {
-                    model: text(present(type_.get("brand_short")).or_else(|| type_.get("name"))),
+                    model: shown(present(type_.get("brand_short")).or_else(|| type_.get("name"))),
                     count: count as i64,
                     vram_gb: gib(num(variant.get("vram"))),
                 };
                 let vcpu = num(variant.get("logical_cpu_count")).or_else(|| num(variant.get("cpu_count"))).unwrap_or(0.0);
                 let ram_gb = rt::num::round(num(variant.get("dram")).unwrap_or(0.0) / GIB);
                 sizes.push(BoxSizeOffer {
-                    id: text(variant.get("name")),
+                    id: shown(variant.get("name")),
                     label: gpu_size_label(&gpu, GpuSizeLabelExtras { vcpu: Some(vcpu), ram_gb: Some(ram_gb), note: None }),
                     vcpu,
                     ram_gb,
@@ -286,7 +286,7 @@ impl BoxProviderAdapter for CloudriftAdapter {
         }
         let image_url = request.image.clone().or_else(|| pick_cloudrift_image(&recipes, json::get_str(type_, &["nvidia_kernel_module_support"])));
         let Some(image_url) = image_url.filter(|url| !url.is_empty()) else {
-            return Err(Error::new(format!("{PROVIDER}: no NVIDIA Ubuntu image fits {}", text(type_.get("name")))));
+            return Err(Error::new(format!("{PROVIDER}: no NVIDIA Ubuntu image fits {}", shown(type_.get("name")))));
         };
         // A public IP where every candidate DC has one; outbound works either way.
         let public_ip = datacenters.iter().all(|dc| json::get_bool(variant, &["ip_availability_per_dc", dc, "public_ips"]) == Some(true));
@@ -376,7 +376,7 @@ impl BoxProviderAdapter for CloudriftAdapter {
                 ref_: object([("instanceId", instance.get("id").cloned()), ("instanceType", Some(instance["resource_info"]["instance_type"].clone()))]),
                 name: name.to_owned(),
                 box_id,
-                created_at: checked_iso_time(instance.get("created_at"))?,
+                created_at: iso_time(instance.get("created_at"))?,
                 state: instance_state(instance),
             });
         }

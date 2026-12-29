@@ -36,6 +36,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { providerRequest } from "./http.ts";
 import { eurToUsd, OVH_CAD_TO_USD, roundUsd } from "./price-tables.ts";
 import {
@@ -45,7 +46,6 @@ import {
   isGpuKind,
   isManagedName,
   isNotFound,
-  isoOrNull,
   isWindowsKind,
   managedBoxId,
   offersByRegionalPrice,
@@ -599,7 +599,7 @@ export const ovhAdapter: BoxProviderAdapter = {
         ref: instanceRef(projectId, instance, instance.sshKeyId ?? null),
         name: instance.name,
         boxId: managedBoxId(null, instance.name),
-        createdAt: isoOrNull(instance.created),
+        createdAt: isoTime(instance.created),
         state: mapState(instance.status)
       }));
   }

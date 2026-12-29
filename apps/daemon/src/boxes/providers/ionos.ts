@@ -33,6 +33,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { ProviderHttpError, providerRequest, type ProviderRequest, type ProviderResponse } from "./http.ts";
 import {
   eurToUsd,
@@ -48,7 +49,6 @@ import {
   BOX_TAG_KEY,
   isManagedName,
   isNotFound,
-  isoOrNull,
   managedBoxId,
   ProviderInputError,
   refString,
@@ -472,7 +472,7 @@ export const ionosAdapter: BoxProviderAdapter = {
             : { datacenterId: dc.id, location: dc.properties.location },
           name: dc.properties.name,
           boxId: managedBoxId(boxIdFromDescription(dc.properties.description), dc.properties.name),
-          createdAt: isoOrNull(dc.metadata?.createdDate),
+          createdAt: isoTime(dc.metadata?.createdDate),
           state: server ? mapState(server) : "error"
         };
       })

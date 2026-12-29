@@ -2,12 +2,12 @@
 //!
 //! Small pieces every VM provider adapter (`vm_providers.rs`) shares: credential checks, the validate wrapper, user data for
 //! Linux and Windows, offer grouping by regional price, and the Orquester marker on listed instances.
-use super::http::{ProviderHttpError, box_id_from_instance_name, is_auth_error};
+use super::gpu_common::present;
+use super::http::{box_id_from_instance_name, is_auth_error};
 use super::price_tables::round_usd;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{BoxGpuInfo, BoxKind, BoxSizeOffer};
 use orq_boxes_1::boxes::contracts::{BoxBootstrap, OkOrMessage, ProviderCallOptions, ProviderCredentials, ProviderInstanceRef};
-use rt::abort::AbortSignal;
 use rt::{Error, ErrorClass, Result};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
@@ -67,11 +67,6 @@ pub async fn validate_with<T>(options: &ProviderCallOptions, check: impl Future<
     Ok(Err(error.message().to_owned()))
 }
 
-/// [`ProviderHttpError`] with a 404.
-pub fn is_not_found(error: &Error) -> bool {
-    error.downcast_ref::<ProviderHttpError>().is_some_and(|error| error.status == 404)
-}
-
 /// [`ProviderInputError`] for a kind outside `kinds`.
 pub fn assert_kind(provider: &str, kinds: &[BoxKind], kind: BoxKind) -> Result<()> {
     if kinds.contains(&kind) { Ok(()) } else { Err(ProviderInputError::new(provider, format!("does not rent {kind} boxes")).into()) }
@@ -99,6 +94,12 @@ pub fn user_data_for(kind: BoxKind, bootstrap: &BoxBootstrap) -> String {
 /// The base64 of a text's UTF-8.
 pub fn base64(text: &str) -> String {
     rt::base64::encode(text)
+}
+
+/// The box id of an `orquester-box=<boxId>` tag.
+pub fn box_id_from_tags(tags: Option<&Value>) -> Option<&str> {
+    let tags = tags?.as_array()?;
+    tags.iter().filter_map(Value::as_str).find_map(|tag| tag.strip_prefix(BOX_TAG_KEY)?.strip_prefix('='))
 }
 
 /// The box id an instance belongs to: the tag value when present, else parsed from `orq-<boxId>`.
@@ -179,32 +180,6 @@ pub fn sort_sizes(mut sizes: Vec<BoxSizeOffer>) -> Vec<BoxSizeOffer> {
     sizes
 }
 
-/// ISO string or `None` from a provider timestamp (seconds, milliseconds or a date string); a missing field is `None`. A
-/// number out of a date's range is JS's `RangeError`.
-pub fn iso_or_null<'a>(value: impl Into<Option<&'a Value>>) -> Result<Option<String>> {
-    match value.into() {
-        Some(Value::Number(number)) => {
-            let value = number.as_f64().unwrap_or(f64::NAN);
-            if !value.is_finite() {
-                return Ok(None);
-            }
-            rt::date::Date::new(if value < 1e12 { value * 1000.0 } else { value }).to_iso_string().map(Some)
-        }
-        Some(Value::String(text)) if !text.is_empty() => Ok(rt::date::parse_ms(text).map(rt::date::iso)),
-        _ => Ok(None),
-    }
-}
-
-/// Wait `ms` between two polls of a provider inside a deadline loop (a create operation, a server that must stop before it can be
-/// deleted). Fails with the signal's reason as soon as the caller aborts.
-pub async fn abortable_delay(ms: i64, signal: &AbortSignal) -> Result<()> {
-    signal.throw_if_aborted()?;
-    match rt::time::timeout(ms, signal.wait()).await {
-        Some(reason) => Err(reason),
-        None => Ok(()),
-    }
-}
-
 /// A required string field of a provider instance ref (persisted `StoredBox::provider_ref`); a number is printed.
 pub fn ref_string(provider: &str, ref_: &ProviderInstanceRef, key: &str) -> Result<String> {
     match ref_.get(key) {
@@ -212,11 +187,6 @@ pub fn ref_string(provider: &str, ref_: &ProviderInstanceRef, key: &str) -> Resu
         Some(value @ Value::Number(number)) if number.as_f64().is_some_and(f64::is_finite) => Ok(rt::json::string(value)),
         _ => Err(ProviderInputError::new(provider, format!("instance reference has no {key}")).into()),
     }
-}
-
-/// An instance ref of the fields that are there (`JSON.stringify` drops an `undefined` one).
-pub fn instance_ref<const N: usize>(fields: [(&str, Option<Value>); N]) -> ProviderInstanceRef {
-    fields.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?))).collect()
 }
 
 // Reading a provider's answer. TS only casts it to the documented shape, so an answer of another shape goes on as far as JS does:
@@ -255,11 +225,6 @@ pub fn spread(value: Option<&Value>) -> Result<Vec<Value>> {
     }
 }
 
-/// `${value}`.
-pub fn shown(value: Option<&Value>) -> String {
-    value.map_or_else(|| "undefined".to_owned(), rt::json::string)
-}
-
 /// A field used as a number: `NaN` when missing.
 pub fn number(value: Option<&Value>) -> f64 {
     value.map_or(f64::NAN, rt::num::number_value)
@@ -268,11 +233,6 @@ pub fn number(value: Option<&Value>) -> f64 {
 /// `Number.isFinite(value) ? value : null`.
 pub fn finite(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64).filter(|value| value.is_finite())
-}
-
-/// A field without its `null` (`value ?? …`).
-pub fn present(value: Option<&Value>) -> Option<&Value> {
-    value.filter(|value| !value.is_null())
 }
 
 fn unreadable(value: Option<&Value>, key: &str) -> Error {

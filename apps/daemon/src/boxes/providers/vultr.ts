@@ -27,6 +27,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { isoTime } from "./gpu-common.ts";
 import { providerRequest } from "./http.ts";
 import { monthlyToHourly, roundUsd, VULTR_WINDOWS_LICENCE_USD_PER_VCPU_MONTH } from "./price-tables.ts";
 import {
@@ -36,7 +37,6 @@ import {
   boxIdFromTags,
   isManagedName,
   isNotFound,
-  isoOrNull,
   isWindowsKind,
   managedBoxId,
   refString,
@@ -106,8 +106,7 @@ async function listAll<T>(credentials: ProviderCredentials, path: string, key: s
   const items: T[] = [];
   let cursor = "";
   do {
-    const separator = path.includes("?") ? "&" : "?";
-    const url = `${API}${path}${separator}per_page=${PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const url = `${API}${path}?per_page=${PAGE_SIZE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
     const { data } = await providerRequest<VultrListMeta & Record<string, unknown>>(PROVIDER, { url, headers: headers(credentials) }, options);
     items.push(...((data[key] as T[] | undefined) ?? []));
     cursor = data.meta?.links?.next ?? "";
@@ -370,7 +369,7 @@ export const vultrAdapter: BoxProviderAdapter = {
           : { instanceId: instance.id },
         name: instance.label,
         boxId: managedBoxId(boxIdFromTags(instance.tags), instance.label),
-        createdAt: isoOrNull(instance.date_created),
+        createdAt: isoTime(instance.date_created),
         state: mapState(instance)
       }));
   }
