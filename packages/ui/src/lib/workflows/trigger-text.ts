@@ -24,6 +24,8 @@ import {
   type SchedulePreset
 } from "@orquester/api";
 
+import { pad } from "./format";
+
 // ---------------------------------------------------------------------------
 // Schedule
 // ---------------------------------------------------------------------------
@@ -78,14 +80,12 @@ export function lastDayOfMonthCron(time: string): string {
   return `${minute} ${hour} L * *`;
 }
 
-const pad2 = (value: number): string => String(value).padStart(2, "0");
-
 /** The first fire times of an "every N hours at minute M" schedule, counted from midnight: "00:30, 03:30, 06:30, …". */
 export function hourlyStartsText(every: number, atMinute: number): string {
   const hours: number[] = [];
   for (let hour = 0; hour < 24 && hours.length < 3; hour += Math.max(1, every)) hours.push(hour);
   const more = hours.length === 3 && hours[2]! + every < 24;
-  return `${hours.map((hour) => `${pad2(hour)}:${pad2(atMinute)}`).join(", ")}${more ? ", …" : ""}`;
+  return `${hours.map((hour) => `${pad(hour)}:${pad(atMinute)}`).join(", ")}${more ? ", …" : ""}`;
 }
 
 /** The weekday chips, Monday first; values are cron's day numbers (0 = Sunday) as strings. */
