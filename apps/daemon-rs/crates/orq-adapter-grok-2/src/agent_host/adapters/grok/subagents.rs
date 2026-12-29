@@ -13,6 +13,7 @@ use super::tool_calls::{fail_tool, is_terminal_tool_status};
 use indexmap::IndexSet;
 use orq_adapter_grok_1::agent_host::adapters::grok::acp::generated::schema::{ToolCallStatus, ToolCallUpdate};
 use orq_adapter_grok_1::agent_host::adapters::grok::tool_output::tool_content_text;
+use orq_adapter_grok_1::agent_host::adapters::grok::usage::count;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeEvent, RuntimeEventBody, RuntimeEventRaw, RuntimeTaskCompletedStatus, RuntimeTaskStatus, RuntimeTaskUsage,
     RuntimeWarningPayload, TaskAgentLinkage, TaskCompletedPayload, TaskProgressPayload, TaskStartedPayload, TaskUpdatedPayload,
@@ -175,7 +176,6 @@ pub fn subagent_answer_text(text: Option<&str>) -> Option<String> {
 
 /// A task's usage, off the counters `subagent_progress` / `subagent_finished` carry.
 fn subagent_usage(tokens: Option<&Value>, tool_uses: Option<&Value>, duration_ms: Option<&Value>) -> Option<RuntimeTaskUsage> {
-    let count = |value: Option<&Value>| value?.as_f64().filter(|count| count.is_finite() && *count >= 0.0).map(|count| count as i64);
     Some(RuntimeTaskUsage {
         total_tokens: count(tokens)?,
         tool_uses: count(tool_uses),

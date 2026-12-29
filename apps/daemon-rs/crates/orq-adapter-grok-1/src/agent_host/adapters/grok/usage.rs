@@ -16,7 +16,7 @@ use rt::json::record;
 use serde_json::Value;
 
 /// A number ≥ 0, as the integer every count is.
-fn count(value: Option<&Value>) -> Option<i64> {
+pub fn count(value: Option<&Value>) -> Option<i64> {
     value?.as_f64().filter(|n| *n >= 0.0).map(|n| n as i64)
 }
 
