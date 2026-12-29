@@ -140,15 +140,17 @@ pub fn send_folder_zip(request: &Request, reply: &Reply, abs_dir: &str, name: &s
         ],
     )?;
     // Drain stderr so a chatty tool (zip warns on e.g. empty dirs) can't block on a full pipe.
-    child.stdout().pipe(raw);
+    child.stdout().pipe_no_end(raw);
     child.stderr().resume();
     let response = raw.clone();
     child.on_error(move |_| response.destroy());
-    // A non-zero exit (e.g. an unreadable subdir) means the zip is incomplete. stdout closing would otherwise end the chunked
-    // response cleanly, and the client would see a truncated body as a successful 200.
+    // Only exit code 0 ends the response: a tool that failed (e.g. an unreadable file) or was killed wrote an incomplete zip, so
+    // the transfer must fail visibly instead of ending as a complete 200.
     let response = raw.clone();
     child.on_close(move |code, _| {
-        if code.is_some_and(|code| code != 0) {
+        if code == Some(0) {
+            response.end();
+        } else {
             response.destroy();
         }
     });

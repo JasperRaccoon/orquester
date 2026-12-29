@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createDefaultClientConfig, createDefaultDaemonConfig } from "@orquester/config";
 import { fsPathFromQuery } from "./fs-path-query.js";
 import { createServer } from "./index.js";
+import { resolveZipTool } from "./zip";
 
 // The `/api/fs/*` GET routes accept the target path either as plain `?path=`
 // or as base64url `?p=`. The encoded spelling exists because browser ad
@@ -42,6 +44,7 @@ type CreateServerArgs = Parameters<typeof createServer>;
 async function harness(): Promise<{
   workspacesDir: string;
   inject: ReturnType<typeof createServer>["inject"];
+  listen: () => Promise<number>;
   close: () => Promise<void>;
 }> {
   const root = await mkdtemp(join(tmpdir(), "orquester-fs-path-query-"));
@@ -65,6 +68,10 @@ async function harness(): Promise<{
   return {
     workspacesDir,
     inject: app.inject.bind(app),
+    listen: async () => {
+      await app.listen({ host: "127.0.0.1", port: 0 });
+      return (app.server.address() as AddressInfo).port;
+    },
     close: async () => {
       await app.close();
       await rm(root, { recursive: true, force: true });
@@ -123,4 +130,18 @@ test("/api/fs GET routes: a malformed `p` is a 400, and `p` cannot escape the sa
   const read = await h.inject({ method: "GET", url: `/api/fs/read?p=${b64url(join(dir, "a.txt"))}` });
   assert.equal(read.statusCode, 200);
   assert.equal(read.json().content, "hello");
+});
+
+test("/api/fs/download: a folder zip the tool could not finish is a failed transfer, not a complete 200", { skip: process.getuid?.() === 0 || !resolveZipTool() }, async (t) => {
+  const h = await harness();
+  t.after(() => h.close());
+  const dir = join(h.workspacesDir, "ws", "proj");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "a.txt"), "a");
+  await writeFile(join(dir, "locked.txt"), "b");
+  const url = `http://127.0.0.1:${await h.listen()}/api/fs/download?p=${b64url(dir)}`;
+  const download = async () => (await fetch(url)).arrayBuffer();
+  assert.equal(Buffer.from(await download()).toString("latin1", 0, 2), "PK");
+  await chmod(join(dir, "locked.txt"), 0);
+  await assert.rejects(download());
 });

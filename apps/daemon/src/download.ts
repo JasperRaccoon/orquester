@@ -125,19 +125,17 @@ export function sendFolderZip(request: FastifyRequest, reply: FastifyReply, absD
     "x-content-type-options": "nosniff",
     "cache-control": "no-cache"
   });
-  // pipe() ends reply.raw when stdout ends. Drain stderr so a chatty tool
-  // (zip warns on e.g. empty dirs) can't block on a full pipe. Kill the
-  // child if the client disconnects; destroy the socket on a spawn error.
-  child.stdout.pipe(reply.raw);
+  // Drain stderr so a chatty tool (zip warns on e.g. empty dirs) can't block on
+  // a full pipe. Kill the child if the client disconnects.
+  child.stdout.pipe(reply.raw, { end: false });
   child.stderr.resume();
   child.on("error", () => reply.raw.destroy());
-  // A non-zero exit (e.g. an unreadable subdir) means the zip is incomplete.
-  // stdout closing would otherwise end the chunked response cleanly, so the
-  // client would see a truncated body as a successful 200. Destroy the socket
-  // instead so the aborted transfer fails visibly. Harmless on a clean exit
-  // (code 0 → no-op; destroy() on an already-finished socket is idempotent).
+  // Only exit code 0 ends the response: a tool that failed (e.g. an unreadable
+  // file) or was killed wrote an incomplete zip, so the transfer must fail
+  // visibly instead of ending as a complete 200.
   child.on("close", (code) => {
-    if (code) reply.raw.destroy();
+    if (code === 0) reply.raw.end();
+    else reply.raw.destroy();
   });
   request.raw.on("close", () => child.kill());
   return true;
