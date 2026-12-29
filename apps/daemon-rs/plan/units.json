@@ -905,6 +905,7 @@
  {
   "name": "orq-agent-host-support-1",
   "files": [
+   "apps/daemon/src/agent-host/daemon-request.ts",
    "apps/daemon/src/agent-host/host-protocol.ts",
    "apps/daemon/src/agent-host/store/files.ts",
    "apps/daemon/src/agent-host/store/raw-log.ts",
@@ -2265,7 +2266,6 @@
    "apps/daemon/src/agent-host/orchestration/version-gate.ts",
    "apps/daemon/src/agent-host/store/attachments.ts",
    "apps/daemon/src/agent-host/store/binding.ts",
-   "apps/daemon/src/agent-host/store/head.ts",
    "apps/daemon/src/agent-host/store/index.ts",
    "apps/daemon/src/agent-host/store/replay-cursors.ts",
    "apps/daemon/src/agent-host/store/testing.ts",
@@ -3517,6 +3517,7 @@
   "name": "typescript-only",
   "files": [
    "apps/daemon/src/agent-host/adapters/fixture-redaction.test.ts",
+   "apps/daemon/src/agent-host/adapters/opencode/testing/fixtures.ts",
    "apps/daemon/src/agent-host/index/history.bench.ts",
    "apps/daemon/src/agent-host/index/queries.bench.ts",
    "apps/daemon/src/desktops/integration-testing.ts",

@@ -13,9 +13,6 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import type { ThreadMessageItem } from "@orquester/api/agent-chat";
@@ -32,23 +29,7 @@ import {
 import { normalizeOpenCodeEvent } from "./normalize.ts";
 import { asRawEvent } from "./protocol.ts";
 import { createSessionState, makeTurnTokenUsageAccumulator } from "./state.ts";
-
-const FIXTURE = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../../../test/fixtures/opencode/05-question-asked-reply-and-reject.ndjson"
-);
-
-interface FixtureRecord {
-  t: number;
-  kind: "sse" | "http" | "stdout" | "note";
-  data: unknown;
-}
-
-interface HttpRecord {
-  method: string;
-  path: string;
-  responseBody?: unknown;
-}
+import { readFixture, type FixtureRecord, type HttpRecord } from "./testing/fixtures.ts";
 
 interface PartFrame {
   type: string;
@@ -66,10 +47,7 @@ function partFrame(record: FixtureRecord): PartFrame | undefined {
 }
 
 test("fixture 05: commentary closed by the question ask folds to its text exactly once", async () => {
-  const records = readFileSync(FIXTURE, "utf8")
-    .split("\n")
-    .filter((line) => line.trim().length > 0)
-    .map((line) => JSON.parse(line) as FixtureRecord);
+  const records = readFixture("05-question-asked-reply-and-reject.ndjson");
   const parent = records
     .filter((record) => record.kind === "http")
     .map((record) => record.data as HttpRecord)

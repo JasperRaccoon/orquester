@@ -10,3 +10,5 @@ Two robustness tests of `ingestion/index.test.ts` feed what the Rust types canno
   The hooks that can fail (`thread_context`, `placeholder_checkpoint`, `on_account_event`, `sink`) are caught and logged as in TS.
 
 Every other test is ported. Tests that TS writes as a loop around `it()` are one table test each.
+
+`eventsOfType` of `ingestion/test-harness.ts` has no counterpart: the Rust adapter tests filter the events' JSON in their own crates.

@@ -21,6 +21,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import { APPROVAL_REDIRECT_MESSAGE, type AdapterContext } from "../../adapter.ts";
+import { eventsOfType } from "../../ingestion/test-harness.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
 import { createFakeContext } from "../codex/testing.ts";
 import { OpenCodeThreadSession } from "./session.ts";
@@ -391,16 +392,6 @@ async function startSession(
   );
   cleanups.push(() => session.stop({ reason: "test", hostInitiated: true }));
   return session;
-}
-
-/** Narrow to one arm of the union, so payload fields typecheck. */
-function eventsOfType<T extends RuntimeEvent["type"]>(
-  events: readonly RuntimeEvent[],
-  type: T
-): Extract<RuntimeEvent, { type: T }>[] {
-  return events.filter(
-    (event): event is Extract<RuntimeEvent, { type: T }> => event.type === type
-  );
 }
 
 function firstOfType<T extends RuntimeEvent["type"]>(

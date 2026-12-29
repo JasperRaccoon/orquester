@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
+import { eventsOfType as only } from "../../ingestion/test-harness.ts";
 import { createLivenessRegistry } from "../../orchestration/liveness.ts";
 import { createTestClock } from "../../orchestration/testing/fakes.ts";
 import { readCapture, agentFrames, type JsonRpcFrame } from "./fixtures.ts";
@@ -68,13 +69,6 @@ function route(normalizer: GrokNormalizer, frame: JsonRpcFrame): RuntimeEvent[] 
     return normalizer.handleXaiNotification(method, frame.params);
   }
   return [];
-}
-
-function only<T extends RuntimeEvent["type"]>(
-  events: readonly RuntimeEvent[],
-  type: T
-): Array<Extract<RuntimeEvent, { type: T }>> {
-  return events.filter((event): event is Extract<RuntimeEvent, { type: T }> => event.type === type);
 }
 
 // ---------------------------------------------------------------------------

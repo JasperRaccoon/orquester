@@ -13,9 +13,6 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { HISTORICAL_RAW_SOURCE } from "@orquester/api/agent-chat";
@@ -27,36 +24,15 @@ import { projectOpenCodeHistory } from "./history.ts";
 import type { OpenCodeMessageWithParts } from "./routes.ts";
 import { OpenCodeClient } from "./http.ts";
 import { OpenCodeThreadSession } from "./session.ts";
-
-const FIXTURE_DIR = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../../../test/fixtures/opencode"
-);
-
-interface FixtureRecord {
-  kind: "sse" | "http" | "stdout" | "note";
-  data: unknown;
-}
-
-interface HttpRecord {
-  method: string;
-  path: string;
-  status: number;
-  responseBody?: unknown;
-}
+import { readFixture, type HttpRecord } from "./testing/fixtures.ts";
 
 /**
  * Every `GET /session/<id>/message` body in a capture, keyed by session id —
  * the exact payload `readThread` would have received.
  */
 function messageHistories(name: string): Map<string, OpenCodeMessageWithParts[]> {
-  const records = readFileSync(join(FIXTURE_DIR, name), "utf8")
-    .split("\n")
-    .filter((line) => line.trim().length > 0)
-    .map((line) => JSON.parse(line) as FixtureRecord);
-
   const histories = new Map<string, OpenCodeMessageWithParts[]>();
-  for (const record of records) {
+  for (const record of readFixture(name)) {
     if (record.kind !== "http") {
       continue;
     }

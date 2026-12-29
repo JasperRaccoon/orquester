@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 
+import { eventsOfType as only } from "../../ingestion/test-harness.ts";
 import { agentFrames, readCapture } from "./fixtures.ts";
 import { driveCapture, type DrivenCapture } from "./testing/capture-driver.ts";
 
@@ -31,13 +32,6 @@ function taskRows(events: readonly RuntimeEvent[], taskId: string): TaskRow[] {
 /** `[type, status]` of a task's rows — `status` absent on progress/update rows that carry none. */
 function lifecycle(events: readonly RuntimeEvent[], taskId: string): Array<[string, string | undefined]> {
   return taskRows(events, taskId).map((event) => [event.type, (event.payload as { status?: string }).status]);
-}
-
-function only<T extends RuntimeEvent["type"]>(
-  events: readonly RuntimeEvent[],
-  type: T
-): Array<Extract<RuntimeEvent, { type: T }>> {
-  return events.filter((event): event is Extract<RuntimeEvent, { type: T }> => event.type === type);
 }
 
 /** Every item-lifecycle row of one call. */

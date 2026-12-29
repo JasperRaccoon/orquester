@@ -205,6 +205,11 @@ export function foldAppended(events: readonly AppendableDomainEvent[]): ThreadFo
   return appendedLog(events).reduce(applyDomainEvent, createEmptyThreadState());
 }
 
+/** The events of one type, narrowed to it. */
+export function eventsOfType<T extends RuntimeEvent["type"]>(events: readonly RuntimeEvent[], type: T): Extract<RuntimeEvent, { type: T }>[] {
+  return events.filter((event): event is Extract<RuntimeEvent, { type: T }> => event.type === type);
+}
+
 export function resetRuntimeEventCounter(): void {
   eventCounter = 0;
 }

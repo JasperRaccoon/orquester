@@ -13,19 +13,11 @@ import { describe, it } from "node:test";
 import type { RuntimeEvent, ThreadSnapshot } from "@orquester/api/agent-chat";
 import { HISTORICAL_RAW_SOURCE } from "@orquester/api/agent-chat";
 
+import { eventsOfType as allOf } from "../../ingestion/test-harness.ts";
 import { countingIds, fixedClock, readClaudeFixture, replayClaudeFixture } from "./fixtures.ts";
 import { CONTINUATION_PROMPT } from "../../host-protocol.ts";
 import { projectClaudeHistory } from "./project-history.ts";
 import { groupClaudeHistoryTurns } from "./rollback.ts";
-
-type EventOf<T extends RuntimeEvent["type"]> = Extract<RuntimeEvent, { type: T }>;
-
-function allOf<T extends RuntimeEvent["type"]>(
-  events: readonly RuntimeEvent[],
-  type: T
-): Array<EventOf<T>> {
-  return events.filter((event): event is EventOf<T> => event.type === type);
-}
 
 function project(snapshot: ThreadSnapshot): RuntimeEvent[] {
   return projectClaudeHistory(snapshot, { clock: fixedClock(), ids: countingIds() });

@@ -15,13 +15,11 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import type { DomainEvent, RuntimeEvent, RuntimeSubagent } from "@orquester/api/agent-chat";
 
+import { eventsOfType } from "../../ingestion/test-harness.ts";
 import { joinToolOutput } from "../../store/tool-output.ts";
 import {
   closeLiveChildAgents,
@@ -44,40 +42,9 @@ import {
   takeTurnTokenUsage,
   type OpenCodeSessionState
 } from "./state.ts";
+import { fixtureNames, readFixture, type FixtureRecord, type HttpRecord } from "./testing/fixtures.ts";
 import { createHostIngestion } from "./testing/host.ts";
 import { childLaunch } from "./testing/woken.ts";
-
-const FIXTURE_DIR = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../../../test/fixtures/opencode"
-);
-
-interface FixtureRecord {
-  t: number;
-  kind: "sse" | "http" | "stdout" | "note";
-  data: unknown;
-}
-
-function readFixture(name: string): FixtureRecord[] {
-  return readFileSync(join(FIXTURE_DIR, name), "utf8")
-    .split("\n")
-    .filter((line) => line.trim().length > 0)
-    .map((line) => JSON.parse(line) as FixtureRecord);
-}
-
-function fixtureNames(): string[] {
-  return readdirSync(FIXTURE_DIR)
-    .filter((name) => name.endsWith(".ndjson"))
-    .sort();
-}
-
-interface HttpRecord {
-  method: string;
-  path: string;
-  status: number;
-  requestBody?: unknown;
-  responseBody?: unknown;
-}
 
 function sessionIds(records: FixtureRecord[]): string[] {
   const ids: string[] = [];
@@ -247,16 +214,6 @@ function liveSession(sessionId: string): Pick<Replay, "state" | "ctx"> {
     state,
     ctx: { eventId: () => `evt-${(counter += 1)}`, nowIso: () => "2026-09-21T00:00:00.000Z" }
   };
-}
-
-/** Narrow a fold's output to one arm of the union, so payloads typecheck. */
-function eventsOfType<T extends RuntimeEvent["type"]>(
-  events: readonly RuntimeEvent[],
-  type: T
-): Extract<RuntimeEvent, { type: T }>[] {
-  return events.filter(
-    (event): event is Extract<RuntimeEvent, { type: T }> => event.type === type
-  );
 }
 
 /**

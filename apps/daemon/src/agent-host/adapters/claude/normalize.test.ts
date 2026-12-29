@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import type { RuntimeEvent } from "@orquester/api/agent-chat";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
+import { eventsOfType as allOf } from "../../ingestion/test-harness.ts";
 import {
   ClaudeNormalizer,
   type BackgroundShellChange
@@ -21,15 +22,6 @@ import {
   readClaudeFixture,
   replayClaudeFixture
 } from "./fixtures.ts";
-
-function allOf<T extends RuntimeEvent["type"]>(
-  events: readonly RuntimeEvent[],
-  type: T
-): Array<Extract<RuntimeEvent, { type: T }>> {
-  return events.filter((event) => event.type === type) as Array<
-    Extract<RuntimeEvent, { type: T }>
-  >;
-}
 
 /** The chunks a call's `tool_result` becomes: command and file-change output. */
 function outputDeltas(

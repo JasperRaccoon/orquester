@@ -29,6 +29,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import { runtimeEventToActivities } from "../../ingestion/activities.ts";
+import { eventsOfType as only } from "../../ingestion/test-harness.ts";
 
 import type { SessionNotification } from "./acp/_generated/schema.ts";
 import { agentFrames, readCapture } from "./fixtures.ts";
@@ -70,13 +71,6 @@ function normalizer(turn: TurnCursor = { current: "turn-1" }): GrokNormalizer {
 
 function frame(update: Record<string, unknown>): SessionNotification {
   return { sessionId: SESSION, update, _meta: { promptId: "prompt-1" } } as unknown as SessionNotification;
-}
-
-function only<T extends RuntimeEvent["type"]>(
-  events: readonly RuntimeEvent[],
-  type: T
-): Array<Extract<RuntimeEvent, { type: T }>> {
-  return events.filter((event): event is Extract<RuntimeEvent, { type: T }> => event.type === type);
 }
 
 /** `[type, taskId-or-itemId, status]` of every row, for one-line assertions. */
