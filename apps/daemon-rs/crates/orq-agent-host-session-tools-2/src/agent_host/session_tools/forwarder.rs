@@ -214,7 +214,7 @@ pub type FetchSessionToolsManifest = Rc<dyn Fn(&str) -> LocalBoxFuture<'static, 
 /// The longest a session start waits for its manifest before it uses the fallback set.
 pub const MANIFEST_TIMEOUT_MS: i64 = 10_000;
 
-/// A manifest from the daemon; an older daemon's legacy `toolsets` field is kept as it came (and ignored).
+/// A manifest from the daemon.
 fn parse_manifest(value: &Value) -> Option<SessionToolsManifest> {
     let value = value.as_object()?;
     let strings = |key: &str| value.get(key)?.as_array()?.iter().map(|item| item.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>();
@@ -223,7 +223,6 @@ fn parse_manifest(value: &Value) -> Option<SessionToolsManifest> {
         tools: strings("tools")?,
         instructions: string("instructions")?.to_owned(),
         deny: strings("deny")?,
-        toolsets: strings("toolsets"),
         seq: value.get("seq").and_then(json::num).filter(|seq| seq.is_finite()).map(|seq| seq as i64),
         epoch: string("epoch").filter(|epoch| str16::len(epoch) <= 128).map(str::to_owned),
     })

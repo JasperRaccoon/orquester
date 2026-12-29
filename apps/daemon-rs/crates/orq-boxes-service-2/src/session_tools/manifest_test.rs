@@ -148,7 +148,7 @@ fn deny_a_server_every_home_loads() {
     assert!(denials(in_home(AgentAdapterId::Claude, "acct-g"), &[inherited]).is_empty(), "only the agent it is reported under");
 }
 
-/// the manifest: tools, the composed block and the deny list; no legacy toolsets field
+/// the manifest: tools, the composed block and the deny list
 #[test]
 fn the_manifest_has_tools_block_and_deny_list() {
     let normal = build_session_tools_manifest(&ManifestInput::new(thread(), small_catalog()));
@@ -157,7 +157,6 @@ fn the_manifest_has_tools_block_and_deny_list() {
     let manifest = build_session_tools_manifest(&owned);
     assert_eq!(manifest.tools, ["list_sessions", "list_workflows", "update_todos", "update_saved_prompts"]);
     assert_eq!(manifest.deny, ["orquester_remote"]);
-    assert_eq!(manifest.toolsets, None);
     assert!(manifest.instructions.contains("automated workflow"));
     assert!(re!(r"approval.*not available").test(&manifest.instructions));
 }

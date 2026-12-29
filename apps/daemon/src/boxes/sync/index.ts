@@ -16,7 +16,6 @@
  */
 
 export { BoxConfigSyncService, BoxSyncError, wireChangeSet, type BoxConfigSyncOptions, type BoxSyncLogger } from "./config-sync.ts";
-export { BoxTranscriptSyncService, claudeProjectDirName, type BoxTranscriptSyncOptions, type HostRunner, type TranscriptRequest } from "./transcripts.ts";
+export { BoxTranscriptSyncService, claudeProjectDirName, type BoxTranscriptSyncOptions, type HostRunner } from "./transcripts.ts";
 export { boxConfigChangesPublisher, registerBoxConfigChangeRoutes, type BoxConfigChangeRoutesDeps } from "./routes.ts";
-export { execBoxHasher, type BoxHasher } from "./box-fs.ts";
 export { BoxConfigWatches, type BoxConfigWatchesOptions } from "./watches.ts";

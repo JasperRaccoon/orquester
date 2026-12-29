@@ -21,7 +21,7 @@ import type {
 } from "@orquester/api/agent-chat";
 // boxes: type-only, so neither side loads a box module through this file.
 import type { BoxPathMap, BoxSysInfo } from "@orquester/api";
-import type { SessionToolingContribution } from "../boxes/contracts.ts";
+import type { BoxTranscriptRequest, SessionToolingContribution } from "../boxes/contracts.ts";
 
 /**
  * Re-exported so the daemon and the host resolve the socket and the token from
@@ -122,6 +122,10 @@ const thread = (threadId: string): string => `/threads/${encodeURIComponent(thre
  * Every route the host serves. The per-thread ones mirror the public ones
  * one-for-one — the daemon is a proxy, not a translator, so a command body
  * crosses unchanged.
+ *
+ * Where a doc says "additive": a host that predates the route answers its generic route-miss 404
+ * `THREAD_NOT_FOUND` ("No route for …") until its drain-restart, and
+ * {@link AGENT_HOST_PROTOCOL_VERSION} did not move for it.
  */
 export const agentHostRoutes = {
   /**
@@ -147,19 +151,14 @@ export const agentHostRoutes = {
    * `POST` {@link AppendThreadNoticeRequest} → `{seq}`: the daemon appends a `runtime.warning`
    * row to the thread's timeline — a busy account switch that failed after stopping the work.
    * Receipt-tracked by `commandId`. Daemon-only: the host socket serves
-   * only the daemon, and no client route forwards here. Additive: a host that predates it
-   * answers its generic route-miss 404 until its drain-restart (the daemon then only logs);
-   * `AGENT_HOST_PROTOCOL_VERSION` did not move for it.
+   * only the daemon, and no client route forwards here. Additive: the daemon then only logs.
    */
   notice: (threadId: string): string => `${thread(threadId)}/notice`,
   /**
    * Thread lineage: `POST` {@link ForkHostThreadRequest}
    * on the PARENT → {@link ForkHostThreadResponse}. Creates the child thread
    * as `createThread` does, its conversation the parent's up to the fork
-   * point. Additive: a host that predates it answers its generic route-miss
-   * 404 `THREAD_NOT_FOUND` ("No route for …") until its drain-restart, which
-   * the daemon reports as "needs the host update" — `AGENT_HOST_PROTOCOL_VERSION`
-   * did not move for it.
+   * point. Additive: the daemon reports the 404 as "needs the host update".
    */
   forkThread: (parentThreadId: string): string => `${thread(parentThreadId)}/fork`,
 
@@ -173,10 +172,8 @@ export const agentHostRoutes = {
   compact: (threadId: string): string => `${thread(threadId)}/compact`,
   background: (threadId: string): string => `${thread(threadId)}/background`,
   /**
-   * Stop one live task (`TaskStopCommandBody`). Additive: a host that predates
-   * it answers its generic route-miss 404 `THREAD_NOT_FOUND` until its
-   * drain-restart — and reports no `supportsTaskStop`, so no client offers it
-   * there. `AGENT_HOST_PROTOCOL_VERSION` did not move for it.
+   * Stop one live task (`TaskStopCommandBody`). Additive: an older host also
+   * reports no `supportsTaskStop`, so no client offers it there.
    */
   taskStop: (threadId: string): string => `${thread(threadId)}/task/stop`,
   mode: (threadId: string): string => `${thread(threadId)}/mode`,
@@ -186,10 +183,9 @@ export const agentHostRoutes = {
   read: (threadId: string): string => `${thread(threadId)}/thread`,
   /**
    * `GET ?replyChars=` → `ThreadHeadResponse`: the thread's head (`threadHeadOf` over the in-memory
-   * fold, no log read beyond a cold thread's ordinary load). Additive: a host that predates it
-   * answers its generic route-miss 404 `THREAD_NOT_FOUND` ("No route for …"); the daemon then reads
+   * fold, no log read beyond a cold thread's ordinary load). Additive: the daemon then reads
    * {@link agentHostRoutes.read} and derives the same head itself, and asks that host instance no
-   * more — `AGENT_HOST_PROTOCOL_VERSION` did not move for it.
+   * more.
    */
   head: (threadId: string): string => `${thread(threadId)}/head`,
   events: (threadId: string): string => `${thread(threadId)}/events`,
@@ -198,9 +194,8 @@ export const agentHostRoutes = {
    * agents' on-demand rows, at the fold's sequence — into the open `/events` stream the body's
    * `streamId` names (one opened with `?agentRows=on-demand`, which announces the id on its
    * `synchronized`), in order with its live events. 404 `STREAM_NOT_FOUND` when no such stream
-   * of the thread is open. Additive: a host that predates it answers its generic route-miss 404
-   * `THREAD_NOT_FOUND` ("No route for …") — and ignores the opt-in, so it never omitted a row —
-   * so `AGENT_HOST_PROTOCOL_VERSION` did not move for it.
+   * of the thread is open. Additive: an older host also ignores the opt-in, so it never omitted a
+   * row.
    */
   agentRows: (threadId: string): string => `${thread(threadId)}/agent-rows`,
   turnDiff: (threadId: string, turnCount: number): string =>
@@ -211,11 +206,8 @@ export const agentHostRoutes = {
    * `GET` → `ThreadItemOutputResponse`: the streamed output of the tool call
    * the item belongs to, joined from the log; with `?offset=&maxBytes=`,
    * `ThreadItemOutputWindowResponse`, one window of it from the store's cache.
-   * 404 `ITEM_NOT_FOUND` when the item names no call. A host that predates the
-   * route answers its generic route-miss 404 `THREAD_NOT_FOUND` until its
-   * drain-restart, and one that predates windows ignores the query and answers
-   * the whole join — additive both ways, so `AGENT_HOST_PROTOCOL_VERSION` did
-   * not move for it.
+   * 404 `ITEM_NOT_FOUND` when the item names no call. Additive: a host that
+   * predates windows ignores the query and answers the whole join.
    */
   itemOutput: (threadId: string, itemId: string): string =>
     `${thread(threadId)}/items/${encodeURIComponent(itemId)}/output`,
@@ -234,8 +226,7 @@ export const agentHostRoutes = {
    * own prompts, newest first (the right rail's History) — 200 `indexed:
    * false` (+ `catchingUp` while the index catches up with the thread) when
    * the index cannot list it whole, 503 `INDEX_UNAVAILABLE` when a read
-   * failed. A host that predates the route answers its generic route-miss 404
-   * `THREAD_NOT_FOUND` until its drain-restart.
+   * failed. Additive.
    */
   prompts: (threadId: string): string => `${thread(threadId)}/prompts`,
   /**
@@ -248,8 +239,7 @@ export const agentHostRoutes = {
   /**
    * `GET` → {@link HostThreadCatalogResponse}: the commands and skills the thread's LIVE provider
    * session loaded (`AgentAdapter.sessionCatalog`) — what an Agent Profile chat's composer offers.
-   * Additive: a host that predates it answers its generic route-miss 404 `THREAD_NOT_FOUND`, which
-   * the daemon reads as "no live report" — `AGENT_HOST_PROTOCOL_VERSION` did not move for it.
+   * Additive: the daemon reads the 404 as "no live report".
    */
   catalog: (threadId: string): string => `${thread(threadId)}/catalog`,
 
@@ -268,9 +258,8 @@ export const agentHostRoutes = {
    * `POST` → {@link AgentHostHoldGoalsResponse}. A deploy's
    * drain is waiting, so hold every continuing goal between its turns once
    * goals are all that is left in the way — a lease, extended by every request
-   * to `GOAL_HOLD_LEASE_MS`, after which the host resumes what it held. A host
-   * that predates the route answers its generic route-miss 404, which the
-   * daemon ignores.
+   * to `GOAL_HOLD_LEASE_MS`, after which the host resumes what it held.
+   * Additive: the daemon ignores the 404.
    */
   holdGoals: "/goals/hold",
 
@@ -291,9 +280,8 @@ export const agentHostRoutes = {
    * `opencode serve` caches its global config for its whole life, so after the
    * agent profile writes OpenCode config the daemon asks the host to stop
    * every OpenCode server with nothing running (the next turn starts a fresh
-   * one) and to recycle each busy one once it goes idle. Additive: a host that
-   * predates the route answers its generic route-miss 404, which the daemon
-   * ignores — `AGENT_HOST_PROTOCOL_VERSION` did not move for it.
+   * one) and to recycle each busy one once it goes idle. Additive: the
+   * daemon ignores the 404.
    */
   recycleIdleOpenCode: "/opencode/recycle-idle",
 
@@ -301,8 +289,8 @@ export const agentHostRoutes = {
    * Agent Profiles: `GET` → {@link AgentHostProfileLeasesResponse}, the
    * prepared directories this host's live provider sessions (and the session starts in flight)
    * launched from. The daemon's preparation lifecycle never deletes a prepared version named here
-   * (`PreparedDirLeases.inUse()`, `session-profiles/lifecycle.ts`). Additive: a host that predates
-   * it answers its generic route-miss 404, and the daemon then treats every lease as unknown.
+   * (`PreparedDirLeases.inUse()`, `session-profiles/lifecycle.ts`). Additive: on the 404
+   * the daemon treats every lease as unknown.
    */
   profileLeases: "/profiles/leases",
 
@@ -312,8 +300,8 @@ export const agentHostRoutes = {
    * changed): a provider that re-lists on `notifications/tools/list_changed` (Claude, probed)
    * gets the new list at once; any other live session is restarted with resume at its next
    * idle point (the next turn's send — never under a running turn); a thread with no live
-   * session takes it at its next start. Additive: a host that predates it answers its generic
-   * route-miss 404, and the change then applies whenever the thread's session next starts.
+   * session takes it at its next start. Additive: the change then applies whenever the
+   * thread's session next starts.
    */
   sessionToolsRefresh: (threadId: string): string => `${thread(threadId)}/session-tools/refresh`,
   /**
@@ -420,12 +408,7 @@ export interface BoxTokenRequest {
 }
 
 /** boxes: one transcript to push or mirror (`BoxTranscriptSync`'s request; host paths). */
-export interface BoxTranscriptRef {
-  agent: "claude" | "codex" | "grok" | "opencode";
-  configRoot: string;
-  cwd: string;
-  sessionRef: string | null;
-}
+export type BoxTranscriptRef = BoxTranscriptRequest;
 
 /** boxes: the body of `daemonRoutesForHost.boxSync`. Every path is a HOST path. */
 export type BoxSyncRequest =
@@ -506,11 +489,6 @@ export interface SessionToolsManifest {
    * daemon's full-trust `/mcp`. Empty when none is known.
    */
   deny: string[];
-  /**
-   * LEGACY: older daemons sent the thread's resolved toolsets (their own bookkeeping); the host
-   * ignores it, and this daemon no longer sends it. Kept so either side of a handover still reads.
-   */
-  toolsets?: string[];
   /**
    * Monotonic per daemon and increasing across daemon restarts (milliseconds-based): the host
    * ignores a refresh older than the last manifest it applied or launched with for the thread
@@ -768,7 +746,6 @@ export interface AgentHostCapabilities {
 export const AGENT_HOST_CAPABILITIES: Readonly<Required<AgentHostCapabilities>> = Object.freeze({
   sessionProfiles: 1,
   crossAgentFork: 1,
-  // Host updates: each flips to 1 in the change that implements it.
   continuationRevival: 1,
   retire: 1,
   // boxes:

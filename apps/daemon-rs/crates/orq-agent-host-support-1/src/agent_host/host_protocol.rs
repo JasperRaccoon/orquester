@@ -477,9 +477,6 @@ pub struct SessionToolsManifest {
     /// MCP server names, as the thread's CLI config names them, to deny in this chat: every one that points at this daemon's
     /// full-trust `/mcp`.
     pub deny: Vec<String>,
-    /// LEGACY: older daemons sent the thread's resolved toolsets; ignored, and no longer sent.
-    #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]
-    pub toolsets: Option<Vec<String>>,
     /// Strictly increasing within one `epoch`: the host ignores a refresh older than the last manifest it applied or launched
     /// with for the thread (`superseded`). Absent from an older daemon: never superseded.
     #[serde(default, deserialize_with = "rt::serde_ext::lenient", skip_serializing_if = "Option::is_none")]

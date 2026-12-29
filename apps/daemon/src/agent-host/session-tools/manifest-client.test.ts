@@ -44,7 +44,7 @@ test("the daemon's manifest, asked with the host's bearer for a launch", async (
   const fetchManifest = createDaemonManifestClient({ socketPath: () => socketPath, token: "host-token" });
   assert.deepEqual(await fetchManifest("thread-1"), {
     kind: "manifest",
-    manifest: { tools: ["list_sessions"], instructions: "## Orquester", deny: ["remote"], toolsets: ["core"] }
+    manifest: { tools: ["list_sessions"], instructions: "## Orquester", deny: ["remote"] }
   });
   assert.deepEqual(seen, [{ path: daemonRoutesForHost.sessionToolsManifest, authorization: "Bearer host-token", body: { threadId: "thread-1", purpose: "launch" } }]);
 });

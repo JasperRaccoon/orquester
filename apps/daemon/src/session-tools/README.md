@@ -367,7 +367,7 @@ session tools. See `agent-host/adapters/opencode/session-tools.ts`.
 - **Manifest.** At every provider-session start the host asks the daemon (`POST
   /api/agent-host/session-tools/manifest`, socket-only, host bearer; `session-tools-refresh.ts`) for
   `{tools, instructions, deny}`: every tool of `catalogFor("chat")`, no always-Admin tool for a
-  workflow-owned chat (older daemons also sent a `toolsets` field; the host ignores it), the per-thread instruction block (`instructions.ts`,
+  workflow-owned chat, the per-thread instruction block (`instructions.ts`,
   worst case ≤ 2 048 bytes) and the daemon-pointing MCP servers of the thread's agent in its own
   account home or project — the project root's configs and, for a chat started in a directory
   inside it, every directory's on the way down to its cwd (`GET

@@ -159,13 +159,13 @@ export type FetchSessionToolsManifest = (threadId: string) => Promise<ManifestAn
 /** The longest a session start waits for its manifest before it uses the fallback set. */
 export const MANIFEST_TIMEOUT_MS = 10_000;
 
-/** A manifest from the daemon; an older daemon's legacy `toolsets` field is kept as it came (and ignored). */
+/** A manifest from the daemon. */
 function parseManifest(value: unknown): SessionToolsManifest | null {
   if (value === null || typeof value !== "object") return null;
-  const { tools, instructions, deny, toolsets, seq, epoch } = value as Record<string, unknown>;
+  const { tools, instructions, deny, seq, epoch } = value as Record<string, unknown>;
   const strings = (list: unknown): list is string[] => Array.isArray(list) && list.every((item) => typeof item === "string");
   if (!strings(tools) || typeof instructions !== "string" || !strings(deny)) return null;
-  return { tools, instructions, deny, ...(strings(toolsets) ? { toolsets } : {}), ...(typeof seq === "number" && Number.isFinite(seq) ? { seq } : {}), ...(typeof epoch === "string" && epoch.length <= 128 ? { epoch } : {}) };
+  return { tools, instructions, deny, ...(typeof seq === "number" && Number.isFinite(seq) ? { seq } : {}), ...(typeof epoch === "string" && epoch.length <= 128 ? { epoch } : {}) };
 }
 
 /** `POST daemonRoutesForHost.sessionToolsManifest` with the host's bearer. Never throws. */

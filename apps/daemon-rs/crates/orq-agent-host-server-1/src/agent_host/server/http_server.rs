@@ -302,7 +302,6 @@ fn parse_session_tools_manifest(body: &Value) -> Option<SessionToolsManifest> {
         tools: strings("tools")?,
         instructions: json::get_str(body, &["manifest", "instructions"])?.to_owned(),
         deny: strings("deny")?,
-        toolsets: None,
         seq: json::get_num(body, &["manifest", "seq"]).filter(|seq| seq.is_finite()).map(|seq| seq as i64),
         epoch: json::get_str(body, &["manifest", "epoch"]).filter(|epoch| str16::len(epoch) <= 128).map(str::to_owned),
     })

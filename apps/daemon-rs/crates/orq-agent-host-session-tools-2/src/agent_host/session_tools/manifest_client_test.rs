@@ -70,7 +70,6 @@ async fn the_daemons_manifest_is_asked_with_the_hosts_bearer_for_a_launch() {
         tools: vec!["list_sessions".into()],
         instructions: "## Orquester".into(),
         deny: vec!["remote".into()],
-        toolsets: Some(vec!["core".into()]),
         ..Default::default()
     };
     assert_eq!(daemon.client("host-token", None)("thread-1").await, expected.into());

@@ -84,7 +84,6 @@ test("the manifest: every chat tool, for any agent with nothing configured; its 
   assert.deepEqual(manifest.deny, ["orquester_remote"]);
   assert.match(manifest.instructions, /^## Orquester/);
   assert.doesNotMatch(manifest.instructions, /request_toolset|Off at chat start/);
-  assert.equal(manifest.toolsets, undefined);
   assert.equal(await r.refresher.manifest("nobody"), null);
   // Owned by a workflow run: no always-Admin tool advertised.
   r.api.on("GET", "/api/sessions", { status: 200, body: [chatSummary({ id: "claude-1", owner: { kind: "workflow", workflowId: "wf", runId: "r" } } as Partial<SessionSummary>)] });

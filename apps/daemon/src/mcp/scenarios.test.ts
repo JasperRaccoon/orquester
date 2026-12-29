@@ -40,7 +40,7 @@ const SEED = {
 };
 
 /** The chat manifest the agent host reads at launch (socket-only route, the host's bearer). */
-async function manifestOf(w: ScenarioWorld, threadId: string): Promise<{ tools: string[]; deny: string[]; toolsets?: string[]; instructions: string }> {
+async function manifestOf(w: ScenarioWorld, threadId: string): Promise<{ tools: string[]; deny: string[]; instructions: string }> {
   const res = await w.local.inject({ method: "POST", url: daemonRoutesForHost.sessionToolsManifest, headers: { authorization: HOST_BEARER }, payload: { threadId } });
   assert.equal(res.statusCode, 200, res.body);
   return res.json();

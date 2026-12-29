@@ -203,7 +203,6 @@ async fn the_manifest() {
     assert_eq!(manifest.deny, ["orquester_remote"]);
     assert!(manifest.instructions.starts_with("## Orquester"));
     assert!(!manifest.instructions.contains("request_toolset") && !manifest.instructions.contains("Off at chat start"));
-    assert_eq!(manifest.toolsets, None);
     assert_eq!(r.launch("nobody").await, ThreadManifest::NoThread);
     // Owned by a workflow run: no always-Admin tool advertised.
     r.sessions(&[owned(json!({ "kind": "workflow", "workflowId": "wf", "runId": "r" }))]);

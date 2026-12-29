@@ -460,11 +460,22 @@ export interface BoxConfigSync {
   turnStarted?(boxId: string, threadId: string): void;
 }
 
+/** Whose session files a {@link BoxTranscriptSync} copies. */
+export interface BoxTranscriptRequest {
+  agent: BoxAgentId | "opencode";
+  /** The config root the CLI ran with (host path): `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`. */
+  configRoot: string;
+  /** The session's cwd (host path). */
+  cwd: string;
+  /** The provider session id; null = a session whose id is not known yet (pull every changed file). */
+  sessionRef: string | null;
+}
+
 export interface BoxTranscriptSync {
   /** Before a CLI resumes in a box: push the session's provider files from the host. */
-  pushForResume(boxId: string, request: { agent: BoxAgentId | "opencode"; configRoot: string; cwd: string; sessionRef: string | null }, signal: AbortSignal): Promise<void>;
+  pushForResume(boxId: string, request: BoxTranscriptRequest, signal: AbortSignal): Promise<void>;
   /** After each turn: copy what the CLI appended back to the host at the same paths. */
-  pullAfterTurn(boxId: string, request: { agent: BoxAgentId | "opencode"; configRoot: string; cwd: string; sessionRef: string | null }, signal: AbortSignal): Promise<void>;
+  pullAfterTurn(boxId: string, request: BoxTranscriptRequest, signal: AbortSignal): Promise<void>;
 }
 
 /** The target a session runs on, for plugins that contribute per-session tooling. */

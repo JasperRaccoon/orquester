@@ -116,13 +116,12 @@ test("deny: a server every home of the agent loads (Grok's inherited ~/.claude.j
   assert.deepEqual(denials(thread({ agentId: "claude", home: "acct-g" }), [inherited]), [], "only the agent it is reported under");
 });
 
-test("the manifest: tools, the composed block and the deny list; no legacy toolsets field", () => {
+test("the manifest: tools, the composed block and the deny list", () => {
   const normal = buildSessionToolsManifest({ thread: thread(), catalog: CATALOG, daemonPointing: [] });
   assert.deepEqual(normal.tools, ["list_sessions", "list_workflows", "update_todos", "create_workflow", "update_saved_prompts"]);
   const manifest = buildSessionToolsManifest({ thread: thread({ workflowOwned: true }), catalog: CATALOG, daemonPointing: [server({})] });
   assert.deepEqual(manifest.tools, ["list_sessions", "list_workflows", "update_todos", "update_saved_prompts"]);
   assert.deepEqual(manifest.deny, ["orquester_remote"]);
-  assert.equal(manifest.toolsets, undefined);
   assert.match(manifest.instructions, /automated workflow/);
   assert.match(manifest.instructions, /approval.*not available/);
 });
