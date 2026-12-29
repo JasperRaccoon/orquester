@@ -132,6 +132,8 @@ pub struct SpeechEngine {
     key: RefCell<Option<String>>,
     loading: RefCell<Option<Promise<rt::Result<()>>>>,
     loader: RefCell<Option<AbortController>>,
+    /// How many wait for the load: it goes on until the last of them leaves.
+    waiting: Cell<usize>,
     idle: RefCell<Option<Timer>>,
     active: Cell<Option<u64>>,
     next_recording: Cell<u64>,
@@ -147,6 +149,7 @@ impl SpeechEngine {
             key: RefCell::default(),
             loading: RefCell::default(),
             loader: RefCell::default(),
+            waiting: Cell::new(0),
             idle: RefCell::default(),
             active: Cell::new(None),
             next_recording: Cell::new(0),
@@ -210,6 +213,23 @@ impl SpeechEngine {
         Ok(())
     }
 
+    async fn wait(self: &Rc<Self>, loading: Promise<rt::Result<()>>, signal: &AbortSignal) -> rt::Result<()> {
+        self.waiting.set(self.waiting.get() + 1);
+        let engine = self.clone();
+        let leave = signal.on_abort(move |_| {
+            engine.waiting.set(engine.waiting.get() - 1);
+            if engine.waiting.get() == 0 {
+                engine.shutdown();
+            }
+        });
+        let loaded = loading.await;
+        if !signal.aborted() {
+            signal.off(leave);
+            self.waiting.set(self.waiting.get() - 1);
+        }
+        loaded
+    }
+
     /// Loads the model into a warm worker, downloading its files when `download`. [`SpeechBusy`] while a recording, or a load of
     /// another model, holds the engine. An idle worker is unloaded after five minutes.
     pub async fn prepare(
@@ -242,7 +262,7 @@ impl SpeechEngine {
             if self.key.borrow().as_ref() != Some(&key) || download {
                 return Err(SpeechBusy.into());
             }
-            return loading.await;
+            return self.wait(loading, signal).await;
         }
         let warm = self.worker.borrow().as_ref().is_some_and(|worker| !worker.stopped.get());
         if warm && self.key.borrow().as_ref() == Some(&key) {
@@ -255,15 +275,12 @@ impl SpeechEngine {
         *self.key.borrow_mut() = Some(key);
         let loader = AbortController::new();
         *self.loader.borrow_mut() = Some(loader.clone());
-        let engine = self.clone();
-        let cancel = signal.on_abort(move |_| engine.shutdown());
         let loading = rt::spawn(self.clone().load(model, cpu_only, download, loader.signal(), progress));
         *self.loading.borrow_mut() = Some(loading.clone());
-        let loaded = loading.await;
+        let loaded = self.wait(loading, signal).await;
         if loaded.is_ok() && self.active.get().is_none() {
             self.unload_later();
         }
-        signal.off(cancel);
         *self.loader.borrow_mut() = None;
         *self.loading.borrow_mut() = None;
         loaded
@@ -283,7 +300,10 @@ impl SpeechEngine {
         self.clear_idle();
         let engine = self.clone();
         let cancel = signal.on_abort(move |_| {
-            engine.shutdown();
+            // A load others may wait for too is stopped by the last of them.
+            if engine.loading.borrow().is_none() {
+                engine.shutdown();
+            }
             engine.active.set(None);
         });
         let recording = Recording { engine: self.clone(), options: options.clone(), signal: signal.clone(), owner, cancel, replay: RefCell::default() };
@@ -371,3 +391,7 @@ impl SpeechSessions for SpeechEngine {
         SpeechEngine::start(&self, options, &signal).await
     }
 }
+
+#[cfg(test)]
+#[path = "engine_test.rs"]
+mod engine_test;

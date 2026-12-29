@@ -52,6 +52,8 @@ export class SpeechEngine {
   private key?: string;
   private loading?: Promise<void>;
   private loader?: AbortController;
+  /** Who waits for the load: it goes on until the last of them leaves. */
+  private readonly waiting = new Set<AbortSignal>();
   private idle?: NodeJS.Timeout;
   private active?: AbortSignal;
   private gpu = false;
@@ -69,13 +71,28 @@ export class SpeechEngine {
     this.idle = setTimeout(() => this.shutdown(), 5 * 60_000).unref();
   }
 
+  private async wait(loading: Promise<void>, signal: AbortSignal) {
+    const leave = () => {
+      this.waiting.delete(signal);
+      if (!this.waiting.size) this.shutdown();
+    };
+    this.waiting.add(signal);
+    signal.addEventListener("abort", leave, { once: true });
+    try {
+      await loading;
+    } finally {
+      signal.removeEventListener("abort", leave);
+      this.waiting.delete(signal);
+    }
+  }
+
   async prepare(model: SpeechModel, cpuOnly: boolean, download: boolean, signal: AbortSignal, progress: (percent: number) => void) {
     signal.throwIfAborted();
     const key = model + ":" + cpuOnly;
     if (this.active && this.active !== signal) throw new SpeechBusy();
     if (this.loading) {
       if (this.key !== key || download) throw new SpeechBusy();
-      return this.loading;
+      return this.wait(this.loading, signal);
     }
     if (this.key === key && this.worker && !this.worker.stopped) {
       if (!this.active) this.unloadLater();
@@ -84,8 +101,6 @@ export class SpeechEngine {
     this.shutdown();
     this.key = key;
     const loader = this.loader = new AbortController();
-    const cancel = () => this.shutdown();
-    signal.addEventListener("abort", cancel, { once: true });
     const load = async () => {
       const files = await speechFiles(this.dir, model, loader.signal, download, progress);
       // Auto placement can fail during driver initialization. Retry once without GPU drivers.
@@ -104,10 +119,9 @@ export class SpeechEngine {
     };
     this.loading = load();
     try {
-      await this.loading;
+      await this.wait(this.loading, signal);
       if (!this.active) this.unloadLater();
     } finally {
-      signal.removeEventListener("abort", cancel);
       this.loader = undefined;
       this.loading = undefined;
     }
@@ -119,7 +133,8 @@ export class SpeechEngine {
     this.active = signal;
     clearTimeout(this.idle);
     const cancel = () => {
-      this.shutdown();
+      // A load others may wait for too is stopped by the last of them.
+      if (!this.loading) this.shutdown();
       this.active = undefined;
     };
     signal.addEventListener("abort", cancel, { once: true });

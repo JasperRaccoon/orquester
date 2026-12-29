@@ -1297,6 +1297,7 @@
    "apps/daemon/src/saved-prompts.test.ts",
    "apps/daemon/src/session-profiles/resolve.test.ts",
    "apps/daemon/src/speech/audio.test.ts",
+   "apps/daemon/src/speech/engine.test.ts",
    "apps/daemon/src/speech/models.test.ts",
    "apps/daemon/src/workflows/git-remote/clone-ref.test.ts",
    "apps/daemon/src/workflows/git-remote/ls-remote.test.ts",
@@ -1482,6 +1483,7 @@
    "apps/daemon/src/tmux-service-session.test.ts",
    "apps/daemon/src/tmux-service-window.test.ts",
    "apps/daemon/src/tmux.test.ts",
+   "apps/daemon/src/tmux.testing.ts",
    "apps/daemon/src/todos.test.ts",
    "apps/daemon/src/ts-worker.test.ts",
    "apps/daemon/src/usage-first-reading.test.ts",
@@ -1973,6 +1975,7 @@
    "apps/daemon/src/session-profiles/preparers/codex.ts",
    "apps/daemon/src/session-profiles/preparers/grok.ts",
    "apps/daemon/src/session-profiles/preparers/opencode.ts",
+   "apps/daemon/src/session-profiles/preparers/shared.ts",
    "apps/daemon/src/session-profiles/service.ts"
   ],
   "tests": [
