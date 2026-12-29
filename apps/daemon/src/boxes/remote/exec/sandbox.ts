@@ -90,6 +90,8 @@ interface BoxAttemptState {
   stderrProduced: number;
   stdoutCapped: boolean;
   stderrCapped: boolean;
+  /** Whether the process was given its stdin (which is kept nowhere); absent in older records: taken as given. */
+  inputSent?: boolean;
   /** Set when the daemon gave the attempt up; its process is killed when the box returns. */
   abandoned?: boolean;
 }
@@ -116,6 +118,7 @@ function readState(attemptDir: string): BoxAttemptState | null {
       stderrProduced: Number(value.stderrProduced) || 0,
       stdoutCapped: value.stdoutCapped === true,
       stderrCapped: value.stderrCapped === true,
+      ...(typeof value.inputSent === "boolean" ? { inputSent: value.inputSent } : {}),
       ...(value.abandoned === true ? { abandoned: true } : {})
     };
   } catch {
@@ -270,7 +273,7 @@ class BoxAttempt {
   readonly stdout: CappedLog;
   readonly stderr: CappedLog;
   readonly filter: ResultLineFilter | null;
-  /** The process's stdin, held until its stream is followed for the first time; null once sent. */
+  /** The process's stdin, held until its stream is followed for the first time; null once sent, and after a restart. */
   input: string | null = null;
   /** Offset of the first stdout byte the filter holds; null while it holds none. */
   private heldStart: number | null = null;
@@ -351,11 +354,26 @@ class BoxAttempt {
       this.runner.logger?.warn("box sandbox stream failed", { attemptDir: this.attemptDir, error: error.message });
       void this.reattach();
     });
-    if (this.input !== null) {
-      proc.stdin.end(this.input || undefined);
-      this.input = null;
-    }
+    this.sendInput(proc);
     if (this.owedSignal) this.signal(this.owedSignal);
+  }
+
+  /** Give the process its stdin, once `box.json` says so: a restart after that never takes it for unsent. */
+  private sendInput(proc: BoxProcess): void {
+    if (this.input === null) return;
+    this.enqueue(async () => {
+      if (this.input === null || this.proc !== proc) return;
+      this.state.inputSent = true;
+      try {
+        await this.saveState();
+      } finally {
+        // (A stream that ended meanwhile leaves the input for the next one.)
+        if (this.input !== null && this.proc === proc) {
+          proc.stdin.end(this.input || undefined);
+          this.input = null;
+        }
+      }
+    });
   }
 
   private consume(which: "stdout" | "stderr", chunk: Buffer): void {
@@ -480,6 +498,14 @@ class BoxAttempt {
         this.runner.onAbandoned(this.state);
         await this.finishLost();
         return;
+      }
+      if (info.running && this.input === null && this.state.inputSent === false) {
+        if (this.state.kind === "code") {
+          // Its input went with the daemon run that started it, and it would wait for it until its deadline.
+          await this.abandon();
+          return;
+        }
+        this.input = "";
       }
       const start = Math.max(this.offset, info.bufferStart);
       const proc = connection.attach(this.state.procId, start);
@@ -761,7 +787,8 @@ export function createBoxAwareSandboxRunner(host: DetailedSandboxRunner, deps: B
       stdoutProduced: 0,
       stderrProduced: 0,
       stdoutCapped: false,
-      stderrCapped: false
+      stderrCapped: false,
+      inputSent: false
     };
     const [stdoutSize, stderrSize] = await Promise.all(
       ["stdout.log", "stderr.log"].map((name) => stat(join(attemptDir, name)).then((s) => s.size, () => 0))

@@ -349,6 +349,30 @@ describe("box attempts across a daemon restart", () => {
     assert.deepEqual(exit.result, { ok: true, value: "done" });
   });
 
+  test("a code block whose input was not sent before the restart is killed and ends as interrupted", async () => {
+    const connection = fakeAgentConnection();
+    const boxes = fakeBoxes();
+    boxes.add(boxRecord("box-1", { project: { workspace: "ws", name: "app", path: project } }), connection);
+    const firstRun = hubOfOneRun(boxes);
+    const first = createBoxAwareSandboxRunner(hostRunner(), { registry: boxes.registry, hub: firstRun.hub });
+    connection.withholdOpens(1);
+    const started = connection.nextExec((spec) => spec.detach !== undefined);
+    const spawning = first.spawn(request({ kind: "code", source: "export default 1", attemptDir: await freshDir() }));
+    const { procId } = (await started).detach!;
+    connection.dropLink();
+    const handle = await spawning;
+
+    // The daemon restarts with the process waiting for its input.
+    firstRun.exited();
+    const second = createBoxAwareSandboxRunner(hostRunner(), { registry: boxes.registry, hub: boxes.hub });
+    const waiting = second.wait(handle, waitOpts());
+    const released = connection.nextCall("proc.release");
+    connection.restoreLink();
+    assert.equal((await waiting).interrupted, true);
+    assert.deepEqual(await released, { procId });
+    assert.equal(connection.detachedProcs().length, 0, "killed and released in the box");
+  });
+
   test("an attempt whose end cannot be written down still ends, with its result", async () => {
     const connection = fakeAgentConnection();
     const boxes = fakeBoxes();

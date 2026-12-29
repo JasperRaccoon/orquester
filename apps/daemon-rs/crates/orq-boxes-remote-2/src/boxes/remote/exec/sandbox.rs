@@ -112,6 +112,9 @@ struct BoxAttemptState {
     stderr_produced: i64,
     stdout_capped: bool,
     stderr_capped: bool,
+    /// Whether the process was given its stdin (which is kept nowhere); absent in older records: taken as given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input_sent: Option<bool>,
     /// Set when the daemon gave the attempt up; its process is killed when the box returns.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     abandoned: bool,
@@ -149,6 +152,7 @@ fn read_state(attempt_dir: &str) -> Option<BoxAttemptState> {
         stderr_produced: count("stderrProduced"),
         stdout_capped: is_true("stdoutCapped"),
         stderr_capped: is_true("stderrCapped"),
+        input_sent: value.get("inputSent").and_then(Value::as_bool),
         abandoned: is_true("abandoned"),
     })
 }
@@ -335,7 +339,7 @@ struct BoxAttempt {
     stdout: CappedLog,
     stderr: CappedLog,
     filter: Option<RefCell<ResultLineFilter>>,
-    /// The process's stdin, held until its stream is followed for the first time; `None` once sent.
+    /// The process's stdin, held until its stream is followed for the first time; `None` once sent, and after a restart.
     input: RefCell<Option<String>>,
     /// Offset of the first stdout byte the filter holds; `None` while it holds none.
     held_start: Cell<Option<i64>>,
@@ -478,14 +482,35 @@ impl BoxAttempt {
             this.warn("box sandbox stream failed", error.message().to_owned());
             this.reattach();
         });
-        match self.input.take() {
-            Some(input) if !input.is_empty() => proc.stdin().end_with(input),
-            Some(_) => proc.stdin().end(),
-            None => {}
-        }
+        self.send_input(proc);
         if let Some(signal) = self.owed_signal.get() {
             self.signal(signal);
         }
+    }
+
+    /// Give the process its stdin, once `box.json` says so: a restart after that never takes it for unsent.
+    fn send_input(self: &Rc<Self>, proc: &Rc<dyn BoxProcess>) {
+        if self.input.borrow().is_none() {
+            return;
+        }
+        let (this, proc) = (self.clone(), proc.clone());
+        self.enqueue(async move {
+            let own = Rc::downgrade(&proc);
+            if this.input.borrow().is_none() || !this.runs(&own) {
+                return Ok(());
+            }
+            this.state.borrow_mut().input_sent = Some(true);
+            let saved = this.save_state().await;
+            // (A stream that ended meanwhile leaves the input for the next one.)
+            if this.runs(&own) {
+                match this.input.take() {
+                    Some(input) if !input.is_empty() => proc.stdin().end_with(input),
+                    Some(_) => proc.stdin().end(),
+                    None => {}
+                }
+            }
+            saved
+        });
     }
 
     fn consume(self: &Rc<Self>, which: OutputStream, chunk: &Bytes) {
@@ -675,6 +700,15 @@ impl BoxAttempt {
             self.on_abandoned();
             self.finish_lost().await;
             return Ok(false);
+        }
+        let unsent = info.running && self.input.borrow().is_none() && self.state.borrow().input_sent == Some(false);
+        if unsent {
+            if self.state.borrow().kind == SandboxKind::Code {
+                // Its input went with the daemon run that started it, and it would wait for it until its deadline.
+                self.abandon().await;
+                return Ok(false);
+            }
+            self.input.replace(Some(String::new()));
         }
         let start = self.offset.get().max(info.buffer_start);
         let proc = connection.attach(&proc_id, start)?;
@@ -995,6 +1029,7 @@ impl BoxRunner {
             stderr_produced: 0,
             stdout_capped: false,
             stderr_capped: false,
+            input_sent: Some(false),
             abandoned: false,
         };
         let [stdout_size, stderr_size] = ["stdout.log", "stderr.log"].map(|name| {

@@ -461,6 +461,34 @@ async fn a_block_whose_start_then_whose_reattach_loses_the_link_unconfirmed_is_f
     assert_eq!(exit.result, Some(SandboxResult::Ok { value: "done".into() }));
 }
 
+/// "a code block whose input was not sent before the restart is killed and ends as interrupted"
+#[rt::test]
+async fn a_code_block_whose_input_was_not_sent_before_the_restart_ends_as_interrupted() {
+    let dirs = Dirs::new().await;
+    let connection = fake_agent_connection(FakeAgentConnectionOptions::default());
+    let boxes = dirs.boxes(connection.clone());
+    let first_alive = Rc::new(Cell::new(true));
+    let first_hub = Rc::new(FirstHub { hub: boxes.hub.clone(), alive: first_alive.clone() });
+    let first = create_box_aware_sandbox_runner(Rc::new(HostRunner::default()), BoxSandboxDeps::new(boxes.registry.clone(), first_hub));
+    connection.withhold_opens(1);
+    let started = connection.next_exec(|spec| spec.detach.is_some());
+    let request = dirs.request(SandboxKind::Code, "export default 1").await;
+    let spawning = rt::spawn(async move { first.spawn(request).await });
+    started.await;
+    connection.drop_link();
+    let handle = spawning.await.unwrap();
+
+    // The daemon restarts with the process waiting for its input.
+    first_alive.set(false);
+    let second = create_box_aware_sandbox_runner(Rc::new(HostRunner::default()), BoxSandboxDeps::new(boxes.registry.clone(), boxes.hub.clone()));
+    let waiting = rt::spawn(async move { second.wait(&handle, wait_default()).await });
+    let released = connection.next_call("proc.release");
+    connection.restore_link();
+    assert_eq!(waiting.await.unwrap().interrupted, Some(true));
+    released.await;
+    assert_eq!(connection.detached_procs().len(), 0, "killed and released in the box");
+}
+
 /// "an attempt whose end cannot be written down still ends, with its result"
 #[rt::test]
 async fn an_attempt_whose_end_cannot_be_written_down_still_ends_with_its_result() {
