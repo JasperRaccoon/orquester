@@ -30,22 +30,12 @@ import {
   type WorkflowTriggerPayload
 } from "@orquester/api";
 
-import { byNewest, formatDuration, parseTime, runElapsedMs, runStatusLabel, type RunTone } from "./format";
+import { byNewest, DAYS, formatDuration, MONTHS, pad, parseTime, runElapsedMs, runStatusLabel, startOfDay, type RunTone } from "./format";
 import { displayOutline } from "./outline-display";
 
 // ---------------------------------------------------------------------------
 // Time
 // ---------------------------------------------------------------------------
-
-const pad = (value: number): string => String(value).padStart(2, "0");
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function startOfDay(time: number): number {
-  const date = new Date(time);
-  date.setHours(0, 0, 0, 0);
-  return date.getTime();
-}
 
 /**
  * A moment in the viewer's local time, as short as it can be said relative to

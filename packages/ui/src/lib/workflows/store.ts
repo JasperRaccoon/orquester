@@ -56,6 +56,7 @@ import {
 import { isGateWaiting, isGateWaitingForPerson, isTriggerType, workflowSummaryErrors } from "@orquester/api";
 
 import { errorStatus } from "../error-text";
+import { savedPromptErrorText as errorText } from "../saved-prompts/errors";
 import { byNewest, runTime } from "./format";
 import { resetGateFocus } from "./gate-focus";
 import { cancelledWithRun, mergeGate, sanitizeDecideAnswer, sanitizeGateList, type GatesByRun } from "./gates";
@@ -243,16 +244,6 @@ let enabledSeq = 0;
 const enabledTokens = new Map<string, number>();
 
 const getState = workflowsStore.getState;
-
-export function errorText(error: unknown, fallback = "Something went wrong."): string {
-  if (typeof error === "object" && error !== null) {
-    const server = (error as { serverMessage?: unknown }).serverMessage;
-    if (typeof server === "string" && server.trim().length > 0) return server.trim();
-    const message = (error as { message?: unknown }).message;
-    if (typeof message === "string" && message.trim().length > 0) return message.trim();
-  }
-  return fallback;
-}
 
 export function errorCode(error: unknown): string | null {
   if (typeof error !== "object" || error === null) return null;

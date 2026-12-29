@@ -41,9 +41,10 @@ import {
 } from "@orquester/api";
 
 import { errorStatus } from "../error-text";
+import { savedPromptErrorText as errorText } from "../saved-prompts/errors";
 import { SnapshotHistory } from "./history";
 import { sanitizeWorkflowRecord } from "./sanitize";
-import { errorCode, errorText, workflowsStore } from "./store";
+import { errorCode, workflowsStore } from "./store";
 import { isRecord } from "../json-record";
 import { randomId } from "../random-id";
 

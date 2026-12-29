@@ -14,7 +14,7 @@ import { isValidTimeZone, type Workflow, type WorkflowProject, type WorkflowSett
 import { useMediaQuery } from "../../hooks/use-media-query";
 import { cn } from "../../lib/cn";
 import type { WorkflowEditor } from "../../lib/workflows/editor-store";
-import { browserTimeZone } from "../../lib/workflows/templates";
+import { localTimeZone } from "../../lib/usage-history-format";
 import { useAppStore } from "../../store/app";
 import { WorkspaceRepoPicker } from "./RepoPicker";
 import { DialogHeader } from "../right-rail/workflows/dialog-parts";
@@ -38,7 +38,7 @@ export function timeZones(): string[] {
 /** The chosen zone, and under it, once asked for, every other one: a list of four hundred is not a setting to scroll past. */
 const TimeZonePicker: React.FC<{ value: string; onChange: (zone: string) => void }> = ({ value, onChange }) => {
   const [open, setOpen] = useState(false);
-  const local = browserTimeZone();
+  const local = localTimeZone();
   return (
     <div className="space-y-1.5">
       <button
@@ -68,7 +68,7 @@ const TimeZonePicker: React.FC<{ value: string; onChange: (zone: string) => void
 const TimeZoneList: React.FC<{ value: string; onChange: (zone: string) => void }> = ({ value, onChange }) => {
   const [query, setQuery] = useState("");
   const zones = useMemo(timeZones, []);
-  const local = browserTimeZone();
+  const local = localTimeZone();
   const listRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     // Open on the chosen zone, not on "Africa/Abidjan".

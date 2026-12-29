@@ -10,6 +10,7 @@
 
 import { buildTemplate, type CreateWorkflowRequest, type WorkflowProject, type WorkflowTemplateId } from "@orquester/api";
 
+import { localTimeZone } from "../usage-history-format";
 import { withLiveChainModels } from "./chain-models";
 
 export type { WorkflowTemplateId };
@@ -39,15 +40,6 @@ export const WORKFLOW_TEMPLATES: readonly WorkflowTemplateInfo[] = [
   }
 ];
 
-/** The zone this browser is in (a new workflow's schedules default to it). */
-export function browserTimeZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
-  }
-}
-
 /**
  * A blank workflow: its name, its project, one manual trigger the daemon names
  * and places, and this browser's time zone (a schedule added later reads in it).
@@ -55,7 +47,7 @@ export function browserTimeZone(): string {
 export function blankWorkflowRequest(
   name: string,
   project: WorkflowProject,
-  timezone: string = browserTimeZone()
+  timezone: string = localTimeZone()
 ): CreateWorkflowRequest {
   return {
     name: name.trim() || "Untitled workflow",
@@ -76,7 +68,7 @@ export function blankWorkflowRequest(
 export function createFromTemplate(
   id: WorkflowTemplateId,
   project: WorkflowProject,
-  timezone: string = browserTimeZone()
+  timezone: string = localTimeZone()
 ): CreateWorkflowRequest {
   const projectPath = project.kind === "existing" ? project.projectPath : "";
   const request = withLiveChainModels(buildTemplate(id, { projectPath, timezone }));
