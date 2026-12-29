@@ -169,8 +169,7 @@ async fn starts_host_emulators_in_the_desktop_session() {
     let desktop = windows_link(|_| Ok("#< CLIXML\r\n{\"pid\":4242}\r\n".into()), &[BoxAgentCapability::DesktopSession]);
     let pid = desktop.executor().spawn_detached(&emulator(), &args, options.clone()).await.unwrap();
     assert_eq!(pid, 4242);
-    let execs = desktop.execs.borrow();
-    let exec = &execs[0];
+    let exec = desktop.execs.borrow()[0].clone();
     assert_eq!(exec.command, "powershell.exe");
     assert_eq!(exec.session, Some(BoxExecSession::Desktop));
     let sent = exec.env.as_ref().unwrap();
@@ -178,7 +177,7 @@ async fn starts_host_emulators_in_the_desktop_session() {
     assert_eq!(sent["ORQ_LOG"], r"C:\Users\user\.orquester\devices\logs\emulator-5586.log");
     assert!(rt::re!(r"^-read-only -avd orq-pixel-9 .* -gpu host -port 5586 ").test(&sent["ORQ_ARGS"]), "{}", sent["ORQ_ARGS"]);
     // The script is constant text: no value is spliced into it.
-    let script = script_of(exec);
+    let script = script_of(&exec);
     assert!(!script.contains("orq-pixel-9") && !script.contains("emulator-5586"));
 
     let service = windows_link(|_| Ok(r#"{"pid":77}"#.into()), &[]);
