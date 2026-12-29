@@ -19,11 +19,12 @@
 //! So a page of consecutive turns is one contiguous read, and consecutive pages meet. One exception makes neighbours OVERLAP: an event that
 //! names an earlier turn after the next one began, a slow turn-end capture, say, still extends that turn's range, so its page holds its own
 //! diff card (the reader dedupes by item id). A `thread.reverted` closes every range: the surviving turns keep the bytes they had before
-//! the first removed turn's first line, a range a late event stretched over the removed turns is clipped there (`clip_at_cut`), and are
+//! the next removed turn's first line, a range a late event stretched over the removed turns is clipped there (`clip_at_cut`), and are
 //! sealed: nothing, not even a late event naming them, extends a range across a revert, because folding a slice that holds the revert
 //! re-applies it against the slice's own, shorter turn list. The reverted turns' bytes and the revert itself belong to nobody, and nothing
-//! grows until the next turn starts. Their rows are truncated from the first removed turn's first line on, but the user messages, which a
-//! revert judges by the fold's own rule instead (`drop_reverted_user_messages`), so the prompt list drops what the timeline drops.
+//! grows until the next turn starts. Their rows are truncated from the first removed turn's first line on, a surviving turn's own range
+//! excepted (`truncated_ranges`), but the user messages, which a revert judges by the fold's own rule instead
+//! (`drop_reverted_user_messages`), so the prompt list drops what the timeline drops.
 //!
 //! Messages are indexed when they finish (`streaming: false`), with the fold's own text rule; activities on every write (last write wins,
 //! like `read_item`), and a compaction marker of the conversation itself also leaves a `markers` row, its kind the marker's phase, by the
@@ -76,8 +77,8 @@ const MAX_OPEN_STREAMS: usize = 256;
 /// moments; a background task naming its launching turn for an hour must not turn that turn's page into a read of everything since.
 const MAX_LATE_REFERENCE_BYTES: i64 = 2 * 1024 * 1024;
 /// Threads whose turn fold stays in memory. The index grows with the log ON DISK: a quiet thread beyond this is dropped,
-/// least recently used first, and reloaded from its rows on its next batch. A thread with something in flight that exists nowhere else (a
-/// message mid-stream, a turn not started yet) is never dropped by count (`is_quiescent`).
+/// least recently used first, and reloaded from its rows on its next batch. A thread holding something not persisted (a message mid-stream,
+/// the open turn's `last_reference` while the next turn is pending) is never dropped by count (`is_quiescent`).
 const MAX_RESIDENT_THREADS: usize = 16;
 
 #[derive(Clone, Copy)]
@@ -322,19 +323,19 @@ impl Statements {
             insert_marker: db.prepare("INSERT OR REPLACE INTO markers (thread_id, seq, kind) VALUES (?, ?, ?)")?,
             delete_marker_at: db.prepare("DELETE FROM markers WHERE thread_id = ? AND seq = ?")?,
 
-            // A revert: everything at or after the first removed turn's first line, but a user message, which the fold's own rule decides by
+            // A revert: one range of the lines it takes back (`truncated_ranges`), but a user message, which the fold's own rule decides by
             // turn and claim (`drop_reverted_user_messages`), never by position.
             truncate_message_fts: db.prepare(
                 "DELETE FROM messages_fts WHERE rowid IN
-                   (SELECT rowid FROM message_docs WHERE thread_id = ? AND seq >= ? AND role <> 'user')",
+                   (SELECT rowid FROM message_docs WHERE thread_id = ? AND seq >= ? AND seq < ? AND role <> 'user')",
             )?,
-            truncate_message_docs: db.prepare("DELETE FROM message_docs WHERE thread_id = ? AND seq >= ? AND role <> 'user'")?,
+            truncate_message_docs: db.prepare("DELETE FROM message_docs WHERE thread_id = ? AND seq >= ? AND seq < ? AND role <> 'user'")?,
             truncate_activity_fts: db.prepare(
                 "DELETE FROM activities_fts WHERE rowid IN
-                   (SELECT rowid FROM items WHERE thread_id = ? AND seq >= ?)",
+                   (SELECT rowid FROM items WHERE thread_id = ? AND seq >= ? AND seq < ?)",
             )?,
-            truncate_items: db.prepare("DELETE FROM items WHERE thread_id = ? AND seq >= ?")?,
-            truncate_markers: db.prepare("DELETE FROM markers WHERE thread_id = ? AND seq >= ?")?,
+            truncate_items: db.prepare("DELETE FROM items WHERE thread_id = ? AND seq >= ? AND seq < ?")?,
+            truncate_markers: db.prepare("DELETE FROM markers WHERE thread_id = ? AND seq >= ? AND seq < ?")?,
 
             // The whole thread.
             drop_message_fts: db.prepare("DELETE FROM messages_fts WHERE rowid IN (SELECT rowid FROM message_docs WHERE thread_id = ?)")?,
@@ -585,25 +586,23 @@ impl ThreadIndexer {
     }
 
     /// By turn ORDER: the turn fold keeps the first `turn_count` started turns, and every row from the first removed turn's first line
-    /// on goes (its turn rows, its text, its item positions, its markers), and so does every surviving turn's range past that line
-    /// (`clip_at_cut`). User messages alone are decided the fold's way instead, by turn and by claim (`drop_reverted_user_messages`):
+    /// on goes (its turn rows, its text, its item positions, its markers), except inside a surviving turn's own range, which can lie past
+    /// it: a resumed thread's first live turn is numbered before the replayed history and written after it. A surviving range loses what it
+    /// holds of the next removed turn (`clip_at_cut`). User messages alone are decided the fold's way instead, by turn and by claim (`drop_reverted_user_messages`):
     /// position is not what the fold goes by, and a prompt can sit before the cut (an idle `/goal` no turn claims, a resumed thread's first
     /// live prompt, whose turn's range `open_turn` began after the replay) while the fold drops it.
     fn apply_revert(&self, memory: &mut ThreadMemory, prev: &[Turn], next: &Rc<Vec<Turn>>, here: Position, end: i64, turn_count: i64) -> Result<()> {
         let kept: HashSet<&str> = started_turns(next).iter().map(|turn| turn.turn_id).collect();
         let mut removed: Vec<&str> = Vec::new();
-        // The first removed turn's first line: its seq, and where it starts.
-        let mut cut: Option<Position> = None;
+        // Each removed turn's first line: its seq, and where it starts.
+        let mut cuts: Vec<Position> = Vec::new();
         for (index, turn) in started_rows(prev) {
             if kept.contains(turn.turn_id) {
                 continue;
             }
             removed.push(turn.turn_id);
-            let Some(row) = memory.rows.get(index) else {
-                continue;
-            };
-            if cut.is_none_or(|cut| row.span.first_seq < cut.seq) {
-                cut = Some(Position {
+            if let Some(row) = memory.rows.get(index) {
+                cuts.push(Position {
                     seq: row.span.first_seq,
                     byte_offset: row.span.first_byte,
                 });
@@ -627,9 +626,7 @@ impl ThreadIndexer {
         // the revert against a slice's own, shorter turn list.
         memory.set_open_turn(None);
         memory.revert_seq = here.seq;
-        if let Some(cut) = cut {
-            memory.clip_at_cut(cut);
-        }
+        memory.clip_at_cut(&cuts);
 
         for turn_id in removed {
             self.sql.delete_turn.run((&memory.thread_id, turn_id))?;
@@ -641,15 +638,17 @@ impl ThreadIndexer {
             turn_count,
         };
         self.drop_reverted_user_messages(memory, &kept, &claims)?;
-        if let Some(cut) = cut {
+        if !cuts.is_empty() {
             // A stream's doc row may be among the deleted; none runs across an idle-only revert anyway.
             memory.streams.clear();
             let thread_id = memory.thread_id.as_str();
-            self.sql.truncate_message_fts.run((thread_id, cut.seq))?;
-            self.sql.truncate_message_docs.run((thread_id, cut.seq))?;
-            self.sql.truncate_activity_fts.run((thread_id, cut.seq))?;
-            self.sql.truncate_items.run((thread_id, cut.seq))?;
-            self.sql.truncate_markers.run((thread_id, cut.seq))?;
+            for (from, to) in memory.truncated_ranges(&cuts) {
+                self.sql.truncate_message_fts.run((thread_id, from, to))?;
+                self.sql.truncate_message_docs.run((thread_id, from, to))?;
+                self.sql.truncate_activity_fts.run((thread_id, from, to))?;
+                self.sql.truncate_items.run((thread_id, from, to))?;
+                self.sql.truncate_markers.run((thread_id, from, to))?;
+            }
         }
         Ok(())
     }
@@ -681,11 +680,7 @@ impl ThreadIndexer {
             let mut fallback: Vec<&UserMessageRow> = messages
                 .iter()
                 .filter(|message| {
-                    !retained.contains(&message.doc)
-                        && match &message.turn_id {
-                            None => !claims.dropped.contains(message.message_id.as_str()),
-                            Some(turn_id) => retained_turn_ids.contains(turn_id.as_str()),
-                        }
+                    message.turn_id.is_none() && !retained.contains(&message.doc) && !claims.dropped.contains(message.message_id.as_str())
                 })
                 .collect();
             fallback.sort_by(|left, right| {
@@ -1086,7 +1081,8 @@ impl ThreadMemory {
         json::stringify(&state)
     }
 
-    /// False with in-flight state that exists nowhere but here: dropping it would lose it.
+    /// False when dropping it would lose something not persisted: streamed text, or, while a turn is pending, the open turn's
+    /// `last_reference`.
     fn is_quiescent(&self) -> bool {
         self.streams.is_empty() && !self.turns.iter().any(|turn| turn.turn_id.is_none() && turn.state == TurnState::Pending)
     }
@@ -1257,23 +1253,46 @@ impl ThreadMemory {
         self.set_open_turn(turn_id);
     }
 
-    /// A surviving turn's range ends where the first removed turn began. A late event naming a turn grows its range past the next turn's
-    /// start (`extend_referenced`: a turn-end capture, a first-load closer, every row of a call a background agent started in it and finished
-    /// later), so a turn a rewind keeps can reach into the turns it removes; history planning folds whatever lies in a turn's range
-    /// (`history_block_events` in `orchestrator.rs`), and "Load older" served the removed turns' rows again. Cut back to the line before the
-    /// cut, as the removed turn's start once cut it (`open_turn`). What goes with it lies past the cut like the rest this revert drops from
-    /// the index (its items, text and markers), and its late rows lose their positions with them; history planning folds out of the cut what
-    /// the fold keeps of it (`kept_out_of_gap` in `orchestrator.rs`: a late row by the turn it names, `referenced_turn_id`; a turnless row by
-    /// `reduce_reverted`'s own arms). The range is sealed from here on (`revert_seq`), so nothing grows it back.
-    fn clip_at_cut(&mut self, cut: Position) {
+    /// A surviving turn's range ends where the next removed turn began. A late event (`extend_referenced`) may have grown it into the removed
+    /// turns, and history planning folds whatever a range holds (`history_block_events` in `orchestrator.rs`). Its late rows lose their index
+    /// positions with the rest of the cut; `kept_out_of_gap` there folds them back. `revert_seq` seals the range from here on.
+    fn clip_at_cut(&mut self, cuts: &[Position]) {
         for (turn, row) in self.turns.iter().zip(&mut self.rows) {
-            if turn.turn_id.is_some() && row.span.first_seq < cut.seq && row.span.last_seq >= cut.seq {
-                row.span.last_seq = cut.seq - 1;
-                row.span.end_byte = cut.byte_offset;
+            let span = &mut row.span;
+            let next = cuts.iter().filter(|cut| cut.seq > span.first_seq).min_by_key(|cut| cut.seq);
+            if let Some(next) = next
+                && turn.turn_id.is_some()
+                && span.last_seq >= next.seq
+            {
+                span.last_seq = next.seq - 1;
+                span.end_byte = next.byte_offset;
                 row.dirty = true;
                 row.last_reference = None;
             }
         }
+    }
+
+    /// The seq ranges, `[from, to)`, a revert takes back: from the first removed turn's first line on, all but the surviving turns' ranges
+    /// (clipped already).
+    fn truncated_ranges(&self, cuts: &[Position]) -> Vec<(i64, i64)> {
+        let Some(mut from) = cuts.iter().map(|cut| cut.seq).min() else {
+            return Vec::new();
+        };
+        let mut ranges = Vec::new();
+        let started = self.turns.iter().zip(&self.rows).filter(|(turn, _)| turn.turn_id.is_some());
+        let mut spans: Vec<Span> = started.map(|(_, row)| row.span).collect();
+        spans.sort_by_key(|span| span.first_seq);
+        for span in spans {
+            if span.last_seq < from {
+                continue;
+            }
+            if span.first_seq > from {
+                ranges.push((from, span.first_seq));
+            }
+            from = span.last_seq + 1;
+        }
+        ranges.push((from, num::MAX_SAFE_INTEGER));
+        ranges
     }
 
     fn remember_prompt(&mut self, message: &MessageLine<'_>, here: Position) {

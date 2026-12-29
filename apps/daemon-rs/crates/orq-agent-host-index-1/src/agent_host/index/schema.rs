@@ -34,6 +34,9 @@
 //!   private use.
 use orq_api_agent_chat_13::api_pkg::agent_chat::CompactionMarkerState;
 
+/// 6: a revert keeps the rows of a surviving turn that lies past a removed one (`truncated_ranges` in `indexer.rs`): a resumed thread's
+/// first live turn is numbered before the replayed history and written after it. No statement changed; a version-5 file lacks those rows.
+///
 /// 5: the merge of two different 4s (2026-09-27), so neither build's version-4 file is this one's. (a) A revert clips every surviving
 /// turn's range at its cut, the first removed turn's first line (`clip_at_cut` in `indexer.rs`). A late event naming a turn stretches its
 /// range past the next turn's start (a turn-end capture, a first-load closer, every row of a call a background agent started there), and a
@@ -51,7 +54,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::CompactionMarkerState;
 ///
 /// 2: `threads.inflight`. Version 1 never shipped, but a file a dev build left behind must read as "another version", deleted and rebuilt,
 /// rather than as a file whose statements fail to prepare.
-pub const INDEX_SCHEMA_VERSION: i64 = 5;
+pub const INDEX_SCHEMA_VERSION: i64 = 6;
 
 /// The `meta` key that carries [`INDEX_SCHEMA_VERSION`].
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";

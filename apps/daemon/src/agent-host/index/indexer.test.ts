@@ -344,6 +344,12 @@ describe("thread index: observe", () => {
     await index.drain();
 
     assert.deepEqual(index.search({ q: "progress", limit: 5 }), []);
+    const position = index.itemPosition(log.threadId, "goal-progress:t1");
+    assert.deepEqual(
+      [position?.seq, position?.byteOffset],
+      [4, log.at(4).byteOffset],
+      "its latest write"
+    );
     const [set] = index.search({ q: "parser rewrite", limit: 5 });
     assert.equal(set!.id, "g-set", "only the row the timeline shows is searchable");
   });
@@ -394,6 +400,48 @@ describe("thread index: observe", () => {
     assert.equal(fourth.firstSeq, fourthStart);
     assert.ok(fourth.firstByte > log.at(revertSeq).byteOffset, "the revert is nobody's");
     assert.equal(fourth.endByte, log.size);
+  });
+
+  it("a revert keeps the rows of a resumed thread's live turn, written after the replayed turns it removes", async () => {
+    const log = new TestLog();
+    const command = (id: string, turnId: string) =>
+      activity(id, "tool.completed", { summary: `Ran ${id}`, turnId });
+    feed(
+      index,
+      log,
+      log.append(
+        created(), // 1
+        // Requested before the replay, so the fold numbers t1 first.
+        userMessage("u1", "live question"), // 2
+        turnStart("u1"), // 3
+        userMessage("hu1", "old question", "h1"), // 4
+        done("ha1", "h1", "replayed answer"), // 5
+        command("old", "h1"), // 6
+        replayedTurn("hu1", "h1", stampAt(7)), // 7
+        session("running", "t1"), // 8
+        done("a1", "t1", "live answer"), // 9
+        command("live", "t1"), // 10
+        session("ready", null, "t1"), // 11
+        userMessage("u2", "next question"), // 12
+        turnStart("u2"), // 13
+        session("running", "t2"), // 14
+        done("a2", "t2", "next answer"), // 15
+        command("late", "t1"), // 16 — stretches t1 over t2
+        session("ready", null, "t2"), // 17
+        reverted(1) // 18
+      )
+    );
+    await index.drain();
+
+    assert.deepEqual(index.search({ q: "answer", limit: 5 }).map((hit) => hit.id), ["a1"]);
+    assert.deepEqual(index.search({ q: "Ran", limit: 5 }).map((hit) => hit.id), ["live"]);
+    assert.equal(index.itemPosition(log.threadId, "live")?.seq, 10);
+    const kept = turn(index, log.threadId, 1);
+    assert.deepEqual(
+      [kept.turnId, kept.firstSeq, kept.lastSeq, kept.endByte],
+      ["t1", 8, 11, log.at(12).byteOffset],
+      "and its range ends where the next removed turn began"
+    );
   });
 
   it("thread.deleted removes every row of the thread", async () => {
@@ -715,10 +763,6 @@ describe("thread index: page ranges", () => {
 // ---------------------------------------------------------------------------
 
 describe("thread index: in-flight turns across a memory loss", () => {
-  function allTurns(target: ThreadIndex, threadId: string): IndexedTurn[] {
-    return target.turnsBefore(threadId, { before: null, limit: 1_000 });
-  }
-
   /** A host restart: the file stays, the memory goes. */
   function restart(): void {
     index.close();
@@ -851,7 +895,7 @@ describe("thread index: in-flight turns across a memory loss", () => {
     // `/revert` counts that way; appended after the history, every ordinal
     // would be off by one.
     assert.deepEqual(
-      allTurns(index, log.threadId).map((row) => row.turnId),
+      [1, 2, 3].map((ordinal) => turn(index, log.threadId, ordinal).turnId),
       ["t1", "h1", "h2"]
     );
   });
@@ -958,7 +1002,11 @@ describe("thread index: resident threads", () => {
   it("never drops a thread with a turn not started yet or a message mid-stream, however many pass", async () => {
     const waiting = new TestLog("waiting");
     const streaming = new TestLog("streaming");
-    feed(index, waiting, waiting.append(created(), userMessage("u1", "go"), turnStart("u1")));
+    feed(index, waiting, waiting.append(created(), ...liveTurn({ n: 1, prompt: "go", checkpoint: false })));
+    feed(index, waiting, waiting.append(userMessage("u2", "go on"), turnStart("u2")));
+    // Names turn 1 past turn 2's prompt, which only the memory remembers.
+    feed(index, waiting, waiting.append(checkpoint("t1", 1)));
+    const checkpointSeq = waiting.lastSeq;
     feed(index, streaming, streaming.append(created(), userMessage("u1", "go"), turnStart("u1"), session("running", "t1"), delta("a1", "a streamed ans", "t1")));
     for (let n = 0; n < 48; n++) {
       const log = new TestLog(`quiet-${n}`);
@@ -970,12 +1018,11 @@ describe("thread index: resident threads", () => {
     }
     await index.drain();
     feed(index, streaming, streaming.append(delta("a1", "wer", "t1"), done("a1", "t1")));
-    feed(index, waiting, waiting.append(session("running", "t1")));
+    feed(index, waiting, waiting.append(session("running", "t2")));
     await index.drain();
     assert.deepEqual(index.search({ q: "streamed answer", limit: 5 }).map((hit) => hit.id), ["a1"]);
-    const adopted = index.turnByOrdinal("waiting", 1);
-    assert.equal(adopted?.userMessageId, "u1");
-    assert.equal(adopted?.firstSeq, 2);
+    assert.equal(turn(index, "waiting", 1).lastSeq, checkpointSeq, "turn 1 keeps its late checkpoint");
+    assert.equal(turn(index, "waiting", 2).userMessageId, "u2");
   });
 });
 

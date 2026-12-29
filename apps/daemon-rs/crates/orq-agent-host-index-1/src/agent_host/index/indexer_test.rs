@@ -7,7 +7,7 @@ use super::super::testing::{
     ActivityInput, AppendedBatch, Draft, LiveTurnInput, TestLog, activity, checkpoint, compaction, created, deleted, delta, done, live_turn,
     replayed_turn, reverted, session, stamp_at, test_logger, turn_start, user_message,
 };
-use super::super::{IndexedTurn, ObserveInput, SearchInput, SpanningMessage, ThreadIndex, ThreadIndexOptions, TurnsBeforeInput, create_thread_index};
+use super::super::{IndexedTurn, ObserveInput, SearchInput, SpanningMessage, ThreadIndex, ThreadIndexOptions, create_thread_index};
 use super::*;
 use ::sqlite::Database;
 use orq_api_agent_chat_13::api_pkg::agent_chat::ThreadMessageRole::{self, Assistant, Reasoning};
@@ -434,6 +434,8 @@ async fn a_hidden_goal_progress_row_never_reaches_the_search() {
     f.drain().await;
 
     assert_eq!(f.search("progress", 5.0), []);
+    let position = f.index.item_position(&log.thread_id, "goal-progress:t1").map(|position| (position.seq, position.byte_offset));
+    assert_eq!(position, Some((4, log.at(4).byte_offset)), "its latest write");
     assert_eq!(f.found("parser rewrite", 5.0)[0], "g-set", "only the row the timeline shows is searchable");
 }
 
@@ -487,6 +489,47 @@ async fn a_revert_drops_the_removed_turns_and_closes_every_range() {
     assert_eq!(fourth.first_seq, fourth_start);
     assert!(fourth.first_byte > log.at(revert_seq).byte_offset, "the revert is nobody's");
     assert_eq!(fourth.end_byte, log.size());
+}
+
+/// a revert keeps the rows of a resumed thread's live turn, written after the replayed turns it removes
+#[rt::test]
+async fn a_revert_keeps_the_rows_of_a_resumed_threads_live_turn() {
+    let f = Fixture::new();
+    let log = TestLog::default();
+    let command = |id: &str, turn_id: &str| row(id, "tool.completed", &format!("Ran {id}"), Some(turn_id));
+    f.append(
+        &log,
+        [
+            created(), // 1
+            // Requested before the replay, so the fold numbers t1 first.
+            user_message("u1", "live question", None),                  // 2
+            turn_start("u1", None),                                     // 3
+            user_message("hu1", "old question", Some("h1")),            // 4
+            done("ha1", Some("h1"), "replayed answer", Assistant),      // 5
+            command("old", "h1"),                                       // 6
+            replayed_turn("hu1", "h1", &stamp_at(7)),                   // 7
+            session(Running, Some("t1"), None),                         // 8
+            done("a1", Some("t1"), "live answer", Assistant),           // 9
+            command("live", "t1"),                                      // 10
+            session(Ready, None, Some("t1")),                           // 11
+            user_message("u2", "next question", None),                  // 12
+            turn_start("u2", None),                                     // 13
+            session(Running, Some("t2"), None),                         // 14
+            done("a2", Some("t2"), "next answer", Assistant),           // 15
+            command("late", "t1"),                                      // 16: stretches t1 over t2
+            session(Ready, None, Some("t2")),                           // 17
+            reverted(1),                                                // 18
+        ],
+    );
+    f.drain().await;
+
+    assert_eq!(f.found("answer", 5.0), ["a1"]);
+    assert_eq!(f.found("Ran", 5.0), ["live"]);
+    assert_eq!(f.index.item_position(&log.thread_id, "live").map(|position| position.seq), Some(10));
+    let kept = f.turn(&log.thread_id, 1);
+    assert_eq!(kept.turn_id, "t1");
+    assert_eq!([kept.first_seq, kept.last_seq], [8, 11]);
+    assert_eq!(kept.end_byte, log.at(12).byte_offset, "and its range ends where the next removed turn began");
 }
 
 /// thread.deleted removes every row of the thread
@@ -927,12 +970,7 @@ async fn a_turn_requested_before_a_replayed_history_keeps_its_place() {
 
     // The fold numbers the adopted turn FIRST (it was requested first) and `/revert` counts that way; appended after the history, every
     // ordinal would be off by one.
-    let all = TurnsBeforeInput {
-        limit: 1_000,
-        ..TurnsBeforeInput::default()
-    };
-    let turns: Vec<String> = f.index.turns_before(&log.thread_id, all).into_iter().map(|turn| turn.turn_id).collect();
-    assert_eq!(turns, ["t1", "h1", "h2"]);
+    assert_eq!([1, 2, 3].map(|ordinal| f.turn(&log.thread_id, ordinal).turn_id), ["t1", "h1", "h2"]);
 }
 
 /// a turn that settled without ever starting is not kept, and moves no ordinal or range
@@ -1040,7 +1078,17 @@ async fn never_drops_a_thread_with_a_turn_not_started_yet_or_a_message_mid_strea
     let t1 = Some("t1");
     let waiting = TestLog::new("waiting");
     let streaming = TestLog::new("streaming");
-    f.append(&waiting, [created(), user_message("u1", "go", None), turn_start("u1", None)]);
+    let first = LiveTurnInput {
+        n: 1,
+        prompt: "go".to_owned(),
+        checkpoint: Some(false),
+        ..LiveTurnInput::default()
+    };
+    f.append(&waiting, created_and(live_turn(first)));
+    f.append(&waiting, [user_message("u2", "go on", None), turn_start("u2", None)]);
+    // Names turn 1 past turn 2's prompt, which only the memory remembers.
+    f.append(&waiting, [checkpoint("t1", 1)]);
+    let checkpoint_seq = waiting.last_seq();
     f.append(
         &streaming,
         [
@@ -1059,12 +1107,11 @@ async fn never_drops_a_thread_with_a_turn_not_started_yet_or_a_message_mid_strea
     }
     f.drain().await;
     f.append(&streaming, [delta("a1", "wer", t1, Assistant), done("a1", t1, "", Assistant)]);
-    f.append(&waiting, [session(Running, t1, None)]);
+    f.append(&waiting, [session(Running, Some("t2"), None)]);
     f.drain().await;
     assert_eq!(f.found("streamed answer", 5.0), ["a1"]);
-    let adopted = f.turn("waiting", 1);
-    assert_eq!(adopted.user_message_id.as_deref(), Some("u1"));
-    assert_eq!(adopted.first_seq, 2);
+    assert_eq!(f.turn("waiting", 1).last_seq, checkpoint_seq, "turn 1 keeps its late checkpoint");
+    assert_eq!(f.turn("waiting", 2).user_message_id.as_deref(), Some("u2"));
 }
 
 // thread index: text cap

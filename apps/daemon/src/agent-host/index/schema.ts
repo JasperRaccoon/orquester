@@ -55,6 +55,11 @@
 import type { CompactionMarkerState } from "@orquester/api/agent-chat";
 
 /**
+ * 6: a revert keeps the rows of a surviving turn that lies past a removed one
+ * (`truncatedRanges` in `indexer.ts`): a resumed thread's first live turn is
+ * numbered before the replayed history and written after it. No statement
+ * changed; a version-5 file lacks those rows.
+ *
  * 5: the merge of two different 4s (2026-09-27), so neither build's version-4
  * file is this one's. (a) A revert clips every surviving turn's range at its
  * cut — the first removed turn's first line (`clipAtCut` in `indexer.ts`). A
@@ -82,7 +87,7 @@ import type { CompactionMarkerState } from "@orquester/api/agent-chat";
  * behind must read as "another version" — deleted and rebuilt — rather than
  * as a file whose statements fail to prepare.
  */
-export const INDEX_SCHEMA_VERSION = 5;
+export const INDEX_SCHEMA_VERSION = 6;
 
 /** The `meta` key that carries {@link INDEX_SCHEMA_VERSION}. */
 export const SCHEMA_VERSION_KEY = "schema_version";

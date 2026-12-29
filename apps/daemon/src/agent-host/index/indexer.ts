@@ -26,15 +26,15 @@
  * earlier turn after the next one began — a slow turn-end capture, say —
  * still extends that turn's range, so its page holds its own diff card (the
  * reader dedupes by item id). A `thread.reverted` closes every range: the
- * surviving turns keep the bytes they had before the first removed turn's
+ * surviving turns keep the bytes they had before the next removed turn's
  * first line — a range a late event stretched over the removed turns is
  * clipped there (`clipAtCut`) — and are sealed: nothing, not even a late
  * event naming them, extends a range across a revert, because folding a
  * slice that holds the revert re-applies it against the slice's own, shorter
  * turn list. The reverted turns' bytes and the revert itself belong to
  * nobody, and nothing grows until the next turn starts. Their rows are
- * truncated from the first removed turn's first line on — but the user
- * messages, which a revert judges by the fold's own rule instead
+ * truncated from the first removed turn's first line on, a surviving turn's
+ * own range excepted (`truncatedRanges`) — but the user messages, which a revert judges by the fold's own rule instead
  * (`dropRevertedUserMessages`), so the prompt list drops what the timeline
  * drops.
  *
@@ -108,9 +108,10 @@ const MAX_LATE_REFERENCE_BYTES = 2 * 1024 * 1024;
 /**
  * Threads whose turn fold stays in memory. The index grows with the log ON
  * DISK: a quiet thread beyond this is dropped, least recently
- * used first, and reloaded from its rows on its next batch. A thread with
- * something in flight that exists nowhere else — a message mid-stream, a
- * turn not started yet — is never dropped by count (`isQuiescent`).
+ * used first, and reloaded from its rows on its next batch. A thread holding
+ * something not persisted — a message mid-stream, the open turn's
+ * `lastReference` while the next turn is pending — is never dropped by count
+ * (`isQuiescent`).
  */
 const MAX_RESIDENT_THREADS = 16;
 
@@ -314,22 +315,24 @@ export function createThreadIndexer(input: {
     ),
     deleteMarkerAt: db.prepare("DELETE FROM markers WHERE thread_id = ? AND seq = ?"),
 
-    // A revert: everything at or after the first removed turn's first line —
+    // A revert: one range of the lines it takes back (`truncatedRanges`) —
     // but a user message, which the fold's own rule decides by turn and claim
     // (`dropRevertedUserMessages`), never by position.
     truncateMessageFts: db.prepare(
       `DELETE FROM messages_fts WHERE rowid IN
-         (SELECT rowid FROM message_docs WHERE thread_id = ? AND seq >= ? AND role <> 'user')`
+         (SELECT rowid FROM message_docs WHERE thread_id = ? AND seq >= ? AND seq < ? AND role <> 'user')`
     ),
     truncateMessageDocs: db.prepare(
-      "DELETE FROM message_docs WHERE thread_id = ? AND seq >= ? AND role <> 'user'"
+      "DELETE FROM message_docs WHERE thread_id = ? AND seq >= ? AND seq < ? AND role <> 'user'"
     ),
     truncateActivityFts: db.prepare(
       `DELETE FROM activities_fts WHERE rowid IN
-         (SELECT rowid FROM items WHERE thread_id = ? AND seq >= ?)`
+         (SELECT rowid FROM items WHERE thread_id = ? AND seq >= ? AND seq < ?)`
     ),
-    truncateItems: db.prepare("DELETE FROM items WHERE thread_id = ? AND seq >= ?"),
-    truncateMarkers: db.prepare("DELETE FROM markers WHERE thread_id = ? AND seq >= ?"),
+    truncateItems: db.prepare("DELETE FROM items WHERE thread_id = ? AND seq >= ? AND seq < ?"),
+    truncateMarkers: db.prepare(
+      "DELETE FROM markers WHERE thread_id = ? AND seq >= ? AND seq < ?"
+    ),
 
     // The whole thread.
     dropMessageFts: db.prepare(
@@ -535,7 +538,10 @@ export function createThreadIndexer(input: {
     return JSON.stringify(state);
   }
 
-  /** In-flight state that exists nowhere but here: dropping it would lose it. */
+  /**
+   * False when dropping it would lose something not persisted: streamed text,
+   * or, while a turn is pending, the open turn's `lastReference`.
+   */
   function isQuiescent(memory: ThreadMemory): boolean {
     return (
       memory.streams.size === 0 &&
@@ -819,9 +825,11 @@ export function createThreadIndexer(input: {
   /**
    * By turn ORDER: the turn fold keeps the first `turnCount` started
    * turns, and every row from the first removed turn's first line on goes —
-   * its turn rows, its text, its item positions, its markers — and so does
-   * every surviving turn's range past that line (`clipAtCut`). User messages
-   * alone are decided the fold's way instead, by turn and by claim
+   * its turn rows, its text, its item positions, its markers — except inside
+   * a surviving turn's own range, which can lie past it: a resumed thread's
+   * first live turn is numbered before the replayed history and written after
+   * it. A surviving range loses what it holds of the next removed turn
+   * (`clipAtCut`). User messages alone are decided the fold's way instead, by turn and by claim
    * (`dropRevertedUserMessages`): position is not what the fold goes by, and
    * a prompt can sit before the cut — an idle `/goal` no turn claims, a
    * resumed thread's first live prompt, whose turn's range `openTurn` began
@@ -838,8 +846,8 @@ export function createThreadIndexer(input: {
     const kept = new Set(startedTurns(next).map((turn) => turn.turnId));
     const seen = new Set<string>();
     const removed: string[] = [];
-    // The first removed turn's first line: its seq, and where it starts.
-    let cut: Position | null = null;
+    // Each removed turn's first line: its seq, and where it starts.
+    const cuts: Position[] = [];
     for (let index = 0; index < prev.length; index += 1) {
       const turnId = prev[index]!.turnId;
       if (turnId === null || seen.has(turnId)) {
@@ -851,9 +859,7 @@ export function createThreadIndexer(input: {
       }
       removed.push(turnId);
       const span = memory.rows[index]!.span;
-      if (cut === null || span.firstSeq < cut.seq) {
-        cut = { seq: span.firstSeq, byteOffset: span.firstByte };
-      }
+      cuts.push({ seq: span.firstSeq, byteOffset: span.firstByte });
     }
     // The fold's claims (`reduceReverted`): only a STARTED turn's prompt is
     // judged — kept with a retained turn, dropped with a removed one.
@@ -874,9 +880,7 @@ export function createThreadIndexer(input: {
     // revert against a slice's own, shorter turn list.
     memory.openTurnId = null;
     memory.revertSeq = here.seq;
-    if (cut !== null) {
-      clipAtCut(memory, cut);
-    }
+    clipAtCut(memory, cuts);
 
     const threadId = memory.threadId;
     for (const turnId of removed) {
@@ -888,45 +892,71 @@ export function createThreadIndexer(input: {
       dropped: droppedPrompts,
       turnCount
     });
-    if (cut !== null) {
+    if (cuts.length > 0) {
       // A stream's doc row may be among the deleted; none runs across an
       // idle-only revert anyway.
       memory.streams.clear();
-      sql.truncateMessageFts.run(threadId, cut.seq);
-      sql.truncateMessageDocs.run(threadId, cut.seq);
-      sql.truncateActivityFts.run(threadId, cut.seq);
-      sql.truncateItems.run(threadId, cut.seq);
-      sql.truncateMarkers.run(threadId, cut.seq);
+      for (const { from, to } of truncatedRanges(memory, cuts)) {
+        sql.truncateMessageFts.run(threadId, from, to);
+        sql.truncateMessageDocs.run(threadId, from, to);
+        sql.truncateActivityFts.run(threadId, from, to);
+        sql.truncateItems.run(threadId, from, to);
+        sql.truncateMarkers.run(threadId, from, to);
+      }
     }
   }
 
   /**
-   * A surviving turn's range ends where the first removed turn began. A late
-   * event naming a turn grows its range past the next turn's start
-   * (`extendReferenced`) — a turn-end capture, a first-load closer, every row
-   * of a call a background agent started in it and finished later — so a
-   * turn a rewind keeps can reach into the turns it removes; history planning
-   * folds whatever lies in a turn's range (`historyBlockEvents` in
-   * `orchestrator.ts`), and "Load older" served the removed turns' rows again.
-   * Cut back to the line before the cut, as the removed turn's start once cut
-   * it (`openTurn`). What goes with it lies past the cut like the rest this
-   * revert drops from the index — its items, text and markers — and its late
-   * rows lose their positions with them; history planning folds out of the
-   * cut what the fold keeps of it (`keptOutOfGap` in `orchestrator.ts`: a
-   * late row by the turn it names, `referencedTurnId`; a turnless row by
-   * `reduceReverted`'s own arms). The range is sealed from here on
-   * (`revertSeq`), so nothing grows it back.
+   * The seq ranges, `[from, to)`, a revert takes back: from the first removed
+   * turn's first line on, all but the surviving turns' ranges (clipped already).
    */
-  function clipAtCut(memory: ThreadMemory, cut: Position): void {
+  function truncatedRanges(
+    memory: ThreadMemory,
+    cuts: readonly Position[]
+  ): Array<{ from: number; to: number }> {
+    const ranges: Array<{ from: number; to: number }> = [];
+    let from = Math.min(...cuts.map((cut) => cut.seq));
+    const spans = memory.rows
+      .filter((_row, index) => memory.turns[index]!.turnId !== null)
+      .map((row) => row.span)
+      .sort((left, right) => left.firstSeq - right.firstSeq);
+    for (const span of spans) {
+      if (span.lastSeq < from) {
+        continue;
+      }
+      if (span.firstSeq > from) {
+        ranges.push({ from, to: span.firstSeq });
+      }
+      from = span.lastSeq + 1;
+    }
+    ranges.push({ from, to: Number.MAX_SAFE_INTEGER });
+    return ranges;
+  }
+
+  /**
+   * A surviving turn's range ends where the next removed turn began. A late
+   * event (`extendReferenced`) may have grown it into the removed turns, and
+   * history planning folds whatever a range holds (`historyBlockEvents` in
+   * `orchestrator.ts`). Its late rows lose their index positions with the rest
+   * of the cut; `keptOutOfGap` there folds them back. `revertSeq` seals the
+   * range from here on.
+   */
+  function clipAtCut(memory: ThreadMemory, cuts: readonly Position[]): void {
     memory.turns.forEach((turn, index) => {
       const row = memory.rows[index];
       if (turn.turnId === null || row === undefined) {
         return;
       }
       const { span } = row;
-      if (span.firstSeq < cut.seq && span.lastSeq >= cut.seq) {
-        span.lastSeq = cut.seq - 1;
-        span.endByte = cut.byteOffset;
+      let next: Position | null = null;
+      for (const cut of cuts) {
+        if (cut.seq > span.firstSeq && (next === null || cut.seq < next.seq)) {
+          next = cut;
+        }
+      }
+      if (next !== null && span.lastSeq >= next.seq) {
+        span.lastSeq = next.seq - 1;
+        span.endByte = next.byteOffset;
         row.dirty = true;
         row.lastReference = null;
       }
@@ -975,10 +1005,9 @@ export function createThreadIndexer(input: {
       const fallback = messages
         .filter(
           (message) =>
+            message.turnId === null &&
             !retained.has(message.doc) &&
-            (message.turnId === null
-              ? !claims.dropped.has(message.messageId)
-              : retainedTurnIds.has(message.turnId))
+            !claims.dropped.has(message.messageId)
         )
         .sort(
           (left, right) =>
