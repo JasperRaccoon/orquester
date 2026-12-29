@@ -100,6 +100,7 @@ import {
   permissionRequestType,
   selectPermissionOptionId
 } from "./permissions.ts";
+import { asRecord, textArgument } from "./normalizer-state.ts";
 import { XAI_EMPTY_PLAN_MARKDOWN, XAI_EXIT_PLAN_FEEDBACK, type PlanPathHost } from "./plan.ts";
 import { GrokWakes, isParentSessionId, type CliPrompt } from "./prompt-queue.ts";
 import {
@@ -154,10 +155,8 @@ function parseGrokResumeCursor(value: unknown): GrokResumeCursor | null {
   if (record["schemaVersion"] !== GROK_RESUME_SCHEMA_VERSION) {
     return null;
   }
-  const sessionId = record["sessionId"];
-  return typeof sessionId === "string" && sessionId.trim().length > 0
-    ? { schemaVersion: GROK_RESUME_SCHEMA_VERSION, sessionId: sessionId.trim() }
-    : null;
+  const sessionId = textArgument(record, "sessionId");
+  return sessionId === undefined ? null : { schemaVersion: GROK_RESUME_SCHEMA_VERSION, sessionId };
 }
 
 interface GrokSessionOptions {
@@ -2336,11 +2335,7 @@ export class GrokSession {
 }
 
 function currentModelIdOf(modelState: unknown): string | undefined {
-  if (modelState === null || typeof modelState !== "object") {
-    return undefined;
-  }
-  const value = (modelState as Record<string, unknown>)["currentModelId"];
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+  return textArgument(asRecord(modelState), "currentModelId");
 }
 
 function currentEffortOf(modelState: unknown, modelId: string | undefined): string | undefined {
@@ -2359,12 +2354,7 @@ function currentEffortOf(modelState: unknown, modelId: string | undefined): stri
     if (model["modelId"] !== modelId) {
       continue;
     }
-    const meta = model["_meta"];
-    if (meta === null || typeof meta !== "object") {
-      return undefined;
-    }
-    const effort = (meta as Record<string, unknown>)["reasoningEffort"];
-    return typeof effort === "string" && effort.trim().length > 0 ? effort.trim() : undefined;
+    return textArgument(asRecord(model["_meta"]), "reasoningEffort");
   }
   return undefined;
 }

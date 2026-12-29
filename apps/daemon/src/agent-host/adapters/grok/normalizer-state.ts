@@ -221,6 +221,7 @@ export function ownedEvent(
   } as RuntimeEvent;
 }
 
+/** A string field, trimmed; `undefined` when it is absent, blank or no string. */
 export function textArgument(
   record: Record<string, unknown> | undefined,
   key: string

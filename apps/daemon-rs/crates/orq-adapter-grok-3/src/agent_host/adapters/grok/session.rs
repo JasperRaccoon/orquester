@@ -40,7 +40,7 @@ use orq_adapter_grok_2::agent_host::adapters::grok::normalize::{
     ACP_RAW_SOURCE, GrokNormalizer, GrokRequestOpened, GrokRequestResolved, GrokStopNotes, GrokTurnOutcome, GrokUserInputRequested, RidingTurn,
     XAI_RAW_SOURCE,
 };
-use orq_adapter_grok_2::agent_host::adapters::grok::normalizer_state::{GrokEventStamp, GrokNormalizerDeps};
+use orq_adapter_grok_2::agent_host::adapters::grok::normalizer_state::{GrokEventStamp, GrokNormalizerDeps, text_argument};
 use orq_adapter_grok_2::agent_host::adapters::grok::session_tools::{
     GrokSessionToolsLaunch, grok_session_mcp_servers, grok_session_meta, grok_session_tool_name,
 };
@@ -2290,21 +2290,16 @@ fn parse_grok_resume_cursor(value: Option<&Value>) -> Option<GrokResumeCursor> {
     if record.get("schemaVersion").and_then(Value::as_f64) != Some(GROK_RESUME_SCHEMA_VERSION as f64) {
         return None;
     }
-    trimmed(record.get("sessionId")).map(GrokResumeCursor::of)
-}
-
-/// A string with something in it, trimmed.
-fn trimmed(value: Option<&Value>) -> Option<&str> {
-    value.and_then(Value::as_str).map(str16::trim).filter(|text| !text.is_empty())
+    text_argument(Some(record), "sessionId").map(GrokResumeCursor::of)
 }
 
 fn current_model_id_of(model_state: Option<&Value>) -> Option<String> {
-    trimmed(model_state?.get("currentModelId")).map(str::to_owned)
+    text_argument(json::record(model_state), "currentModelId").map(str::to_owned)
 }
 
 fn current_effort_of(model_state: Option<&Value>, model_id: Option<&str>) -> Option<String> {
     let model_id = model_id?;
     let models = model_state?.get("availableModels")?.as_array()?;
     let model = models.iter().find(|model| model.get("modelId").and_then(Value::as_str) == Some(model_id))?;
-    trimmed(model.get("_meta")?.get("reasoningEffort")).map(str::to_owned)
+    text_argument(json::record(model.get("_meta")), "reasoningEffort").map(str::to_owned)
 }

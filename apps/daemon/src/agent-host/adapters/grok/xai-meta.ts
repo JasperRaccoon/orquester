@@ -9,14 +9,10 @@
  */
 
 import type { XaiToolMeta } from "./acp/_generated/xai.ts";
-import { asRecord as record } from "./normalizer-state.ts";
+import { asRecord as record, textArgument } from "./normalizer-state.ts";
 
 function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 }
 
 /**
@@ -36,8 +32,8 @@ export function xaiToolMeta(meta: unknown): XaiToolMeta | undefined {
   if (block === undefined) {
     return undefined;
   }
-  const name = nonEmptyString(block["name"]);
-  const kind = nonEmptyString(block["kind"]);
+  const name = textArgument(block, "name");
+  const kind = textArgument(block, "kind");
   if (name === undefined || kind === undefined) {
     return undefined;
   }
@@ -45,8 +41,8 @@ export function xaiToolMeta(meta: unknown): XaiToolMeta | undefined {
     version: finiteNumber(block["version"]) ?? 1,
     name,
     kind: kind as XaiToolMeta["kind"],
-    namespace: nonEmptyString(block["namespace"]) ?? "",
-    label: nonEmptyString(block["label"]) ?? name,
+    namespace: textArgument(block, "namespace") ?? "",
+    label: textArgument(block, "label") ?? name,
     read_only: block["read_only"] === true,
     ...(record(block["input"]) === undefined ? {} : { input: record(block["input"]) })
   };
@@ -60,7 +56,7 @@ export function isReplayFrame(meta: unknown): boolean {
 /** The turn a streamed frame belongs to, so two outstanding prompts don't mix. */
 export function promptIdOf(meta: unknown): string | undefined {
   const block = record(meta);
-  return nonEmptyString(block?.["promptId"]) ?? nonEmptyString(block?.["requestId"]);
+  return textArgument(block, "promptId") ?? textArgument(block, "requestId");
 }
 
 /**
@@ -84,7 +80,7 @@ export function contextTokensOf(meta: unknown): number | undefined {
  * two spawns of one thread (observation 26).
  */
 export function agentVersionOf(initializeMeta: unknown): string | undefined {
-  return nonEmptyString(record(initializeMeta)?.["agentVersion"]);
+  return textArgument(record(initializeMeta), "agentVersion");
 }
 
 /**
@@ -102,7 +98,7 @@ export function contextWindowFromModelState(modelState: unknown, modelId?: strin
   if (!Array.isArray(models)) {
     return undefined;
   }
-  const current = nonEmptyString(modelId) ?? nonEmptyString(state["currentModelId"]);
+  const current = modelId?.trim() || textArgument(state, "currentModelId");
   let fallback: number | undefined;
   for (const entry of models) {
     const model = record(entry);
@@ -113,7 +109,7 @@ export function contextWindowFromModelState(modelState: unknown, modelId?: strin
     if (total === undefined) {
       continue;
     }
-    if (nonEmptyString(model["modelId"]) === current) {
+    if (textArgument(model, "modelId") === current) {
       return total;
     }
     fallback ??= total;
