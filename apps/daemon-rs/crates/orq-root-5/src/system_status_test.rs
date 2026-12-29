@@ -456,7 +456,7 @@ fn resolve_socket_owners_picks_the_lowest_pid_sharing_a_socket() {
 
 fn options() -> SystemStatusOptions {
     SystemStatusOptions {
-        fs_root: process::cwd().expect("a cwd"),
+        fs_root: Rc::new(|| process::cwd().expect("a cwd")),
         // A socket no tmux server listens on: pane_pids()/server_pid() answer empty, so the tree roots at THIS test process and nothing live
         // is ever a target.
         tmux_socket: rt::path::join(&[&os::tmpdir(), &format!("orq-system-status-test-{}.sock", process::pid())]),
@@ -510,9 +510,20 @@ fn row(rows: &[SystemProcessInfo], pid: i64) -> Option<&SystemProcessInfo> {
 async fn resources_reports_an_unmeasurable_volume_as_unknown() {
     let dir = temp_dir("orq-no-such-dir-");
     let missing = dir.join("gone");
-    let service = SystemStatusService::new(SystemStatusOptions { fs_root: missing.clone(), ..options() });
+    let root = missing.clone();
+    let service = SystemStatusService::new(SystemStatusOptions { fs_root: Rc::new(move || root.clone()), ..options() });
     let disk = service.resources().await.workspaces_disk;
     assert_eq!(disk, SystemWorkspacesDisk { total_bytes: None, free_bytes: None, used_percent: None, path: missing });
+}
+
+/// "resources() measures the volume of a root moved after construction"
+#[rt::test]
+async fn resources_measures_the_volume_of_a_root_moved_after_construction() {
+    let root = Rc::new(RefCell::new("/old".to_owned()));
+    let current = root.clone();
+    let service = SystemStatusService::new(SystemStatusOptions { fs_root: Rc::new(move || current.borrow().clone()), ..options() });
+    *root.borrow_mut() = os::tmpdir();
+    assert_eq!(service.resources().await.workspaces_disk.path, os::tmpdir());
 }
 
 /// "verifyProcessIdentity rejects a pid whose parent changed under us"

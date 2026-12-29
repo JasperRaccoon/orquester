@@ -254,7 +254,7 @@ import { consoleWorkflowLogger, createWorkflowDaemon } from "./workflows/daemon-
 import { createInternalDaemonApi } from "./chat-client/index.ts";
 import { AgentAccountsService } from "./agent-accounts.ts";
 import { accountStillInUseError, releaseAccountForRemoval } from "./agent-account-removal.ts";
-import { AgentAccountError } from "./agent-account-paths.ts";
+import { AgentAccountError, CREDENTIAL_FILENAME } from "./agent-account-paths.ts";
 import { PushService, isValidPushEndpoint } from "./push";
 import { GitError, GitService, GitWatcher, passesGitEventFilter, workingDiffMaxBytes } from "./git";
 import { UsageService } from "./usage";
@@ -904,7 +904,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   await todos.load();
   const recentProjects = new RecentProjectsService(
     resolved.recentProjectsFile,
-    resolved.workspacesDir,
+    () => resolved.workspacesDir,
     console,
     // Same tolerant side-table read the workspace/project listings use, so a
     // recents row is behind the archive curtain exactly when the sidebar's is.
@@ -1250,7 +1250,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   await retireModelProxy({
     daemonDir: resolved.daemonDir,
     killServiceSession: tmuxAvailable() && tmuxVersionOk() ? (name) => tmux.killServiceSession(name) : undefined,
-    managedCredentialPath: (agent, id) => join(agentAccounts.homePath(agent, id), MANAGED_CRED_FILENAME[agent])
+    managedCredentialPath: (agent, id) => join(agentAccounts.homePath(agent, id), CREDENTIAL_FILENAME[agent])
   }).catch((error) => console.error("Model proxy retirement failed", error));
   await agentAccounts.init();
   // After reattach, so a tab still running under a deleted account keeps its
@@ -1690,8 +1690,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
         clock: realClock,
         settings: () => settings.get(),
         workDir: knowledgeWorkersDir(paths.baseDir),
-        ensureProfile: () => ensureKnowledgeIndexerProfile(sessionProfiles),
-        logger: console
+        ensureProfile: () => ensureKnowledgeIndexerProfile(sessionProfiles)
       });
       return new KnowledgeLinkingService({
         appdir: paths.baseDir,
@@ -1765,8 +1764,8 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     mountPoints: () => readMountPoints(),
     appdir: paths.baseDir,
     homeDir: resolved.vars.userhome,
-    workspacesDir: resolved.workspacesDir,
-    fsRoot: resolved.fsRoot,
+    workspacesDir: () => resolved.workspacesDir,
+    fsRoot: () => resolved.fsRoot,
     daemonCheckoutDir:
       daemonRepoRoot() ?? fileURLToPath(new URL("../../..", import.meta.url)),
     toolDirs: ["/opt/orquester-tools", ...(gduAtBoot ? [gduAtBoot] : [])],
@@ -2294,9 +2293,6 @@ export function buildAgentLaunchEnv(
   if (accountEnv?.accountId !== undefined) merged.accountId = accountEnv.accountId;
   return merged;
 }
-
-/** On-disk credential filename per managed agent. */
-const MANAGED_CRED_FILENAME = { claude: ".credentials.json", codex: "auth.json", grok: "auth.json" } as const;
 
 interface Services {
   /** The version and commit this daemon runs, read once at boot (build-info.ts). */
@@ -4478,7 +4474,7 @@ export function createServer(
   // behind a short cache (the Broadcaster exposes no client-count signal to gate
   // one on, and an always-on poller on a VPS is not worth the wakeups).
   const systemStatus = new SystemStatusService({
-    fsRoot: resolved.fsRoot,
+    fsRoot: () => resolved.fsRoot,
     tmuxSocket: resolved.tmuxSocket,
     listSessionIds: () => new Set(sessions.list().map((session) => session.id)),
     // The agent host is infrastructure, not a user process: refuse it the way

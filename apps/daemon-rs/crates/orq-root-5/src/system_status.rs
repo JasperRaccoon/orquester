@@ -71,8 +71,8 @@ pub struct ProtectedPid {
 /// What [`SystemStatusService::new`] takes. An optional supplier that fails yields nothing.
 #[derive(Clone)]
 pub struct SystemStatusOptions {
-    /// Volume to report disk usage for: the file-browser sandbox root.
-    pub fs_root: String,
+    /// Volume to report disk usage for: the file-browser sandbox root, read per request (a running daemon can move it).
+    pub fs_root: Rc<dyn Fn() -> String>,
     /// Socket of the dedicated tmux server that owns session panes.
     pub tmux_socket: String,
     /// Ids of the sessions the daemon currently tracks (labels tree nodes).
@@ -875,7 +875,7 @@ impl SystemStatusService {
     /// CPU, memory, disk and network. A volume that cannot be measured is `None`, never 0.
     pub async fn resources(&self) -> SystemResourcesResponse {
         if !SYSTEM_STATUS_SUPPORTED {
-            return unsupported_resources(&self.options.fs_root);
+            return unsupported_resources(&(self.options.fs_root)());
         }
         let now = now_ms();
         if let Some((at, value)) = &*self.resources_cache.borrow()
@@ -918,7 +918,8 @@ impl SystemStatusService {
     }
 
     async fn read_resources(&self) -> SystemResourcesResponse {
-        let (rates, mem_raw, disk) = futures::join!(self.read_host_rates(), read_text_file("/proc/meminfo"), fs::statfs(&self.options.fs_root));
+        let fs_root = (self.options.fs_root)();
+        let (rates, mem_raw, disk) = futures::join!(self.read_host_rates(), read_text_file("/proc/meminfo"), fs::statfs(&fs_root));
 
         let memory = mem_raw.and_then(|raw| parse_mem_info(&raw)).unwrap_or_default();
         // bavail (not bfree) is the space an unprivileged process can actually use: bfree includes the root-reserved blocks. A failed statfs
@@ -937,7 +938,7 @@ impl SystemStatusService {
                 total_bytes: disk.map(|(total, _)| total),
                 free_bytes: disk.map(|(_, free)| free),
                 used_percent: disk.map(|(total, free)| used_percent(total, free)),
-                path: self.options.fs_root.clone(),
+                path: fs_root,
             },
             network: Some(rates.network),
             disk_io: Some(rates.disk_io),

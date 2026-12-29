@@ -74,8 +74,14 @@ fn harness_with(supported: bool, remove_as_root: Option<RemoveAsRoot>) -> Harnes
         mount_points: Rc::new(move || mounts.clone()),
         appdir: appdir.clone(),
         home_dir: appdir.clone(),
-        workspaces_dir: workspaces.clone(),
-        fs_root: workspaces.clone(),
+        workspaces_dir: Rc::new({
+            let workspaces = workspaces.clone();
+            move || workspaces.clone()
+        }),
+        fs_root: Rc::new({
+            let workspaces = workspaces.clone();
+            move || workspaces.clone()
+        }),
         daemon_checkout_dir: join(&[&root, "opt/orquester"]),
         tool_dirs: Vec::new(),
         secret_paths: None,

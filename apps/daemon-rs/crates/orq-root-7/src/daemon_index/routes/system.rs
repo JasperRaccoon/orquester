@@ -124,9 +124,9 @@ fn register_status(ctx: &Rc<ServerContext>) {
             None => Ok(Vec::new()),
         }
     };
-    let sessions = ctx.services.sessions.clone();
+    let (sessions, resolved) = (ctx.services.sessions.clone(), ctx.resolved.clone());
     let status = SystemStatusService::new(SystemStatusOptions {
-        fs_root: ctx.resolved.fs_root(),
+        fs_root: Rc::new(move || resolved.fs_root()),
         tmux_socket: ctx.resolved.tmux_socket.clone(),
         list_session_ids: Rc::new(move || sessions.iter().flat_map(|sessions| sessions.list(None)).map(|session| session.id).collect()),
         // The agent host is infrastructure, not a user process: refused the way the tmux server is. Provider CHILDREN stay legal targets.

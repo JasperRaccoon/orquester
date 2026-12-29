@@ -84,8 +84,8 @@ const PROC_READ_CONCURRENCY = 24;
 const MAX_DEPTH = 64;
 
 export interface SystemStatusOptions {
-  /** Volume to report disk usage for — the file-browser sandbox root. */
-  fsRoot: string;
+  /** Volume to report disk usage for: the file-browser sandbox root, read per request (a running daemon can move it). */
+  fsRoot: () => string;
   /** Socket of the dedicated tmux server that owns session panes. */
   tmuxSocket: string;
   /** Ids of the sessions the daemon currently tracks (labels tree nodes). */
@@ -955,7 +955,7 @@ export class SystemStatusService {
 
   async resources(): Promise<SystemResourcesResponse> {
     if (!SYSTEM_STATUS_SUPPORTED) {
-      return unsupportedResources(this.options.fsRoot);
+      return unsupportedResources(this.options.fsRoot());
     }
     const now = Date.now();
     if (this.resourcesCache && now - this.resourcesCache.at < RESOURCES_CACHE_MS) {
@@ -1001,10 +1001,11 @@ export class SystemStatusService {
   }
 
   private async readResources(): Promise<SystemResourcesResponse> {
+    const fsRoot = this.options.fsRoot();
     const [rates, memRaw, disk] = await Promise.all([
       this.readHostRates(),
       readTextFile("/proc/meminfo"),
-      statfs(this.options.fsRoot).catch(() => null)
+      statfs(fsRoot).catch(() => null)
     ]);
 
     const memory = (memRaw ? parseMemInfo(memRaw) : null) ?? { totalBytes: 0, availableBytes: 0 };
@@ -1027,7 +1028,7 @@ export class SystemStatusService {
         totalBytes: diskTotal,
         freeBytes: diskFree,
         usedPercent: diskTotal === null || diskFree === null ? null : usedPercent(diskTotal, diskFree),
-        path: this.options.fsRoot
+        path: fsRoot
       },
       network: rates.network,
       diskIo: rates.diskIo,

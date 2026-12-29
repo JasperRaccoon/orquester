@@ -82,22 +82,27 @@ pub struct RecentProjectsService {
     archived_workspaces: RefCell<IndexSet<String>>,
     pub lifecycle: RecentProjectsLifecycle,
     index_path: String,
-    /// Root the `<workspace>/<project>` shape of an entry's path is measured from.
-    workspaces_dir: String,
+    /// Root the `<workspace>/<project>` shape of an entry's path is measured from; read per mark, for a running daemon can move it.
+    workspaces_dir: Rc<dyn Fn() -> String>,
     logger: Rc<dyn Logger>,
     read_workspaces_meta: Option<ReadWorkspacesMeta>,
 }
 
 impl RecentProjectsService {
     /// `logger`: `console` when `None`. Without `read_workspaces_meta` nothing is ever reported archived.
-    pub fn new(index_path: &str, workspaces_dir: &str, logger: Option<Rc<dyn Logger>>, read_workspaces_meta: Option<ReadWorkspacesMeta>) -> Self {
+    pub fn new(
+        index_path: &str,
+        workspaces_dir: Rc<dyn Fn() -> String>,
+        logger: Option<Rc<dyn Logger>>,
+        read_workspaces_meta: Option<ReadWorkspacesMeta>,
+    ) -> Self {
         Self {
             entries: RefCell::default(),
             archived: RefCell::default(),
             archived_workspaces: RefCell::default(),
             lifecycle: RecentProjectsLifecycle::default(),
             index_path: index_path.to_owned(),
-            workspaces_dir: workspaces_dir.to_owned(),
+            workspaces_dir,
             logger: logger.unwrap_or_else(console),
             read_workspaces_meta,
         }
@@ -196,7 +201,7 @@ impl RecentProjectsService {
     /// "nothing to record", never an error. The path is normalized (but not realpath'd) so it stays comparable to
     /// `ProjectSummary.path`, and so a trailing slash can't create a duplicate entry.
     pub async fn mark_interacted(&self, raw_path: &str) -> Option<RecentProjectSummary> {
-        let described = describe_project_path(&self.workspaces_dir, raw_path)?;
+        let described = describe_project_path(&(self.workspaces_dir)(), raw_path)?;
         let path = resolve(&[raw_path]);
         // Only real directories get in: `list()` prunes what disappears, so an
         // entry for a path that never existed (a typo'd client POST) would

@@ -33,8 +33,9 @@ export interface StorageGuardConfig {
   appdir: string;
   /** The service user's home (on a deployed host the same dir as the appdir). */
   homeDir: string;
-  workspacesDir: string;
-  fsRoot: string;
+  /** Read per evaluation, like `fsRoot`: a running daemon can move both. */
+  workspacesDir: () => string;
+  fsRoot: () => string;
   /** Repo root of the running daemon. */
   daemonCheckoutDir: string;
   /** Host tool install dirs (e.g. /opt/orquester-tools, the resolved gdu binary's dir). */
@@ -94,10 +95,28 @@ interface Rule {
 /** Mount-point list freshness for `actionsFor` (the tree annotates hundreds of nodes per response). */
 const MOUNTS_TTL_MS = 5_000;
 
+/** The guard of a host. Its paths are canonicalised once per pair of roots. */
 export function createStorageGuard(config: StorageGuardConfig): StorageGuard {
+  let built: { workspacesDir: string; fsRoot: string; guard: StorageGuard } | null = null;
+  const current = (): StorageGuard => {
+    const workspacesDir = config.workspacesDir();
+    const fsRoot = config.fsRoot();
+    if (built?.workspacesDir !== workspacesDir || built.fsRoot !== fsRoot) {
+      built = { workspacesDir, fsRoot, guard: guardOf(config, workspacesDir, fsRoot) };
+    }
+    return built.guard;
+  };
+  return {
+    actionsFor: (path) => current().actionsFor(path),
+    projectFor: (path) => current().projectFor(path),
+    check: (action, rawPath) => current().check(action, rawPath)
+  };
+}
+
+function guardOf(config: StorageGuardConfig, workspacesRoot: string, browserRoot: string): StorageGuard {
   const rootDir = canonical(config.rootDir);
-  const workspacesDir = canonical(config.workspacesDir);
-  const fsRoot = canonical(config.fsRoot);
+  const workspacesDir = canonical(workspacesRoot);
+  const fsRoot = canonical(browserRoot);
   const homes = unique([canonical(config.appdir), canonical(config.homeDir)]);
   // Inside the home, only these trees are downloadable (the workspaces, and the
   // file browser's root when the home holds it: the Files tab serves it anyway).
@@ -117,8 +136,8 @@ export function createStorageGuard(config: StorageGuardConfig): StorageGuard {
   add(protectedRules, daemonConfigDir(config.appdir), "subtree", "Orquester's daemon state");
   add(protectedRules, appConfigDir(config.appdir), "subtree", "Orquester's client config");
   add(protectedRules, config.daemonCheckoutDir, "subtree", "the running Orquester daemon's checkout");
-  add(protectedRules, config.workspacesDir, "exact", "the workspaces root");
-  add(protectedRules, config.fsRoot, "exact", "the file browser's root");
+  add(protectedRules, workspacesRoot, "exact", "the workspaces root");
+  add(protectedRules, browserRoot, "exact", "the file browser's root");
   for (const dir of config.toolDirs) add(protectedRules, dir, "subtree", "Orquester's host tools");
   for (const home of homes) {
     for (const name of HOME_PROTECTED) {

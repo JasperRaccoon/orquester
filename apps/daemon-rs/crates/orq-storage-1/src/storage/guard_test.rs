@@ -72,13 +72,19 @@ fn host() -> Host {
         mount_points: Rc::new(move || mounts.clone()),
         appdir: appdir.clone(),
         home_dir: appdir.clone(),
-        workspaces_dir: workspaces.clone(),
-        fs_root: workspaces.clone(),
+        workspaces_dir: at(&workspaces),
+        fs_root: at(&workspaces),
         daemon_checkout_dir: p("opt/orquester"),
         tool_dirs: vec![p("opt/orquester-tools/gdu")],
         secret_paths: Some(vec![p("etc/orquester")]),
     });
     Host { root, appdir, workspaces, guard, _dir: dir }
+}
+
+/// A root that stays `path`.
+fn at(path: &str) -> Rc<dyn Fn() -> String> {
+    let path = path.to_owned();
+    Rc::new(move || path.clone())
 }
 
 fn actions(guard: &Rc<dyn StorageGuard>, path: &str) -> StorageNodeActions {
@@ -183,8 +189,8 @@ fn download_refuses_the_kernel_trees_and_the_home_outside_the_workspaces() {
         mount_points: Rc::new(Vec::new),
         appdir: h.appdir.clone(),
         home_dir: h.appdir.clone(),
-        workspaces_dir: h.workspaces.clone(),
-        fs_root: h.appdir.clone(),
+        workspaces_dir: at(&h.workspaces),
+        fs_root: at(&h.appdir),
         daemon_checkout_dir: h.p("opt/orquester"),
         tool_dirs: Vec::new(),
         secret_paths: None,
@@ -202,8 +208,8 @@ async fn on_the_real_root_the_daemons_env_is_refused_for_every_action() {
         mount_points: Rc::new(|| vec![MountPoint { path: "/".to_owned(), read_only: false }]),
         appdir: h.appdir.clone(),
         home_dir: h.appdir.clone(),
-        workspaces_dir: h.workspaces.clone(),
-        fs_root: h.workspaces.clone(),
+        workspaces_dir: at(&h.workspaces),
+        fs_root: at(&h.workspaces),
         daemon_checkout_dir: h.p("opt/orquester"),
         tool_dirs: Vec::new(),
         secret_paths: None,
@@ -221,6 +227,31 @@ fn only_deletes_outside_the_workspaces_root_need_the_typed_name() {
     assert!(!actions(&h.guard, &h.workspace("acme/game")).confirm_delete);
     assert!(actions(&h.guard, &h.p("data/foo")).confirm_delete);
     assert!(actions(&h.guard, &h.app(".cache")).confirm_delete);
+}
+
+/// the guard follows roots moved while the daemon runs
+#[test]
+fn the_guard_follows_roots_moved_while_the_daemon_runs() {
+    let h = host();
+    let root = Rc::new(RefCell::new(h.workspaces.clone()));
+    let current = root.clone();
+    let live: Rc<dyn Fn() -> String> = Rc::new(move || current.borrow().clone());
+    let guard = create_storage_guard(StorageGuardConfig {
+        root_dir: h.root.clone(),
+        mount_points: Rc::new(Vec::new),
+        appdir: h.appdir.clone(),
+        home_dir: h.appdir.clone(),
+        workspaces_dir: live.clone(),
+        fs_root: live,
+        daemon_checkout_dir: h.p("opt/orquester"),
+        tool_dirs: Vec::new(),
+        secret_paths: None,
+    });
+    let moved = h.p("data/foo");
+    assert_eq!(actions(&guard, &moved).delete, None);
+    *root.borrow_mut() = moved.clone();
+    assert!(actions(&guard, &moved).delete.unwrap().contains("the workspaces root"));
+    assert!(!actions(&guard, &format!("{moved}/acme")).confirm_delete);
 }
 
 /// projectFor names the project a path is in

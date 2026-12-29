@@ -61,8 +61,8 @@ async function host(t: test.TestContext): Promise<Host> {
       ],
     appdir,
     homeDir: appdir,
-    workspacesDir: workspaces,
-    fsRoot: workspaces,
+    workspacesDir: () => workspaces,
+    fsRoot: () => workspaces,
     daemonCheckoutDir: p("opt", "orquester"),
     toolDirs: [p("opt", "orquester-tools", "gdu")],
     secretPaths: [p("etc", "orquester")]
@@ -160,8 +160,8 @@ test("download refuses the kernel trees and the home outside the workspaces, and
     mountPoints: () => [],
     appdir: h.appdir,
     homeDir: h.appdir,
-    workspacesDir: h.workspaces,
-    fsRoot: h.appdir,
+    workspacesDir: () => h.workspaces,
+    fsRoot: () => h.appdir,
     daemonCheckoutDir: h.p("opt", "orquester"),
     toolDirs: []
   });
@@ -176,8 +176,8 @@ test("on the real root, /proc/self/environ (the daemon's env) is refused for eve
     mountPoints: () => [{ path: "/", readOnly: false }],
     appdir: h.appdir,
     homeDir: h.appdir,
-    workspacesDir: h.workspaces,
-    fsRoot: h.workspaces,
+    workspacesDir: () => h.workspaces,
+    fsRoot: () => h.workspaces,
     daemonCheckoutDir: h.p("opt", "orquester"),
     toolDirs: []
   });
@@ -192,6 +192,26 @@ test("only deletes outside the workspaces root need the typed name", async (t) =
   assert.equal(h.guard.actionsFor(join(h.workspaces, "acme", "game")).confirmDelete, false);
   assert.equal(h.guard.actionsFor(h.p("data", "foo")).confirmDelete, true);
   assert.equal(h.guard.actionsFor(join(h.appdir, ".cache")).confirmDelete, true);
+});
+
+test("the guard follows roots moved while the daemon runs", async (t) => {
+  const h = await host(t);
+  let root = h.workspaces;
+  const guard = createStorageGuard({
+    rootDir: h.root,
+    mountPoints: () => [],
+    appdir: h.appdir,
+    homeDir: h.appdir,
+    workspacesDir: () => root,
+    fsRoot: () => root,
+    daemonCheckoutDir: h.p("opt", "orquester"),
+    toolDirs: []
+  });
+  const moved = h.p("data", "foo");
+  assert.equal(guard.actionsFor(moved).delete, null);
+  root = moved;
+  assert.match(guard.actionsFor(moved).delete ?? "", /the workspaces root/);
+  assert.equal(guard.actionsFor(join(moved, "acme")).confirmDelete, false);
 });
 
 test("projectFor names the project a path is in", async (t) => {

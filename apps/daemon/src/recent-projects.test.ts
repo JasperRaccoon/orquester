@@ -25,7 +25,7 @@ test("describeProjectPath accepts only <workspacesDir>/<workspace>/<project>", (
 
 test("markInteracted records only existing directories, one event each", async () => {
   const root = await scratch();
-  const service = new RecentProjectsService(join(root, "recent-projects.json"), root);
+  const service = new RecentProjectsService(join(root, "recent-projects.json"), () => root);
   await service.load();
   const changes: unknown[] = [];
   service.lifecycle.on("changed", (list) => changes.push(list));
@@ -48,10 +48,25 @@ test("markInteracted records only existing directories, one event each", async (
   await rm(root, { recursive: true, force: true });
 });
 
+test("markInteracted follows a workspaces directory moved while the daemon runs", async () => {
+  const root = await scratch();
+  let workspacesDir = join(root, "old");
+  const service = new RecentProjectsService(join(root, "recent-projects.json"), () => workspacesDir);
+  await service.load();
+  const project = join(root, "new", "acme", "site");
+  await mkdir(project, { recursive: true });
+
+  workspacesDir = join(root, "new");
+  await service.markInteracted(project);
+  assert.deepEqual((await service.list()).map((e) => e.path), [project]);
+
+  await rm(root, { recursive: true, force: true });
+});
+
 test("markInteracted upserts newest-first, counts, caps, and persists", async () => {
   const root = await scratch();
   const indexPath = join(root, "daemon", "recent-projects.json");
-  const service = new RecentProjectsService(indexPath, root);
+  const service = new RecentProjectsService(indexPath, () => root);
   await service.load();
 
   const projects: string[] = [];
@@ -83,7 +98,7 @@ test("markInteracted upserts newest-first, counts, caps, and persists", async ()
 
   // Everything survives a reload from disk. Ordering after a reload comes from
   // the (millisecond-resolution) timestamps, so compare the set, not the order.
-  const reloaded = new RecentProjectsService(indexPath, root);
+  const reloaded = new RecentProjectsService(indexPath, () => root);
   await reloaded.load();
   const after = await reloaded.list();
   assert.deepEqual(new Set(after.map((e) => e.path)), new Set(list.map((e) => e.path)));
@@ -95,7 +110,7 @@ test("markInteracted upserts newest-first, counts, caps, and persists", async ()
 test("list drops entries whose directory is gone, and persists the prune", async () => {
   const root = await scratch();
   const indexPath = join(root, "recent-projects.json");
-  const service = new RecentProjectsService(indexPath, root);
+  const service = new RecentProjectsService(indexPath, () => root);
   await service.load();
 
   const kept = join(root, "acme", "kept");
@@ -140,7 +155,7 @@ test("list joins the workspaces side-table for the archive curtain", async () =>
       { name: "old", createdAt: "2026-01-01T00:00:00.000Z", isArchived: true, archivedProjects: [] }
     ]
   };
-  const service = new RecentProjectsService(join(root, "recent-projects.json"), root, console, async () => meta);
+  const service = new RecentProjectsService(join(root, "recent-projects.json"), () => root, console, async () => meta);
   await service.load();
   for (const path of [plain, hidden, inArchivedWorkspace]) {
     await service.markInteracted(path);
@@ -173,7 +188,7 @@ test("markInteracted and snapshot re-read the curtain, not the set list() left b
   let meta = { version: 1 as const, workspaces: [] as Array<Record<string, unknown>> };
   const service = new RecentProjectsService(
     join(root, "recent-projects.json"),
-    root,
+    () => root,
     console,
     async () => meta as never
   );
@@ -216,7 +231,7 @@ test("an unreadable side-table keeps the previous curtain rather than un-hiding"
   const hidden = join(root, "acme", "hidden");
   await mkdir(hidden, { recursive: true });
   let fail = false;
-  const service = new RecentProjectsService(join(root, "recent-projects.json"), root, console, async () => {
+  const service = new RecentProjectsService(join(root, "recent-projects.json"), () => root, console, async () => {
     if (fail) {
       throw new Error("workspaces.json is unreadable");
     }
@@ -245,7 +260,7 @@ test("load survives a corrupt file and drops only the bad entries", async () => 
   await mkdir(good, { recursive: true });
 
   await writeFile(indexPath, "{ not json", "utf8");
-  const broken = new RecentProjectsService(indexPath, root, { warn: () => {} });
+  const broken = new RecentProjectsService(indexPath, () => root, { warn: () => {} });
   await broken.load();
   assert.deepEqual(await broken.list(), []);
   // A corrupt file must not be clobbered on read.
@@ -263,7 +278,7 @@ test("load survives a corrupt file and drops only the bad entries", async () => 
     }),
     "utf8"
   );
-  const partial = new RecentProjectsService(indexPath, root, { warn: () => {} });
+  const partial = new RecentProjectsService(indexPath, () => root, { warn: () => {} });
   await partial.load();
   const list = await partial.list();
   assert.deepEqual(list.map((e) => e.path), [good]);

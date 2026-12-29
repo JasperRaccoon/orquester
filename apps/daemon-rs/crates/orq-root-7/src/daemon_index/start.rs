@@ -113,12 +113,13 @@ use orq_root_3::git::{GitService, GitServiceOptions, GitWatcher};
 use orq_root_3::recent_projects::{RecentProjectsService, describe_project_path};
 use orq_root_3::saved_prompts::{SavedPromptsService, SavedPromptsServiceOptions, publish_saved_prompt_events};
 use orq_root_3::speech::engine::SpeechEngine;
+use orq_root_4::agent_account_paths::credential_filename;
 use orq_root_4::agent_accounts::{AgentAccountsOptions, AgentAccountsService, ImportAccountIdentity, ImportAccountInput};
 use orq_root_4::claude_oauth_link::{ClaudeOAuthLinkOptions, ClaudeOAuthLinkService};
 use orq_root_4::codex_device_auth::{HttpCodexDeviceAuth, codex_auth_json_from_device_tokens};
 use orq_root_4::device_link::{DeviceLinkOptions, DeviceLinkService};
 use orq_root_4::grok_device_auth::{HttpGrokDeviceAuth, grok_auth_json_from_device_tokens};
-use orq_root_4::model_proxy_retirement::{RetireModelProxyOptions, SeededProvider, retire_model_proxy};
+use orq_root_4::model_proxy_retirement::{RetireModelProxyOptions, retire_model_proxy};
 use orq_root_4::usage_sources::read_usage_prefs;
 use orq_root_4::usage_state::UsageStateFile;
 use orq_root_5::build_info::{daemon_build_info, daemon_repo_root};
@@ -831,7 +832,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         let meta_file = resolved.workspaces_meta_file.clone();
         Rc::new(RecentProjectsService::new(
             &resolved.recent_projects_file,
-            &resolved.workspaces_dir(),
+            workspaces_dir.clone(),
             Some(logger.clone()),
             // The same tolerant side-table read the listings use, so a recents row is behind the archive curtain exactly when the sidebar's is.
             Some(Rc::new(move || {
@@ -1083,7 +1084,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         }),
         managed_credential_path: {
             let accounts = agent_accounts.clone();
-            Rc::new(move |agent, id| join(&[&accounts.home_path(agent.as_str(), id), managed_cred_filename(agent)]))
+            Rc::new(move |agent, id| join(&[&accounts.home_path(agent.as_str(), id), credential_filename(agent)]))
         },
     })
     .await;
@@ -1590,7 +1591,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
                         let profiles = profiles.clone();
                         Box::pin(async move { ensure_knowledge_indexer_profile(&*profiles).await })
                     }),
-                    logger: Some(Rc::new(ConsoleLog)),
                 });
                 Ok(KnowledgeLinkingService::new(KnowledgeLinkingOptions {
                     graph_dir: Some(graph_dir),
@@ -1689,8 +1689,8 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
         mount_points: Rc::new(|| read_mount_points(None)),
         appdir: base.clone(),
         home_dir: userhome.clone(),
-        workspaces_dir: resolved.workspaces_dir(),
-        fs_root: resolved.fs_root(),
+        workspaces_dir: workspaces_dir.clone(),
+        fs_root: fs_root.clone(),
         daemon_checkout_dir: daemon_repo_root().unwrap_or_else(|| resolve(&[&rt::assets::path(""), "../../.."])),
         tool_dirs: std::iter::once("/opt/orquester-tools".to_owned()).chain(gdu_at_boot).collect(),
         secret_paths: Some(vec!["/etc/orquester".into()]),
@@ -1792,7 +1792,6 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             api: Rc::new(internal_api.clone()),
             project_exists: Some(Rc::new(fs::sync::exists)),
             logger: Some(logger.clone()),
-            clock: None,
             timeout_ms: None,
         })
     };
@@ -2211,14 +2210,6 @@ fn warn_with_error(message: &str, error: Option<&Error>) {
     match error {
         Some(error) => console::warn(&format!("{message} {error:?}")),
         None => console::warn(&format!("{message} ")),
-    }
-}
-
-/// On-disk credential filename per managed agent.
-const fn managed_cred_filename(agent: SeededProvider) -> &'static str {
-    match agent {
-        SeededProvider::Claude => ".credentials.json",
-        SeededProvider::Codex | SeededProvider::Grok => "auth.json",
     }
 }
 

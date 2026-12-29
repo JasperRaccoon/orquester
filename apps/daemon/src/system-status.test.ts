@@ -459,7 +459,7 @@ test("resolveSocketOwners picks the lowest pid sharing a listen socket", () => {
 
 const service = (overrides: Partial<SystemStatusOptions> = {}): SystemStatusService =>
   new SystemStatusService({
-    fsRoot: process.cwd(),
+    fsRoot: () => process.cwd(),
     // A socket no tmux server listens on: panePids()/serverPid() answer empty,
     // so the tree roots at THIS test process and nothing live is ever a target.
     tmuxSocket: join(tmpdir(), `orq-system-status-test-${process.pid}.sock`),
@@ -472,13 +472,21 @@ test("resources() reports an unmeasurable volume as unknown, not as 0 bytes", as
     return;
   }
   const missing = join(tmpdir(), `orq-no-such-dir-${process.pid}`);
-  const { workspacesDisk } = await service({ fsRoot: missing }).resources();
+  const { workspacesDisk } = await service({ fsRoot: () => missing }).resources();
   assert.deepEqual(workspacesDisk, {
     totalBytes: null,
     freeBytes: null,
     usedPercent: null,
     path: missing
   });
+});
+
+test("resources() measures the volume of a root moved after construction", async () => {
+  let root = "/old";
+  const status = service({ fsRoot: () => root });
+  root = tmpdir();
+  const { workspacesDisk } = await status.resources();
+  assert.equal(workspacesDisk.path, root);
 });
 
 test("verifyProcessIdentity rejects a pid whose parent changed under us", async () => {

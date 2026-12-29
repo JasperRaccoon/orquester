@@ -64,8 +64,8 @@ export class RecentProjectsService {
 
   constructor(
     private readonly indexPath: string,
-    /** Root the `<workspace>/<project>` shape of an entry's path is measured from. */
-    private readonly workspacesDir: string,
+    /** Root the `<workspace>/<project>` shape of an entry's path is measured from; read per mark, for a running daemon can move it. */
+    private readonly workspacesDir: () => string,
     private readonly logger: Pick<Console, "warn"> = console,
     /**
      * Reader for the workspaces side-table (`workspaces.json`), injected so the
@@ -176,7 +176,7 @@ export class RecentProjectsService {
    * trailing slash can't create a duplicate entry.
    */
   async markInteracted(rawPath: string): Promise<RecentProjectSummary | null> {
-    const described = describeProjectPath(this.workspacesDir, rawPath);
+    const described = describeProjectPath(this.workspacesDir(), rawPath);
     if (!described) {
       return null;
     }

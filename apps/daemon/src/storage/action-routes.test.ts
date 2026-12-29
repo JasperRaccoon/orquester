@@ -47,8 +47,8 @@ async function harness(
     ],
     appdir,
     homeDir: appdir,
-    workspacesDir: workspaces,
-    fsRoot: workspaces,
+    workspacesDir: () => workspaces,
+    fsRoot: () => workspaces,
     daemonCheckoutDir: join(root, "opt", "orquester"),
     toolDirs: []
   });

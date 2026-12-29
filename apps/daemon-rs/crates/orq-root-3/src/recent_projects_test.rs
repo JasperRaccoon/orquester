@@ -11,11 +11,16 @@ async fn dir(path: String) -> String {
     rt::fs::mkdir(&path, MkdirOptions::RECURSIVE).await.unwrap();
     path
 }
+/// A workspaces root that stays `root`.
+fn at(root: &TempDir) -> Rc<dyn Fn() -> String> {
+    let path = root.path().to_owned();
+    Rc::new(move || path.clone())
+}
 fn quiet() -> Option<Rc<dyn Logger>> {
     Some(rt::console::silent())
 }
 fn service(root: &TempDir, logger: Option<Rc<dyn Logger>>) -> RecentProjectsService {
-    RecentProjectsService::new(&root.join("recent-projects.json"), root.path(), logger, None)
+    RecentProjectsService::new(&root.join("recent-projects.json"), at(root), logger, None)
 }
 /// A service whose side-table is what `meta` holds.
 fn with_meta(root: &TempDir, meta: &Rc<RefCell<WorkspacesConfig>>) -> RecentProjectsService {
@@ -24,7 +29,7 @@ fn with_meta(root: &TempDir, meta: &Rc<RefCell<WorkspacesConfig>>) -> RecentProj
         let meta = meta.borrow().clone();
         Box::pin(async { Ok(meta) })
     });
-    RecentProjectsService::new(&root.join("recent-projects.json"), root.path(), None, Some(read))
+    RecentProjectsService::new(&root.join("recent-projects.json"), at(root), None, Some(read))
 }
 fn meta(workspaces: Value) -> WorkspacesConfig {
     json::from_value(json!({ "version": 1, "workspaces": workspaces })).unwrap()
@@ -97,7 +102,7 @@ async fn a_mark_pruned_meanwhile_answers_its_record() {
             Ok(meta(json!([])))
         })
     });
-    let service = Rc::new(RecentProjectsService::new(&root.join("recent-projects.json"), root.path(), None, Some(read)));
+    let service = Rc::new(RecentProjectsService::new(&root.join("recent-projects.json"), at(&root), None, Some(read)));
     *marked.borrow_mut() = Rc::downgrade(&service);
 
     let recorded = service.mark_interacted(&site).await.expect("the interaction was recorded");
@@ -105,12 +110,27 @@ async fn a_mark_pruned_meanwhile_answers_its_record() {
     assert_eq!(service.snapshot().await, []);
 }
 
+/// markInteracted follows a workspaces directory moved while the daemon runs
+#[rt::test]
+async fn follows_a_moved_workspaces_directory() {
+    let root = scratch();
+    let workspaces_dir = Rc::new(RefCell::new(root.join("old")));
+    let current = workspaces_dir.clone();
+    let service = RecentProjectsService::new(&root.join("recent-projects.json"), Rc::new(move || current.borrow().clone()), None, None);
+    service.load().await;
+    let project = dir(root.join("new/acme/site")).await;
+
+    *workspaces_dir.borrow_mut() = root.join("new");
+    service.mark_interacted(&project).await;
+    assert_eq!(paths(&service.list().await), [project]);
+}
+
 /// markInteracted upserts newest-first, counts, caps, and persists
 #[rt::test]
 async fn upserts_newest_first() {
     let root = scratch();
     let index_path = root.join("daemon/recent-projects.json");
-    let service = RecentProjectsService::new(&index_path, root.path(), None, None);
+    let service = RecentProjectsService::new(&index_path, at(&root), None, None);
     service.load().await;
     let mut projects = Vec::new();
     for i in 0..35 {
@@ -133,7 +153,7 @@ async fn upserts_newest_first() {
 
     // Everything survives a reload from disk. Ordering after a reload comes from the (millisecond-resolution) timestamps, so compare
     // the set, not the order.
-    let reloaded = RecentProjectsService::new(&index_path, root.path(), None, None);
+    let reloaded = RecentProjectsService::new(&index_path, at(&root), None, None);
     reloaded.load().await;
     let after = reloaded.list().await;
     let set = |list: &[RecentProjectSummary]| list.iter().map(|entry| entry.path.clone()).collect::<std::collections::BTreeSet<_>>();
@@ -221,7 +241,7 @@ async fn an_unreadable_side_table_keeps_the_curtain() {
         let failing = failing.get();
         Box::pin(async move { if failing { Err(rt::Error::new("workspaces.json is unreadable")) } else { Ok(meta(json!([acme_hides_hidden()]))) } })
     });
-    let service = RecentProjectsService::new(&root.join("recent-projects.json"), root.path(), quiet(), Some(read));
+    let service = RecentProjectsService::new(&root.join("recent-projects.json"), at(&root), quiet(), Some(read));
     service.load().await;
     service.mark_interacted(&hidden).await;
     assert_eq!(service.list().await[0].is_archived, Some(true));
