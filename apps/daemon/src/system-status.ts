@@ -16,6 +16,7 @@ import { readFile, readdir, readlink, statfs } from "node:fs/promises";
 import { arch, cpus, hostname, loadavg, release, uptime, userInfo } from "node:os";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
+import { mapBounded } from "./agent-conversations.ts";
 import { AGENT_LAUNCH_ENV_VAR } from "./agent-host/support/leftover-processes.ts";
 import { Tmux } from "./tmux";
 
@@ -44,10 +45,8 @@ import { Tmux } from "./tmux";
 export const SYSTEM_STATUS_SUPPORTED = process.platform === "linux";
 
 /**
- * How long a resources snapshot is reused. The fork's Broadcaster exposes no
- * client-count hook, so there is no safe signal for "a client is watching" to
- * gate a background poller on; resources are computed on demand instead and this
- * cache keeps a page full of pollers from re-reading /proc on every request.
+ * How long a resources snapshot is reused: resources are computed on demand, and
+ * this keeps a page full of pollers from re-reading /proc on every request.
  */
 const RESOURCES_CACHE_MS = 2500;
 
@@ -284,27 +283,6 @@ export function launchMarkerOf(environ: string): { launchId: string; sessionId?:
   return sessionId === undefined || sessionId.length === 0 ? { launchId } : { launchId, sessionId };
 }
 
-/**
- * ppid (field 4) and starttime (field 22) of /proc/<pid>/stat — the identity
- * re-check the kill guard runs against its snapshot. Field 2 (`comm`) is the
- * raw executable name in parentheses and may itself contain spaces AND
- * parentheses, so the split starts after its LAST ")": from there field 3
- * (`state`) is index 0, hence ppid at 1 and starttime at 19.
- */
-export function parseProcStat(content: string): { ppid: number; starttime: number } | null {
-  const close = content.lastIndexOf(")");
-  if (close < 0) {
-    return null;
-  }
-  const fields = content.slice(close + 1).trim().split(/\s+/);
-  const ppid = Number(fields[1]);
-  const starttime = Number(fields[19]);
-  if (!Number.isInteger(ppid) || !Number.isFinite(starttime)) {
-    return null;
-  }
-  return { ppid, starttime };
-}
-
 /** The one-letter state of /proc/<pid>/stat as a named state. */
 export function processStateOf(code: string): SystemProcessState {
   switch (code) {
@@ -330,8 +308,9 @@ export function processStateOf(code: string): SystemProcessState {
 /**
  * State, ppid, the kernel-thread flag (field 9), CPU ticks (utime + stime,
  * fields 14–15), thread count (field 20) and starttime (field 22) of
- * /proc/<pid>/stat, with the same after-the-last-")" split as
- * {@link parseProcStat}: field 3 is index 0 there.
+ * /proc/<pid>/stat. Field 2 (`comm`) is the raw executable name in parentheses
+ * and may itself contain spaces AND parentheses, so the split starts after its
+ * LAST ")": field 3 (`state`) is index 0 there.
  */
 export function parseProcStatDetail(content: string): ProcStatDetail | null {
   const close = content.lastIndexOf(")");
@@ -709,28 +688,6 @@ async function readTextFile(path: string): Promise<string | null> {
   }
 }
 
-/** `items.map(fn)` with at most `limit` calls in flight; order is preserved. */
-async function mapLimited<T, R>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T) => Promise<R>
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    for (;;) {
-      const index = next;
-      next += 1;
-      if (index >= items.length) {
-        return;
-      }
-      results[index] = await fn(items[index]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}
-
 function usedPercent(total: number, free: number): number {
   if (total <= 0) {
     return 0;
@@ -749,12 +706,10 @@ function unsupportedResources(path: string): SystemResourcesResponse {
   };
 }
 
-/** ppid + starttime of a live pid, or null when it is gone/unreadable. */
-export async function readProcIdentity(
-  pid: number
-): Promise<{ ppid: number; starttime: number } | null> {
+/** The stat of a live pid — ppid + starttime identify it — or null when it is gone/unreadable. */
+export async function readProcIdentity(pid: number): Promise<ProcStatDetail | null> {
   const raw = await readTextFile(`/proc/${pid}/stat`);
-  return raw ? parseProcStat(raw) : null;
+  return raw ? parseProcStatDetail(raw) : null;
 }
 
 /**
@@ -1156,7 +1111,10 @@ export class SystemStatusService {
     };
   }
 
-  /** The `protectedPids` supplier as a map; a throwing supplier yields nothing. */
+  /**
+   * The `protectedPids` supplier as a map, read fresh each time; a throwing
+   * supplier yields nothing (it must not turn a kill into a 500).
+   */
   private protectedPidEntries(): Map<number, { label: string; role?: SystemProcessRole }> {
     const out = new Map<number, { label: string; role?: SystemProcessRole }>();
     try {
@@ -1167,14 +1125,6 @@ export class SystemStatusService {
       return new Map();
     }
     return out;
-  }
-
-  /**
-   * Pids that are never a legitimate target, read fresh on each kill.
-   * Best-effort: a throwing supplier must not turn a kill into a 500.
-   */
-  private protectedPids(): Map<number, string> {
-    return new Map([...this.protectedPidEntries()].map(([pid, entry]) => [pid, entry.label] as const));
   }
 
   /**
@@ -1220,8 +1170,8 @@ export class SystemStatusService {
     // Daemon-owned infrastructure the host names — today the agent host, which is
     // a plain daemon child when tmux is absent and an extra tree root under tmux.
     // Name what was refused by its label.
-    const protectedPids = this.protectedPids();
-    const protectedLabel = protectedPids.get(pid);
+    const protectedPids = this.protectedPidEntries();
+    const protectedLabel = protectedPids.get(pid)?.label;
     if (protectedLabel !== undefined) {
       return {
         ok: false,
@@ -1435,11 +1385,7 @@ export class SystemStatusService {
         roots.set(pid, known.has(sessionId) ? sessionId : undefined);
       }
     }
-    // Service-session infrastructure whose CHILDREN are legal targets even
-    // though its own pane is excluded from the scan — the agent host and every
-    // provider child it spawns. The host pid
-    // itself is refused by `protectedPids`,
-    // which runs before the tree check.
+    // Infrastructure whose children are legal targets though its own pane is not (see extraRootPids).
     try {
       for (const pid of this.options.extraRootPids?.() ?? []) {
         if (Number.isInteger(pid) && pid > 0 && !roots.has(pid)) roots.set(pid, undefined);
@@ -1460,16 +1406,12 @@ export class SystemStatusService {
  * marked process whose parent still runs outside every root is that parent's —
  * no marker makes it ours. A gap by construction: an orphan a SUBREAPER adopted
  * (`systemd --user` around the desktop app, a container's non-pid-1 init) has a
- * live parent that is not init, and is not rooted either. The Grok CLI starts
- * its background shells and MCP servers in sessions of their own, so they
- * outlive it reparented to init; the host stops its MCP servers at every
- * session end but the work its agent started only when the user ends the
- * session — a deploy must never kill running work — so a dev server runs on
- * here by design, and a host that crashed swept nothing (Grok fixtures README
- * observation 48). A parent chain is gone once a process is orphaned — its
- * environment is not. Only processes of this daemon's own uid are read (another
- * user's environment is not ours to read, and nothing of theirs is ours to
- * kill), and only those no root already reaches.
+ * live parent that is not init, and is not rooted either. Such orphans
+ * outlive a session, a deploy or a host crash by design
+ * (`agent-host/support/leftover-processes.ts`), and their environment is all
+ * that still names them. Only processes of this daemon's own uid are read
+ * (another user's environment is not ours to read, and nothing of theirs is
+ * ours to kill), and only those no root already reaches.
  */
 async function launchedOrphans(
   procs: Map<number, ProcSnapshot>,
@@ -1484,7 +1426,7 @@ async function launchedOrphans(
       (proc.ppid === 1 || !procs.has(proc.ppid)) &&
       (uid === undefined || proc.uid === uid)
   );
-  const markers = await mapLimited(candidates, PROC_READ_CONCURRENCY, async (proc) => {
+  const markers = await mapBounded(candidates, PROC_READ_CONCURRENCY, async (proc) => {
     // latin1: an environment is bytes; the marker is ASCII and must not hide
     // behind a value elsewhere that is not UTF-8.
     let environ: string;
@@ -1521,7 +1463,7 @@ async function snapshotProcs(): Promise<Map<number, ProcSnapshot>> {
   }
   const pids = entries.map(Number).filter((pid) => Number.isInteger(pid) && pid > 0);
   const ownUid = process.getuid?.();
-  const rows = await mapLimited(
+  const rows = await mapBounded(
     pids,
     PROC_READ_CONCURRENCY,
     async (pid): Promise<ProcSnapshot | null> => {
@@ -1600,7 +1542,7 @@ async function socketOwners(
   wanted: ReadonlySet<number>
 ): Promise<Map<number, SocketOwner>> {
   const candidates = [...tree.keys()].filter((pid) => procs.has(pid));
-  const fdLists = await mapLimited(candidates, PROC_READ_CONCURRENCY, async (pid) => {
+  const fdLists = await mapBounded(candidates, PROC_READ_CONCURRENCY, async (pid) => {
     try {
       return { pid, fds: await readdir(`/proc/${pid}/fd`) };
     } catch {
@@ -1609,7 +1551,7 @@ async function socketOwners(
   });
   // Flattened before the readlink pass so the limiter bounds the TOTAL number of
   // in-flight symlink reads, not the number per process.
-  const targets = await mapLimited(
+  const targets = await mapBounded(
     fdLists.flatMap(({ pid, fds }) => fds.map((fd) => ({ pid, fd }))),
     PROC_READ_CONCURRENCY,
     async ({ pid, fd }): Promise<{ pid: number; inode: number } | null> => {

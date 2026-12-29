@@ -276,13 +276,6 @@ fn shielded_pids_covers_each_guarded_pid_and_every_ancestor_up_to_init() {
 const WEIRD_STAT: &str = "4242 (my (weird) proc) S 1197 4242 4242 0 -1 4194304 100 0 0 0 11 22 0 0 20 0 5 0 987654 1234 56 \
                           18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 3 0 0 0 0 0\n";
 
-/// "parseProcStat survives a comm containing spaces and parentheses"
-#[test]
-fn parse_proc_stat_survives_a_comm_containing_spaces_and_parentheses() {
-    assert_eq!(parse_proc_stat(WEIRD_STAT), Some(ProcIdentity { ppid: 1197, starttime: 987_654 }));
-    assert_eq!(parse_proc_stat("garbage without a paren"), None);
-}
-
 /// "parseProcStatDetail reads state, cpu ticks, threads and starttime past a weird comm"
 #[test]
 fn parse_proc_stat_detail_reads_past_a_weird_comm() {
@@ -802,11 +795,8 @@ async fn resources_reports_host_rates_load_uptime_and_identity() {
     let host = resources.host.expect("a host");
     assert!(!host.hostname.is_empty());
     assert!(!host.kernel.is_empty());
-    // The constructor seeds a baseline, so both rates exist on any host that exposes a physical interface / a whole disk; either may be null
-    // in a container.
-    let network = resources.network.flatten().map(|rates| [rates.rx_bps, rates.tx_bps]);
-    let disk = resources.disk_io.flatten().map(|rates| [rates.read_bps, rates.write_bps]);
-    assert!([network, disk].into_iter().flatten().flatten().all(|rate| rate >= 0.0));
+    // Null in a container without a physical interface / a whole disk, but always reported.
+    assert!(resources.network.is_some() && resources.disk_io.is_some());
 }
 
 /// Not in TS: a port this process listens on is listed as its own.

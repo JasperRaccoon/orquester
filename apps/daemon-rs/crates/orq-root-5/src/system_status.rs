@@ -11,7 +11,7 @@
 //! Every per-source read is best-effort: `/proc` entries appear and vanish between the directory scan and the per-pid read, so an ENOENT
 //! (or an EACCES on another user's process) skips that entry instead of failing the request.
 use crate::tmux::Tmux;
-use futures::stream::{FuturesUnordered, StreamExt};
+use futures::stream::StreamExt;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_support_2::agent_host::support::leftover_processes::AGENT_LAUNCH_ENV_VAR;
 use orq_api_5::api_pkg::{
@@ -173,13 +173,6 @@ pub struct LaunchMarker {
     pub session_id: Option<String>,
 }
 
-/// ppid + starttime of a process.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ProcIdentity {
-    pub ppid: i64,
-    pub starttime: i64,
-}
-
 /// [`parse_net_dev`]'s answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NetCounters {
@@ -298,13 +291,6 @@ pub fn launch_marker_of(environ: &str) -> Option<LaunchMarker> {
     Some(LaunchMarker { launch_id, session_id: session_id.filter(|id| !id.is_empty()).map(str::to_owned) })
 }
 
-/// ppid (field 4) and starttime (field 22) of /proc/<pid>/stat: the identity re-check the kill guard runs against its snapshot. Field 2
-/// (`comm`) may itself contain spaces AND parentheses, so the split starts after its LAST ")".
-pub fn parse_proc_stat(content: &str) -> Option<ProcIdentity> {
-    let fields = stat_fields(content)?;
-    Some(ProcIdentity { ppid: integer(number(&fields, 1))?, starttime: finite(number(&fields, 19))? })
-}
-
 /// The one-letter state of /proc/<pid>/stat as a named state.
 pub fn process_state_of(code: &str) -> SystemProcessState {
     match code {
@@ -319,7 +305,7 @@ pub fn process_state_of(code: &str) -> SystemProcessState {
 }
 
 /// State, ppid, the kernel-thread flag (field 9), CPU ticks (fields 14 and 15), thread count (field 20) and starttime (field 22) of
-/// /proc/<pid>/stat, split as in [`parse_proc_stat`].
+/// /proc/<pid>/stat. Field 2 (`comm`) may itself contain spaces AND parentheses, so the split starts after its LAST ")".
 pub fn parse_proc_stat_detail(content: &str) -> Option<ProcStatDetail> {
     let fields = stat_fields(content)?;
     let state = fields.first().filter(|state| !state.is_empty())?;
@@ -599,24 +585,7 @@ async fn read_text_file(path: &str) -> Option<String> {
 
 /// `items.map(f)` with at most `limit` calls in flight; order is preserved.
 async fn map_limited<T, R, F: Future<Output = R>>(items: Vec<T>, limit: usize, f: impl Fn(T) -> F) -> Vec<R> {
-    let results: RefCell<Vec<Option<R>>> = RefCell::new(items.iter().map(|_| None).collect());
-    let workers = limit.min(items.len());
-    let next = RefCell::new(items.into_iter().enumerate());
-    let worker = || async {
-        loop {
-            let Some((index, item)) = next.borrow_mut().next() else {
-                return;
-            };
-            let result = f(item).await;
-            if let Some(slot) = results.borrow_mut().get_mut(index) {
-                *slot = Some(result);
-            }
-        }
-    };
-    let mut running: FuturesUnordered<_> = (0..workers).map(|_| worker()).collect();
-    while running.next().await.is_some() {}
-    drop(running);
-    results.into_inner().into_iter().flatten().collect()
+    futures::stream::iter(items.into_iter().map(f)).buffered(limit).collect().await
 }
 
 /// `total` and `free` in bytes → the used share, in whole percent.
@@ -643,9 +612,9 @@ fn started_at(boot_time: i64, starttime: i64) -> i64 {
     rt::num::round_i64((boot_time as f64 + starttime as f64 / USER_HZ as f64) * 1000.0)
 }
 
-/// ppid + starttime of a live pid, or `None` when it is gone or unreadable.
-pub async fn read_proc_identity(pid: i64) -> Option<ProcIdentity> {
-    parse_proc_stat(&read_text_file(&format!("/proc/{pid}/stat")).await?)
+/// The stat of a live pid (ppid + starttime identify it), or `None` when it is gone or unreadable.
+pub async fn read_proc_identity(pid: i64) -> Option<ProcStatDetail> {
+    parse_proc_stat_detail(&read_text_file(&format!("/proc/{pid}/stat")).await?)
 }
 
 /// Confirm a pid is still the process the /proc snapshot saw, and hand back its starttime as a stable handle on that identity.
@@ -1238,8 +1207,7 @@ impl SystemStatusService {
                 roots.insert(pid, known.contains(&session_id).then(|| session_id.clone()));
             }
         }
-        // Service-session infrastructure whose CHILDREN are legal targets even though its own pane is excluded from the scan: the agent host
-        // and every provider child it spawns. The host pid itself is refused by `protected_pids`, which is checked before the tree.
+        // Infrastructure whose children are legal targets though its own pane is not (see extra_root_pids).
         let extra = self.options.extra_root_pids.as_ref().and_then(|supplier| supplier().ok()).unwrap_or_default();
         for pid in extra.into_iter().filter(|pid| *pid > 0) {
             roots.entry(pid).or_insert(None);
@@ -1258,10 +1226,8 @@ async fn read_boot_time() -> Option<i64> {
 /// runs outside every root is that parent's. A gap by construction: an orphan a SUBREAPER adopted (`systemd --user` around the desktop app,
 /// a container's non-pid-1 init) has a live parent that is not init, and is not rooted either.
 ///
-/// The Grok CLI starts its background shells and MCP servers in sessions of their own, so they outlive it reparented to init; the host stops
-/// its MCP servers at every session end but the work its agent started only when the user ends the session (a deploy must never kill running
-/// work), so a dev server runs on here by design, and a host that crashed swept nothing. A parent chain is gone once a process is orphaned;
-/// its environment is not. Only processes of this daemon's own uid are read, and only those no root already reaches.
+/// Such orphans outlive a session, a deploy or a host crash by design (see `leftover_processes`); their environment still names them. Only
+/// processes of this daemon's own uid are read, and only those no root already reaches.
 async fn launched_orphans(procs: &IndexMap<i64, ProcSnapshot>, tree: &SessionTree, known: &IndexSet<String>) -> SessionTree {
     let uid = process::getuid();
     let orphaned = |proc: &&ProcSnapshot| proc.ppid == 1 || !procs.contains_key(&proc.ppid);

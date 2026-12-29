@@ -28,7 +28,6 @@ import {
   parsePasswd,
   parseProcIo,
   parseProcNetTcp,
-  parseProcStat,
   parseProcStatDetail,
   parseProcStatus,
   parseSocketInode,
@@ -266,15 +265,6 @@ test("shieldedPids covers each guarded pid and every ancestor up to init, cycle-
   assert.equal(shieldedPids(procs, [30]).has(40), false, "a sibling is not");
   assert.deepEqual([...shieldedPids(procs, [50])].sort((a, b) => a - b), [50, 51]);
   assert.deepEqual([...shieldedPids(procs, [99])], [99], "a guarded pid the snapshot missed is still guarded");
-});
-
-test("parseProcStat survives a comm containing spaces and parentheses", () => {
-  const line =
-    "4242 (my (weird) proc) S 1197 4242 4242 0 -1 4194304 100 0 0 0 " +
-    "11 22 0 0 20 0 5 0 987654 1234 56 " +
-    "18446744073709551615 1 1 0 0 0 0 0 0 0 0 0 0 17 3 0 0 0 0 0\n";
-  assert.deepEqual(parseProcStat(line), { ppid: 1197, starttime: 987654 });
-  assert.equal(parseProcStat("garbage without a paren"), null);
 });
 
 test("parseProcStatDetail reads state, cpu ticks, threads and starttime past a weird comm", () => {
@@ -825,9 +815,7 @@ test("resources() reports host rates, load, uptime and identity", async () => {
   assert.ok((resources.uptimeSeconds ?? 0) > 0);
   assert.ok(resources.host?.hostname);
   assert.ok(resources.host?.kernel);
-  // The constructor seeds a baseline, so both rates exist on any host that
-  // exposes a physical interface / a whole disk; either may be null in a container.
-  for (const rate of [resources.network?.rxBps, resources.network?.txBps, resources.diskIo?.readBps, resources.diskIo?.writeBps]) {
-    if (rate !== undefined) assert.ok(rate >= 0);
-  }
+  // Null in a container without a physical interface / a whole disk, but always reported.
+  assert.notEqual(resources.network, undefined);
+  assert.notEqual(resources.diskIo, undefined);
 });

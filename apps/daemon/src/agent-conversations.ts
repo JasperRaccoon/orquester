@@ -557,7 +557,7 @@ async function* fileLines(path: string): AsyncGenerator<string> {
 }
 
 /** Runs `run` over `items` with at most `limit` in flight, preserving order. */
-async function mapBounded<T, R>(
+export async function mapBounded<T, R>(
   items: readonly T[],
   limit: number,
   run: (item: T) => Promise<R>
