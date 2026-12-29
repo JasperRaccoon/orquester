@@ -8,26 +8,8 @@ import {
   isConversationCompactionActivity,
   isSettledConversationCompaction
 } from "./compaction.ts";
-import type { ThreadActivityItem, ThreadMessageItem } from "./thread.ts";
-
-function activity(
-  activityKind: string,
-  payload: unknown,
-  extra: Partial<ThreadActivityItem> = {}
-): ThreadActivityItem {
-  return {
-    kind: "activity",
-    id: `${activityKind}:1`,
-    tone: "info",
-    activityKind,
-    summary: activityKind,
-    payload,
-    turnId: "t1",
-    createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
-    ...extra
-  };
-}
+import { activity } from "./test-helpers.ts";
+import type { ThreadMessageItem } from "./thread.ts";
 
 function message(extra: Partial<ThreadMessageItem> = {}): ThreadMessageItem {
   return {
