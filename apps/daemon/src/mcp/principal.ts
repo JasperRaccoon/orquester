@@ -39,6 +39,8 @@ import {
 } from "@orquester/api/agent-chat";
 import { isRecord } from "@orquester/config/json";
 
+import { pattern } from "../agent-chat/route-support.ts";
+
 declare module "fastify" {
   interface FastifyRequest {
     /** Who is acting (`registerPrincipalHook`): `user` unless a live in-process token says otherwise. */
@@ -115,9 +117,9 @@ export function externalCredentialId(username: string | undefined | null): strin
 }
 
 /** The route patterns whose socket-trusted body fields the remote transport strips. */
-const TURN_ROUTE = decodeURIComponent(agentChatCommandPath(":id", "turn"));
-const MERGE_BACK_ROUTE = decodeURIComponent(agentChatRoutes.mergeBack(":id"));
-const INTERRUPT_ROUTE = decodeURIComponent(agentChatCommandPath(":id", "interrupt"));
+const TURN_ROUTE = pattern(agentChatCommandPath(":id", "turn"));
+const MERGE_BACK_ROUTE = pattern(agentChatRoutes.mergeBack(":id"));
+const INTERRUPT_ROUTE = pattern(agentChatCommandPath(":id", "interrupt"));
 
 /**
  * Remote transport only: remove the socket-trusted fields (`causedBy`, an interrupt's `cause`) from
