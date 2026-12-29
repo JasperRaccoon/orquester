@@ -12,7 +12,7 @@
 //! Nothing here ever carries a VALUE: names, scopes, allowed commands, runs and masked output only.
 use indexmap::IndexMap;
 use rt::uri::encode_uri_component;
-use rt::{Regex, str16, string_enum};
+use rt::{str16, string_enum};
 use serde::{Deserialize, Serialize};
 
 pub use orq_config_3::config_pkg::secrets::{
@@ -97,11 +97,16 @@ pub fn normalize_secret_command(command: &str) -> String {
 pub fn secret_command_matches(pattern: &str, command: &str) -> bool {
     let want = normalize_secret_command(pattern);
     let got = normalize_secret_command(command);
-    if !want.contains('*') {
-        return want == got;
+    // The leftmost place of each middle part is enough: a `Regex` would try every other one, too slow with several `*`.
+    let mut parts = want.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(last) = parts.next_back() else { return want == got };
+    let Some(mut rest) = got.strip_prefix(first).and_then(|rest| rest.strip_suffix(last)) else { return false };
+    for part in parts {
+        let Some((_, after)) = rest.split_once(part) else { return false };
+        rest = after;
     }
-    let parts: Vec<String> = want.split('*').map(rt::regex::escape).collect();
-    Regex::new(&format!("^{}$", parts.join(r"[\s\S]*")), "").is_ok_and(|allowed| allowed.test(&got))
+    true
 }
 
 /// Why `command` cannot be an allowed command, or `None`.

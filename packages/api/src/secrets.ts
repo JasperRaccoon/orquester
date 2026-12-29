@@ -124,8 +124,19 @@ export function secretCommandMatches(pattern: string, command: string): boolean 
   const want = normalizeSecretCommand(pattern);
   const got = normalizeSecretCommand(command);
   if (!want.includes("*")) return want === got;
-  const parts = want.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return new RegExp(`^${parts.join("[\\s\\S]*")}$`).test(got);
+  // The leftmost place of each middle part is enough: a RegExp would try every other one, too slow with several `*`.
+  const parts = want.split("*");
+  const first = parts.shift()!;
+  const last = parts.pop()!;
+  if (got.length < first.length + last.length || !got.startsWith(first) || !got.endsWith(last)) return false;
+  const end = got.length - last.length;
+  let at = first.length;
+  for (const part of parts) {
+    const found = got.indexOf(part, at);
+    if (found < 0 || found + part.length > end) return false;
+    at = found + part.length;
+  }
+  return true;
 }
 
 /** Why `command` cannot be an allowed command, or null. */
