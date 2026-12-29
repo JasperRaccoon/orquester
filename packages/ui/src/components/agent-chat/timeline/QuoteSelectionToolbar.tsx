@@ -6,7 +6,7 @@ import { Check, Copy, Quote } from "lucide-react";
 
 import { cn } from "../../../lib/cn";
 import { copyText } from "../../../lib/clipboard";
-import { openLayer } from "../../../lib/open-layers";
+import { useOpenLayer } from "../../../hooks/use-open-layer";
 import { MAX_COMPOSER_QUOTE_CHARS } from "../../../lib/agent-chat/composer.logic";
 import { usePortalContainer } from "../../../lib/portal-container";
 import type { ChatHost } from "../chat-host";
@@ -71,7 +71,7 @@ function isEditable(target: EventTarget | null): boolean {
  * click or tap elsewhere, Escape, a scroll (coming back once the view is
  * still, if the selection is still in sight) and a resize.
  *
- * While it shows it is an open layer (`openLayer`), so the chat's own Escape
+ * While it shows it is an open layer (`useOpenLayer`), so the chat's own Escape
  * — interrupt, rewind — stands down and the Escape closes the toolbar
  * instead. Tab moves into it from the page; the arrow keys move between its
  * buttons.
@@ -292,7 +292,7 @@ export function QuoteSelectionToolbar({
   }, [viewport, sessionId, composer, endPress]);
 
   // An open layer while it shows: the chat's Escape (interrupt, rewind) stands down for it.
-  React.useEffect(() => (shown ? openLayer() : undefined), [shown]);
+  useOpenLayer(shown);
 
   // Placed once its size is known, before paint.
   React.useLayoutEffect(() => {
