@@ -53,9 +53,3 @@ export async function profileKnowledgeSelection(store: Pick<SessionProfileStore,
     throw error;
   }
 }
-
-/** The collection ids one profile ticks ({@link profileKnowledgeSelection}'s `collections`). */
-export async function profileKnowledgeCollections(store: Pick<SessionProfileStore, "read">, profileId: string): Promise<string[] | "missing"> {
-  const selection = await profileKnowledgeSelection(store, profileId);
-  return selection === "missing" ? "missing" : selection.collections;
-}

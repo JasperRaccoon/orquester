@@ -44,7 +44,6 @@ describe("Codex's launch contribution (the registry's)", () => {
       profileId: "p1",
       agent: "codex",
       accountId: "acc-1",
-      projectPath: "/w/p",
       base: { launchEnv: { CODEX_HOME: "/homes/acc-1", PATH: "/bin" }, unsetEnv: ["OPENAI_API_KEY"], homePath: "/homes/acc-1" }
     });
     assert.deepEqual(launch.profile, { profileId: "p1", revision: "7", preparedDir: dir });
@@ -59,7 +58,7 @@ describe("Codex's launch contribution (the registry's)", () => {
     const dir = await prepared();
     await unlink(join(dir, CODEX_STATE_DB_FILE));
     await assert.rejects(
-      resolverFor(dir)({ profileId: "p1", agent: "codex", accountId: "", projectPath: "", base: { launchEnv: {} } }),
+      resolverFor(dir)({ profileId: "p1", agent: "codex", accountId: "", base: { launchEnv: {} } }),
       (error: unknown) => (error as { code?: string }).code === "PROFILE_NOT_READY" && /not seeded/.test(String((error as Error).message))
     );
   });

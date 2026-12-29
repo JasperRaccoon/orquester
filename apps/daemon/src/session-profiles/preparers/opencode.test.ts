@@ -171,7 +171,6 @@ async function fixture(settings: Partial<ResolvedAgentProfile["settings"]> = {},
     systemHomes,
     stagingDir: preparedDir,
     preparedDir,
-    previousPreparedDir: null,
     appdir: join(root, "appdir"),
     cliBin: options.cliBin ? await options.cliBin(root) : null,
     logger: { info: () => {}, warn: (message) => warnings.push(message) }
@@ -205,12 +204,9 @@ async function snapshot(dir: string): Promise<Record<string, string>> {
 
 function contributionContext(f: Awaited<ReturnType<typeof fixture>>, launchEnv: Record<string, string> = {}): ProfileLaunchContext<"opencode"> {
   return {
-    agent: "opencode",
     profile: { profileId: "p1", revision: "4", preparedDir: f.preparedDir },
     manifestSection: opencodePreparedSectionSchema.parse(f.section),
-    accountId: null,
     accountHome: f.globalDir,
-    projectPath: "/w/p",
     launchEnv
   };
 }
@@ -404,7 +400,7 @@ describe("OpenCode launch contribution", () => {
       }
     });
     await assert.rejects(
-      resolve({ profileId: "p1", agent: "opencode", accountId: "", projectPath: "/w/p", base: { launchEnv: {}, unsetEnv: [] } }),
+      resolve({ profileId: "p1", agent: "opencode", accountId: "", base: { launchEnv: {}, unsetEnv: [] } }),
       (error: unknown) => (error as { code?: string }).code === "PROFILE_NOT_READY" && /~\/\.opencode would leak/.test(String((error as Error).message))
     );
     await rm(join(f.home, ".opencode"), { recursive: true });
@@ -470,7 +466,7 @@ describe("OpenCode launch contribution", () => {
       }
     });
     const base = { launchEnv: { OPENCODE_CONFIG: "/user/extra.json", KEEP: "1" }, unsetEnv: ["OPENCODE_API_KEY"] };
-    const launch = await resolve({ profileId: "p1", agent: "opencode", accountId: "", projectPath: "/w/p", base });
+    const launch = await resolve({ profileId: "p1", agent: "opencode", accountId: "", base });
     assert.deepEqual(launch.profile, { profileId: "p1", revision: "4", preparedDir: f.preparedDir });
     assert.equal(launch.fields.serverPool?.key, "profile:p1:v-abc-1");
     // OpenCode's servers read the project's launcher env; the profile's unsets ride the keyed server.

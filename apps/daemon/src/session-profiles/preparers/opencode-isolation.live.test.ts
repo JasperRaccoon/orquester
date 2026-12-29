@@ -168,19 +168,15 @@ async function world(root: string) {
     systemHomes,
     stagingDir: preparedDir,
     preparedDir,
-    previousPreparedDir: null,
     appdir: join(root, "appdir"),
     // The real binary: preparation probes it for OPENCODE_TEST_HOME (else this home refuses).
     cliBin: BIN,
     logger: { info: () => {}, warn: () => {} }
   });
   const contribution = await opencodeLaunchContribution({
-    agent: "opencode",
     profile: { profileId: "live", revision: "1", preparedDir },
     manifestSection: opencodePreparedSectionSchema.parse(section),
-    accountId: null,
     accountHome: globalDir,
-    projectPath: repo,
     launchEnv: {}
   });
   assert.ok(contribution.serverPool?.env !== undefined);

@@ -795,7 +795,6 @@ export class AgentChatService {
     profileId: string;
     adapter: AgentAdapterId;
     accountId: string;
-    projectPath: string;
     base: ChatLaunchFields;
   }): Promise<{ profile: HostThreadProfile; fields: ChatLaunchFields }> {
     const profiles = this.sessionProfiles ?? this.opts.sessionProfiles ?? null;
@@ -813,7 +812,6 @@ export class AgentChatService {
         profileId: input.profileId,
         agent: input.adapter,
         accountId: input.accountId,
-        projectPath: input.projectPath,
         base: input.base
       });
     } catch (error) {
@@ -1232,7 +1230,6 @@ export class AgentChatService {
         profileId,
         adapter,
         accountId,
-        projectPath: req.projectPath ?? "",
         base: launchFields
       }));
     }
@@ -1544,7 +1541,6 @@ export class AgentChatService {
           profileId: childProfileId,
           adapter,
           accountId: childAccount,
-          projectPath: parent.projectPath,
           base: launchFields
         });
         launchFields = resolved.fields;
@@ -1786,7 +1782,7 @@ export class AgentChatService {
           // The child's profile, recomposed as the fork composed it (the tab mirrors it).
           const profileId = this.chat.profileOf(id) ?? null;
           if (profileId !== null) {
-            const resolved = await this.profileLaunch({ profileId, adapter, accountId, projectPath: tab.projectPath, base: fields });
+            const resolved = await this.profileLaunch({ profileId, adapter, accountId, base: fields });
             fields = resolved.fields;
             profileFields = { profile: resolved.profile, profileId: resolved.profile.profileId };
           } else if (this.hostSupportsSessionProfiles()) {
@@ -2058,7 +2054,6 @@ export class AgentChatService {
           profileId,
           adapter,
           accountId,
-          projectPath: summary.projectPath,
           base: launchFields
         });
         launchFields = resolved.fields;
@@ -2210,7 +2205,6 @@ export class AgentChatService {
         profileId,
         adapter,
         accountId,
-        projectPath: summary.projectPath,
         base: launchFields
       }));
     }
@@ -2290,7 +2284,7 @@ export class AgentChatService {
     }
     const base = this.accountLaunchFields(entry, adapter, launch);
     try {
-      const resolved = await profiles.resolve({ profileId, agent: adapter, accountId, projectPath: summary.projectPath, base });
+      const resolved = await profiles.resolve({ profileId, agent: adapter, accountId, base });
       this.chat.setProfile(threadId, profileId);
       return { profile: resolved.profile, ...resolved.fields };
     } catch (error) {

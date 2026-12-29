@@ -211,7 +211,7 @@ const create = (f: Fixture, extra: Record<string, unknown> = {}): Promise<Sessio
 test("a create with a profile applies its contribution, sends it to the host and records it on the tab", async () => {
   const f = await makeFixture();
   const summary = await create(f, { profileId: "p1" });
-  assert.deepEqual(f.resolves.map((r) => [r.profileId, r.agent, r.accountId, r.projectPath]), [["p1", "codex", "acc-1", "/w/p"]]);
+  assert.deepEqual(f.resolves.map((r) => [r.profileId, r.agent, r.accountId]), [["p1", "codex", "acc-1"]]);
   const body = f.created[0]!;
   assert.deepEqual(body.profile, { profileId: "p1", revision: "3", preparedDir: "/prepared/p1/codex/acc-1" });
   assert.equal(body.profileId, "p1");
