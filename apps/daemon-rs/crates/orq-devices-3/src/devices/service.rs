@@ -511,6 +511,10 @@ impl DeviceService {
         if changed {
             self.deps.lease_store.persist().detach();
         }
+        // A chat with no lease left is only known by its screenshots.
+        if let Some(thread_exists) = &self.deps.thread_exists {
+            self.deps.screenshots.forget_missing_threads(thread_exists.clone()).await;
+        }
     }
 
     /// Whether the chat still exists, as far as the daemon can tell.
@@ -957,7 +961,7 @@ impl DeviceService {
         let lease = self.stored_lease(lease_id)?;
         self.leases.borrow_mut().retain(|entry| entry.id != lease_id);
         let opening = self.opening.borrow().get(lease_id).cloned();
-        if let Some(opening) = opening {
+        if let Some(opening) = &opening {
             opening.abort();
         }
         self.progress.borrow_mut().shift_remove(lease_id);
@@ -973,13 +977,18 @@ impl DeviceService {
         }
         self.publish_closed(lease_id, &lease.thread_id, reason);
         self.publish_hosts();
+        let host = self.hosts.get(&lease.host_id);
         // The device is still there while its host is.
-        let host = self.hosts.get(&lease.host_id).filter(|_| lease.device_id.is_some());
+        let target = host.as_ref().filter(|_| lease.device_id.is_some()).map(|host| self.forward_target(&lease, host));
         // Its port forwards close (and their `adb reverse` rules go while the device is still there).
-        self.forwards.close(&lease.id, host.as_ref().map(|host| self.forward_target(&lease, host))).await;
-        if let Some(host) = host {
-            // Its agent-device session ends first (Android gets its own keyboard back).
-            self.deps.actions.end(&DeviceActionContext { host: host.clone(), lease: lease.clone() }).await;
+        self.forwards.close(&lease.id, target).await;
+        // Without a device id either its boot here still runs, and hands back what came up, or an earlier daemon died in it and only
+        // the host knows what it left.
+        if let Some(host) = host.filter(|_| lease.device_id.is_some() || opening.is_none()) {
+            if lease.device_id.is_some() {
+                // Its agent-device session ends first (Android gets its own keyboard back).
+                self.deps.actions.end(&DeviceActionContext { host: host.clone(), lease: lease.clone() }).await;
+            }
             if let Err(error) = host.release(&lease, DeviceReleaseOptions { shutdown: options.shutdown }).await {
                 self.logger.warn(&format!("[devices] releasing {} failed {}", describe_lease(&lease), error.message()));
             }

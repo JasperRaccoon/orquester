@@ -380,7 +380,7 @@ test("a host that goes away while a device boots: the boot is aborted, its lease
   }
 });
 
-test("start: a lease whose boot a restart interrupted is lost; one of a closed chat is released and its screenshots go", async () => {
+test("start: a lease whose boot a restart interrupted is lost; releasing it reaches the host; one of a closed chat is released, and the screenshots of closed chats go", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orq-devices-restart-"));
   const base = { hostId: "local", platform: "android", profile: "pixel-9", name: "Pixel 9", osVersion: "Android 15", controller: "agent", openedBy: "agent", createdAt: "2026-10-27T10:00:00.000Z", lastUsedAt: "2026-10-27T10:00:00.000Z" };
   await writeFile(
@@ -398,6 +398,12 @@ test("start: a lease whose boot a restart interrupted is lost; one of a closed c
   await mkdir(join(dir, "shots", "c"), { recursive: true });
   await writeFile(join(dir, "shots", "c", "thread"), "closed");
   await writeFile(join(dir, "shots", "c", "shot.png"), "png-bytes");
+  // Chats whose leases all ended earlier: one still open, one gone.
+  for (const [lease, thread] of [["kept", "open"], ["orphan", "closed"]] as const) {
+    await mkdir(join(dir, "shots", lease));
+    await writeFile(join(dir, "shots", lease, "thread"), thread);
+    await writeFile(join(dir, "shots", lease, "shot.png"), "png-bytes");
+  }
   const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
   const service = new DeviceService({
     settingsStore: new DeviceSettingsStore({ file: join(dir, "devices.json"), logger: quiet }),
@@ -420,7 +426,11 @@ test("start: a lease whose boot a restart interrupted is lost; one of a closed c
       ]
     );
     assert.deepEqual(host.released.map((entry) => entry.lease.id), ["c"]);
-    assert.equal(await service.screenshot("c", "shot"), null);
+    for (const lease of ["c", "orphan"]) assert.equal(await service.screenshot(lease, "shot"), null, lease);
+    assert.ok(await service.screenshot("kept", "shot"));
+    // Its device id was never stored: the host still hands back what the interrupted boot left.
+    await service.releaseLease("s", "user");
+    assert.deepEqual(host.released.map((entry) => entry.lease.id), ["c", "s"]);
   } finally {
     await service.stop();
     await rm(dir, { recursive: true, force: true });

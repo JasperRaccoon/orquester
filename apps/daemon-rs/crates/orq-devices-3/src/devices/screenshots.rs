@@ -83,23 +83,34 @@ impl DeviceScreenshots {
     /// The chat closed: every screenshot of its leases goes (after any write still running). Never fails, and runs to its end even
     /// when this future is dropped.
     pub async fn forget_thread(self: &Rc<Self>, thread_id: &str) {
-        let (this, before, thread_id) = (self.clone(), self.writes.borrow().clone(), thread_id.to_owned());
+        let thread_id = thread_id.to_owned();
+        self.forget(move |owner| owner == thread_id).await;
+    }
+
+    /// The screenshots of every chat `thread_exists` denies go: what an earlier daemon left of chats that closed.
+    pub async fn forget_missing_threads(self: &Rc<Self>, thread_exists: Rc<dyn Fn(&str) -> bool>) {
+        self.forget(move |owner| !thread_exists(owner)).await;
+    }
+
+    /// Queued: the directory of every lease whose chat is `gone` is removed.
+    async fn forget(self: &Rc<Self>, gone: impl Fn(&str) -> bool + 'static) {
+        let (this, before) = (self.clone(), self.writes.borrow().clone());
         let removed = rt::spawn(async move {
             before.await;
-            this.remove_thread(&thread_id).await;
+            this.remove_threads(gone).await;
         });
         self.writes.replace(removed.clone());
         removed.await;
     }
 
-    async fn remove_thread(&self, thread_id: &str) {
+    async fn remove_threads(&self, gone: impl Fn(&str) -> bool) {
         let Ok(leases) = fs::readdir(&self.dir).await else { return };
         for lease_id in leases {
             if !is_lease_id(&lease_id) {
                 continue;
             }
             let owner = fs::read_file_to_string(&join(&[&self.dir, &lease_id, "thread"])).await.ok();
-            if owner.as_deref() != Some(thread_id) {
+            if !owner.is_some_and(|owner| gone(&owner)) {
                 continue;
             }
             self.kept.borrow_mut().shift_remove(&lease_id);

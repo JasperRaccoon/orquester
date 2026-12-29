@@ -69,13 +69,23 @@ export class DeviceScreenshots {
 
   /** The chat closed: every screenshot of its leases goes (after any write still running). */
   forgetThread(threadId: string): Promise<void> {
-    const run = (): Promise<void> => this.removeThread(threadId);
+    return this.forget((owner) => owner === threadId);
+  }
+
+  /** The screenshots of every chat `threadExists` denies go: what an earlier daemon left of chats that closed. */
+  forgetMissingThreads(threadExists: (threadId: string) => boolean): Promise<void> {
+    return this.forget((owner) => !threadExists(owner));
+  }
+
+  /** Queued: the directory of every lease whose chat is `gone` is removed. */
+  private forget(gone: (threadId: string) => boolean): Promise<void> {
+    const run = (): Promise<void> => this.removeThreads(gone);
     const result = this.writes.then(run, run);
     this.writes = result;
     return result;
   }
 
-  private async removeThread(threadId: string): Promise<void> {
+  private async removeThreads(gone: (threadId: string) => boolean): Promise<void> {
     let leases: string[];
     try {
       leases = await readdir(this.dir);
@@ -85,7 +95,7 @@ export class DeviceScreenshots {
     for (const leaseId of leases) {
       if (!LEASE_ID.test(leaseId)) continue;
       const owner = await readFile(join(this.dir, leaseId, "thread"), "utf8").catch(() => null);
-      if (owner !== threadId) continue;
+      if (owner === null || !gone(owner)) continue;
       this.kept.delete(leaseId);
       await rm(join(this.dir, leaseId), { recursive: true, force: true }).catch(() => undefined);
     }

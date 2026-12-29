@@ -418,7 +418,7 @@ async fn a_host_that_goes_away_during_a_boot_loses_its_lease() {
     t.cleanup().await.unwrap();
 }
 
-/// start: a lease whose boot a restart interrupted is lost; one of a closed chat is released and its screenshots go
+/// start: a lease whose boot a restart interrupted is lost; releasing it reaches the host; one of a closed chat is released, and the screenshots of closed chats go
 #[rt::test]
 async fn a_restart_loses_interrupted_boots_and_releases_closed_chats() {
     let dir = temp_dir("orq-devices-restart-");
@@ -433,6 +433,11 @@ async fn a_restart_loses_interrupted_boots_and_releases_closed_chats() {
     dir.write("device-leases.json", rt::json::stringify(&json!({ "version": 1, "leases": leases })));
     dir.write("shots/c/thread", "closed");
     dir.write("shots/c/shot.png", "png-bytes");
+    // Chats whose leases all ended earlier: one still open, one gone.
+    for (lease, thread) in [("kept", "open"), ("orphan", "closed")] {
+        dir.write(&format!("shots/{lease}/thread"), thread);
+        dir.write(&format!("shots/{lease}/shot.png"), "png-bytes");
+    }
     let host = FakeDeviceHost::local();
     let store = |name: &str| DeviceStoreOptions { file: dir.join(name), logger: Some(silent()) };
     let mut deps = DeviceServiceDeps::new(
@@ -450,8 +455,15 @@ async fn a_restart_loses_interrupted_boots_and_releases_closed_chats() {
     service.start().await.unwrap();
     let leases: Vec<_> = service.lease_summaries(None).into_iter().map(|lease| (lease.id, lease.state)).collect();
     assert_eq!(leases, [("s".to_owned(), DeviceLeaseState::Lost), ("r".to_owned(), DeviceLeaseState::Ready)]);
-    assert_eq!(host.released.borrow().iter().map(|entry| entry.lease.id.clone()).collect::<Vec<_>>(), ["c"]);
-    assert_eq!(service.screenshot("c", "shot").await, None);
+    let released = || host.released.borrow().iter().map(|entry| entry.lease.id.clone()).collect::<Vec<_>>();
+    assert_eq!(released(), ["c"]);
+    for lease in ["c", "orphan"] {
+        assert_eq!(service.screenshot(lease, "shot").await, None, "{lease}");
+    }
+    assert!(service.screenshot("kept", "shot").await.is_some());
+    // Its device id was never stored: the host still hands back what the interrupted boot left.
+    service.release_lease("s", DeviceLeaseCloseReason::User, ReleaseLeaseOptions::default()).await;
+    assert_eq!(released(), ["c", "s"]);
     service.stop(DeviceServiceStopOptions::default()).await.unwrap();
 }
 

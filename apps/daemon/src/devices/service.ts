@@ -369,6 +369,8 @@ export class DeviceService implements DeviceToolsPort {
       }
     }
     if (changed) void this.deps.leaseStore.persist();
+    // A chat with no lease left is only known by its screenshots.
+    if (this.deps.threadExists) await this.deps.screenshots.forgetMissingThreads(this.deps.threadExists);
   }
 
   // -------------------------------------------------------------------------
@@ -981,7 +983,8 @@ export class DeviceService implements DeviceToolsPort {
     const lease = this.leases.find((entry) => entry.id === leaseId);
     if (!lease) return null;
     this.leases = this.leases.filter((entry) => entry.id !== leaseId);
-    this.opening.get(leaseId)?.abort();
+    const opening = this.opening.get(leaseId);
+    opening?.abort();
     this.progress.delete(leaseId);
     this.launchNotes.delete(leaseId);
     this.thumbnails.forget(leaseId);
@@ -996,9 +999,11 @@ export class DeviceService implements DeviceToolsPort {
     const host = this.hosts.get(lease.hostId);
     // Its port forwards close (and their `adb reverse` rules go while the device is still there).
     await this.forwards.close(lease.id, host && lease.deviceId !== null ? this.forwardTarget(lease, host) : null);
-    if (host && lease.deviceId !== null) {
-      // Its agent-device session ends first (Android gets its own keyboard back).
-      await this.deps.actions.end?.({ host, lease }).catch(() => undefined);
+    // Its agent-device session ends first (Android gets its own keyboard back).
+    if (host && lease.deviceId !== null) await this.deps.actions.end?.({ host, lease }).catch(() => undefined);
+    // Without a device id either its boot here still runs, and hands back what came up, or an earlier
+    // daemon died in it and only the host knows what it left.
+    if (host && (lease.deviceId !== null || !opening)) {
       await host.release(lease, { shutdown: options.shutdown === true }).catch((error) => this.logger.warn(`[devices] releasing ${describeLease(lease)} failed`, errorText(error)));
     }
     return summary;
