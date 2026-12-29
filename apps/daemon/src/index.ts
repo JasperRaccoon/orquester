@@ -945,7 +945,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     localTailscale,
     agentToolsChanged: () => {
       void services.sessionToolsRefresher
-        ?.refresh(null)
+        ?.refresh()
         .catch((error) => console.warn("session-tools: machine tools refresh failed", error instanceof Error ? error.message : String(error)));
     },
     logger: console
@@ -964,7 +964,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // Its tools follow the plugin switch: every chat's manifest is sent again.
     toolsChanged: () => {
       void services.sessionToolsRefresher
-        ?.refresh(null)
+        ?.refresh()
         .catch((error) => console.warn("session-tools: secrets tools refresh failed", error instanceof Error ? error.message : String(error)));
     },
     logger: console
@@ -1061,7 +1061,14 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
       state: { store: usageState, key: `claude:${home ?? ""}` }
     });
   const codexAccountSource = (home?: string) =>
-    createCodexSource({ userhome: resolved.vars.userhome, now: () => Date.now(), codexHome: home, logger: console });
+    createCodexSource({
+      userhome: resolved.vars.userhome,
+      now: () => Date.now(),
+      codexHome: home,
+      // Every managed home links its sessions/ to the System one.
+      sharedSessions: () => agentAccounts.list().accounts.some((a) => a.agent === "codex"),
+      logger: console
+    });
   const grokCliHome = process.env.GROK_HOME || join(resolved.vars.userhome, ".grok");
   // Grok System = the CLI login only. Managed homes are polled per-account below
   // (authFile), so they are NOT on the System chain.
@@ -1404,6 +1411,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     defaultAccountId: (agent) => (agent === "opencode" ? null : (agentAccounts.list().defaults[agent] ?? null)),
     // Read per call: an install or update from Settings > Agents patches the entry in place.
     cliVersion: (agent) => registry.get(agent)?.version ?? null,
+    cliVersionDetected: (agent) => registry.versionDetected(agent),
     // Preparers that run the CLI (Codex seeds its profile home's state DB).
     cliBin: (agent) => registry.get(agent)?.resolvedBin ?? null,
     // The prepared versions the agent host's live sessions (and starts in flight) launched from
@@ -1701,7 +1709,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     // `services` is read per call: the refresher is built below.
     toolsChanged: () => {
       void services.sessionToolsRefresher
-        ?.refresh(null)
+        ?.refresh()
         .catch((error) => console.warn("session-tools: knowledge tools refresh failed", error instanceof Error ? error.message : String(error)));
     },
     logger: console
@@ -1900,7 +1908,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
   agentChat.chat.lifecycle.on("closed", ({ id }: { id: string }) => sessionToolsRefresher.forget(id));
   // Every open chat gets its new tool list when boxes, devices, image generation or shared previews come or go.
   const pushTools = (): void =>
-    void sessionToolsRefresher.refresh(null).catch((error) => console.warn("session-tools: refresh failed", error instanceof Error ? error.message : String(error)));
+    void sessionToolsRefresher.refresh().catch((error) => console.warn("session-tools: refresh failed", error instanceof Error ? error.message : String(error)));
   temporaryBoxTools.onAvailabilityChange(pushTools);
   devices.onToolsChange(pushTools);
   gptImage.onToolsChange(pushTools);
@@ -2007,7 +2015,7 @@ export async function startDaemon(options: StartDaemonOptions = {}): Promise<Run
     .catch((error) => console.error("Knowledge Graph start failed", error instanceof Error ? error.message : error))
     .then(() => {
       console.log(`[boot] knowledge open in ${bootSeconds(performance.now() - knowledgeStartedAt)}`);
-      return sessionToolsRefresher.refresh(null);
+      return sessionToolsRefresher.refresh();
     })
     .catch((error) => console.warn("session-tools: refresh after knowledge open failed", error instanceof Error ? error.message : String(error)));
   limitRecovery.attachApi(services.internalApi);
@@ -5406,13 +5414,15 @@ export function createServer(
   // Register (upsert) a browser subscription.
   app.post<{ Body: PushSubscribeRequest }>("/api/push/subscriptions", async (request, reply): Promise<void> => {
     const body = (request.body ?? {}) as Partial<PushSubscribeRequest>;
-    if (!body.endpoint || !body.keys?.p256dh || !body.keys?.auth) {
+    const { p256dh, auth } = body.keys ?? {};
+    if (!body.endpoint || !p256dh || !auth || typeof p256dh !== "string" || typeof auth !== "string") {
       return reply.code(400).send({ code: "INVALID_REQUEST", message: "endpoint and keys required." });
     }
-    if (!isValidPushEndpoint(body.endpoint)) {
+    const endpoint = String(body.endpoint);
+    if (!isValidPushEndpoint(endpoint)) {
       return reply.code(400).send({ code: "INVALID_REQUEST", message: "endpoint must be a public https URL." });
     }
-    await push.subscribe({ endpoint: body.endpoint, keys: body.keys, userAgent: body.userAgent });
+    await push.subscribe({ endpoint, keys: { p256dh, auth }, userAgent: typeof body.userAgent === "string" ? body.userAgent : undefined });
     return reply.code(204).send();
   });
 
@@ -5575,12 +5585,13 @@ export function createServer(
 
       socket.on("message", async (raw, isBinary) => {
         if (isBinary) return; // client never sends binary
-        let msg: BrowserClientMessage;
+        let msg: BrowserClientMessage | null;
         try {
           msg = JSON.parse(raw.toString());
         } catch {
           return;
         }
+        if (msg === null || typeof msg !== "object") return;
         if (msg.t === "ping") {
           sendJson({ t: "pong" });
           return;
@@ -5795,7 +5806,7 @@ export function createServer(
   // (`executorPorts.approvals`) `connectExecutor` wires in `startDaemon`.
   // Session tools — the agent host's call-back route, SOCKET-ONLY: never
   // on remote HTTP. It also requires the host's own bearer, and derives
-  // the caller from the thread's tab record and snapshot. Handlers reach
+  // the caller from the thread's tab record and head. Handlers reach
   // the daemon through the unix app's in-process client, as the workflow
   // engine does, each request carrying the agent's principal.
   if (options.mode === "local") {
