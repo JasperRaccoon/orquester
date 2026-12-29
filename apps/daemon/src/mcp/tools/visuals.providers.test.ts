@@ -54,6 +54,7 @@ import { normalizeOpenCodeEvent } from "../../agent-host/adapters/opencode/norma
 import { asRawEvent } from "../../agent-host/adapters/opencode/protocol.ts";
 import { openCodeSessionToolsServerName } from "../../agent-host/adapters/opencode/session-tools.ts";
 import { createSessionState } from "../../agent-host/adapters/opencode/state.ts";
+import { readFixture } from "../../agent-host/adapters/opencode/testing/fixtures.ts";
 import { createIngestion } from "../../agent-host/ingestion/index.ts";
 import { FakeClock, RecordingLiveness, RecordingSink, counterIdGen } from "../../agent-host/ingestion/test-harness.ts";
 import type { ThreadCaller } from "../catalog/contract.ts";
@@ -258,10 +259,7 @@ function openCodeState(result: CallToolResult): Record<string, unknown> {
 function openCodeEvents(tool: string, args: Record<string, unknown>, result: CallToolResult): RuntimeEvent[] {
   const CALL = "tool_bash_hUFbWmc0v5dvHJZ6lgfR";
   const qualified = `${openCodeSessionToolsServerName(THREAD)}_${tool}`;
-  const records = readFileSync(join(FIXTURES, "opencode/03-permission-ask-reply-once.ndjson"), "utf8")
-    .split("\n")
-    .filter((line) => line.trim())
-    .map((line) => JSON.parse(line) as { kind: string; data: any });
+  const records = readFixture("03-permission-ask-reply-once.ndjson") as { kind: string; data: any }[];
   const parts = records.filter(
     (record) => record.kind === "sse" && record.data?.type === "message.part.updated" && record.data.properties?.part?.callID === CALL
   );
