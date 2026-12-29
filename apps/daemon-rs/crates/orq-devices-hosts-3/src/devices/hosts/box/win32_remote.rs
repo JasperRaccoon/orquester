@@ -15,7 +15,7 @@
 //! - **GPU:** the modes a golden snapshot tries, in order: `-gpu host` (the GPU's OpenGL driver) in the interactive desktop session
 //!   through orq-agent's desktop-session helper, only while the box advertises `desktop-session`; `-gpu angle_indirect` (Direct3D 11
 //!   through ANGLE) from the service session; then software (`swiftshader_indirect`). A hardware mode whose boot renders in software
-//!   fails, and is remembered for that GPU, driver and emulator (later goldens skip it).
+//!   fails; one that failed while a later mode worked is remembered for that GPU, driver and emulator (later goldens skip it).
 //! - **Capacity:** from free RAM (each emulator gets 1536 MB of guest RAM), CPUs and disk.
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{DeviceCapacityBasis, DeviceHostAccel, MachineProblem, MachineProblemCode};
@@ -79,7 +79,8 @@ pub fn windows_command_line(args: &[impl AsRef<str>]) -> String {
 // PowerShell
 
 /// Before every script: stop on cmdlet errors, no progress records (they arrive as CLIXML on stderr), `Write-OrqJson` (one ASCII
-/// JSON line), `Invoke-Native` (a program's exit code and output; its stderr is not turned into a terminating error).
+/// JSON line), `Invoke-Native` (a program's exit code and output; its stderr is not turned into a terminating error), `Get-OrqPinned`
+/// (a URL downloaded with curl.exe, else Invoke-WebRequest, to a file unless it is there with that lowercase SHA-256, checked).
 pub const POWERSHELL_PRELUDE: &str = r#"$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 function Write-OrqJson($value) {
@@ -102,6 +103,26 @@ function Invoke-Native([string]$exe, [string[]]$arguments) {
   } finally {
     $ErrorActionPreference = $saved
   }
+}
+function Get-OrqPinned([string]$url, [string]$sha, [string]$file) {
+  $pinned = { param($path) (Test-Path -LiteralPath $path) -and ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -eq $sha) }
+  if (& $pinned $file) { return }
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $file) | Out-Null
+  $part = $file + '.part'
+  Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+  $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+  if (Test-Path -LiteralPath $curl) {
+    $run = Invoke-Native $curl @('-fsSL', '--retry', '3', '-o', $part, $url)
+    if ($run.exitCode -ne 0) { throw ('downloading ' + $url + ' failed (curl exit ' + $run.exitCode + '): ' + $run.output.Trim()) }
+  } else {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $part
+  }
+  if (-not (& $pinned $part)) {
+    Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+    throw ('the download of ' + $url + ' did not match its pinned checksum')
+  }
+  Move-Item -LiteralPath $part -Destination $file -Force
 }
 "#;
 
@@ -131,8 +152,7 @@ pub fn parse_power_shell_json(stdout: &str) -> Option<Map<String, Value>> {
 
 /// The probe: who orq-agent runs as, the user profile the device root lives in (orq-agent's own, or, as the LocalSystem service, the
 /// console user's, else the most recently used one), memory, CPUs, disk under the root, Windows Hypervisor Platform and whether the
-/// hypervisor runs, the GPUs, the desktop sessions (an `explorer.exe` outside session 0), what of the toolchain is there, and
-/// `emulator -accel-check` once the emulator is. No secrets.
+/// hypervisor runs, the GPUs, and `emulator -accel-check` once the emulator is installed. No secrets.
 pub const WIN_PROBE_SCRIPT: &str = r#"$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $sid = $identity.User.Value
 $service = @('S-1-5-18', 'S-1-5-19', 'S-1-5-20') -contains $sid
@@ -142,21 +162,19 @@ $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $feature = Get-CimInstance Win32_OptionalFeature -Filter "Name='HypervisorPlatform'"
 $console = [string]$cs.UserName
 $profilePath = $null
-$profileSource = $null
 if (-not $service) {
   $profilePath = $env:USERPROFILE
-  $profileSource = 'self'
 } else {
   if ($console) {
     try {
       $consoleSid = (New-Object Security.Principal.NTAccount($console)).Translate([Security.Principal.SecurityIdentifier]).Value
       $entry = Get-CimInstance Win32_UserProfile -Filter "SID='$consoleSid'"
-      if ($entry -and $entry.LocalPath) { $profilePath = [string]$entry.LocalPath; $profileSource = 'console' }
+      if ($entry -and $entry.LocalPath) { $profilePath = [string]$entry.LocalPath }
     } catch { }
   }
   if (-not $profilePath) {
     $entry = Get-CimInstance Win32_UserProfile | Where-Object { -not $_.Special -and $_.LocalPath } | Sort-Object LastUseTime -Descending | Select-Object -First 1
-    if ($entry) { $profilePath = [string]$entry.LocalPath; $profileSource = 'recent' }
+    if ($entry) { $profilePath = [string]$entry.LocalPath }
   }
 }
 $root = $null
@@ -164,15 +182,9 @@ if ($profilePath) { $root = Join-Path $profilePath '.orquester\devices' }
 $base = $root
 if (-not $base) { $base = $env:SystemDrive + '\' }
 $drive = Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='" + (Split-Path -Qualifier $base) + "'")
-$sessions = @(Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" | ForEach-Object { [int]$_.SessionId } | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
 $gpus = @(Get-CimInstance Win32_VideoController | ForEach-Object { @{ name = [string]$_.Name; driver = [string]$_.DriverVersion; status = [string]$_.Status } })
-$node = $null
-$java = $false
 $accel = $null
 if ($root) {
-  $nodeExe = Join-Path $root 'node\node.exe'
-  if (Test-Path -LiteralPath $nodeExe) { $node = @{ path = $nodeExe; version = (Invoke-Native $nodeExe @('--version')).output.Trim() } }
-  $java = Test-Path -LiteralPath (Join-Path $root 'jre\bin\java.exe')
   $emulator = Join-Path $root 'android-sdk\emulator\emulator.exe'
   if (Test-Path -LiteralPath $emulator) { $accel = Invoke-Native $emulator @('-accel-check') }
 }
@@ -182,17 +194,12 @@ $hvp = $null
 if ($feature) { $hvp = [int]$feature.InstallState }
 Write-OrqJson @{
   os = 'win32'
-  caption = [string]$os.Caption
-  build = [string]$os.BuildNumber
   user = [string]$identity.Name
   service = $service
   consoleUser = $console
-  desktopSessions = $sessions
   profile = $profilePath
-  profileSource = $profileSource
   root = $root
   cpus = [int]$cs.NumberOfLogicalProcessors
-  totalMemBytes = [int64]$cs.TotalPhysicalMemory
   freeMemBytes = [int64]$os.FreePhysicalMemory * 1024
   diskFreeBytes = $(if ($drive) { [int64]$drive.FreeSpace } else { $null })
   hypervisorPlatform = $hvp
@@ -200,16 +207,14 @@ Write-OrqJson @{
   firmwareVirtualization = $firmware
   gpus = $gpus
   path = [string]$env:Path
-  node = $node
-  java = $java
   accel = $accel
 }
 "#;
 
-/// A pinned archive into place: `ORQ_URL` downloaded (curl.exe, else Invoke-WebRequest) to `ORQ_ZIP` unless it is there with SHA-256
-/// `ORQ_SHA256`, checked, unpacked (tar.exe, else Expand-Archive) into a staging dir, its `ORQ_INNER` dir (which must hold
-/// `ORQ_CHECK`) moved to `ORQ_DEST`, the pin recorded in `ORQ_DEST\.orq-pin`, the archive removed. Already there with that pin:
-/// nothing to do. Prints `{ok, cached}` or `{ok: false, error}` (the exit code says nothing).
+/// A pinned archive into place: `ORQ_URL` downloaded to `ORQ_ZIP` (`Get-OrqPinned`), unpacked (tar.exe, else Expand-Archive) into a
+/// staging dir, its `ORQ_INNER` dir (which must hold `ORQ_CHECK`) moved to `ORQ_DEST`, the pin recorded in `ORQ_DEST\.orq-pin`, the
+/// archive removed. Already there with that pin: nothing to do. Prints `{ok, cached}` or `{ok: false, error}` (the exit code says
+/// nothing).
 pub const WIN_INSTALL_ARCHIVE_SCRIPT: &str = r#"try {
   $sha = $env:ORQ_SHA256.ToLowerInvariant()
   $zip = $env:ORQ_ZIP
@@ -218,25 +223,7 @@ pub const WIN_INSTALL_ARCHIVE_SCRIPT: &str = r#"try {
   if ((Test-Path -LiteralPath $pin) -and ((Get-Content -LiteralPath $pin -Raw).Trim() -eq $sha) -and (Test-Path -LiteralPath (Join-Path $dest $env:ORQ_CHECK))) {
     Write-OrqJson @{ ok = $true; cached = $true }
   } else {
-  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $zip) | Out-Null
-  $pinned = { param($file) (Test-Path -LiteralPath $file) -and ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -eq $sha) }
-  if (-not (& $pinned $zip)) {
-    $part = $zip + '.part'
-    Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
-    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
-    if (Test-Path -LiteralPath $curl) {
-      $run = Invoke-Native $curl @('-fsSL', '--retry', '3', '-o', $part, $env:ORQ_URL)
-      if ($run.exitCode -ne 0) { throw ('downloading ' + $env:ORQ_URL + ' failed (curl exit ' + $run.exitCode + '): ' + $run.output.Trim()) }
-    } else {
-      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-      Invoke-WebRequest -UseBasicParsing -Uri $env:ORQ_URL -OutFile $part
-    }
-    if (-not (& $pinned $part)) {
-      Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
-      throw ('the download of ' + $env:ORQ_URL + ' did not match its pinned checksum')
-    }
-    Move-Item -LiteralPath $part -Destination $zip -Force
-  }
+  Get-OrqPinned $env:ORQ_URL $sha $zip
   $staging = $dest + '.staging'
   if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
   New-Item -ItemType Directory -Force -Path $staging | Out-Null
@@ -264,27 +251,7 @@ pub const WIN_INSTALL_ARCHIVE_SCRIPT: &str = r#"try {
 
 /// A pinned file to `ORQ_DEST` unless it is there with SHA-256 `ORQ_SHA256` (scrcpy-server). Prints `{ok}` or `{ok: false, error}`.
 pub const WIN_DOWNLOAD_SCRIPT: &str = r#"try {
-  $sha = $env:ORQ_SHA256.ToLowerInvariant()
-  $dest = $env:ORQ_DEST
-  $pinned = { param($file) (Test-Path -LiteralPath $file) -and ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -eq $sha) }
-  if (-not (& $pinned $dest)) {
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
-    $part = $dest + '.part'
-    Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
-    $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
-    if (Test-Path -LiteralPath $curl) {
-      $run = Invoke-Native $curl @('-fsSL', '--retry', '3', '-o', $part, $env:ORQ_URL)
-      if ($run.exitCode -ne 0) { throw ('downloading ' + $env:ORQ_URL + ' failed (curl exit ' + $run.exitCode + ')') }
-    } else {
-      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-      Invoke-WebRequest -UseBasicParsing -Uri $env:ORQ_URL -OutFile $part
-    }
-    if (-not (& $pinned $part)) {
-      Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
-      throw ('the download of ' + $env:ORQ_URL + ' did not match its pinned checksum')
-    }
-    Move-Item -LiteralPath $part -Destination $dest -Force
-  }
+  Get-OrqPinned $env:ORQ_URL ($env:ORQ_SHA256.ToLowerInvariant()) $env:ORQ_DEST
   Write-OrqJson @{ ok = $true }
 } catch {
   Write-OrqJson @{ ok = $false; error = $_.Exception.Message }
@@ -340,62 +307,26 @@ pub struct WindowsGpuAdapter {
     pub status: String,
 }
 
-rt::string_enum! {
-    /// [`AccelCheck::hypervisor`].
-    pub enum AccelHypervisor {
-        Whpx = "whpx",
-        Aehd = "aehd",
-        Haxm = "haxm",
-        Kvm = "kvm",
-    }
-}
-
 /// `emulator -accel-check`: `accel:` / status (0 = usable) / message lines / `accel`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AccelCheck {
     pub status: Option<i64>,
     pub message: String,
-    /// The hypervisor it names.
-    pub hypervisor: Option<AccelHypervisor>,
-}
-
-rt::string_enum! {
-    /// Whose profile holds the device root ([`WindowsAndroidProbe::profile_source`]).
-    pub enum WindowsProfileSource {
-        Own = "self",
-        Console = "console",
-        Recent = "recent",
-    }
-}
-
-/// [`WindowsAndroidProbe::node`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WindowsNodeProbe {
-    /// `/` separators.
-    pub path: String,
-    pub version: String,
-    pub major: Option<i64>,
 }
 
 /// What [`WIN_PROBE_SCRIPT`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowsAndroidProbe {
-    pub caption: String,
-    pub build: String,
     /// `MACHINE\user` orq-agent runs as.
     pub user: String,
     /// orq-agent runs as a service account (LocalSystem): the device root is a user's profile.
     pub service: bool,
     /// `MACHINE\user` signed in at the console; `None` when nobody is.
     pub console_user: Option<String>,
-    /// Sessions with a desktop (`explorer.exe`), session 0 excluded.
-    pub desktop_sessions: Vec<i64>,
     pub profile: Option<String>,
-    pub profile_source: Option<WindowsProfileSource>,
     /// The device root (`<profile>\.orquester\devices`, `/` separators here); `None` without a profile.
     pub root: Option<String>,
     pub cpus: i64,
-    pub total_mem_bytes: Option<i64>,
     pub free_mem_bytes: Option<i64>,
     pub disk_free_bytes: Option<i64>,
     /// Win32_OptionalFeature InstallState of HypervisorPlatform: 1 enabled, 2 disabled, 3 absent; `None` unknown.
@@ -405,8 +336,6 @@ pub struct WindowsAndroidProbe {
     pub gpus: Vec<WindowsGpuAdapter>,
     /// The PATH processes get there (`;`-separated, Windows spelling).
     pub path: String,
-    pub node: Option<WindowsNodeProbe>,
-    pub java: bool,
     /// `None` until the emulator is installed.
     pub accel: Option<AccelCheck>,
 }
@@ -429,18 +358,7 @@ pub fn parse_accel_check(output: &str) -> AccelCheck {
     };
     let status = body.first().filter(|line| start.is_some() && rt::re!(r"^\d+$").test(line)).map(|line| num::number(line) as i64);
     let message = body[usize::from(status.is_some())..].iter().copied().filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
-    let hypervisor = if rt::re!(r"\bWHPX\b", "i").test(&message) {
-        Some(AccelHypervisor::Whpx)
-    } else if rt::re!(r"\b(AEHD|GVM)\b", "i").test(&message) {
-        Some(AccelHypervisor::Aehd)
-    } else if rt::re!(r"\bHAXM\b", "i").test(&message) {
-        Some(AccelHypervisor::Haxm)
-    } else if rt::re!(r"\bKVM\b").test(&message) {
-        Some(AccelHypervisor::Kvm)
-    } else {
-        None
-    };
-    AccelCheck { status, message, hypervisor }
+    AccelCheck { status, message }
 }
 
 /// The probe's JSON line; fails when it is not one.
@@ -451,13 +369,6 @@ pub fn parse_windows_probe(stdout: &str) -> rt::Result<WindowsAndroidProbe> {
     let int = |key: &str| value.get(key).and_then(Value::as_f64).map(|n| n as i64);
     let truth = |key: &str| value.get(key) == Some(&Value::Bool(true));
     let object = |key: &str| value.get(key).and_then(Value::as_object);
-    let positive = |entry: &Value| entry.as_i64().filter(|session| *session > 0);
-    let desktop_sessions = match value.get("desktopSessions") {
-        Some(Value::Array(sessions)) => sessions.iter().filter_map(positive).collect(),
-        // PowerShell writes a list of one as the item itself.
-        Some(session) => positive(session).into_iter().collect(),
-        None => Vec::new(),
-    };
     let adapter = |entry: &Value| {
         let gpu = entry.as_object()?;
         let part = |key: &str| str_of(gpu.get(key));
@@ -468,22 +379,13 @@ pub fn parse_windows_probe(stdout: &str) -> rt::Result<WindowsAndroidProbe> {
         Some(gpu) => adapter(gpu).into_iter().collect(),
         None => Vec::new(),
     };
-    let node = object("node").and_then(|node| Some((str_of(node.get("path"))?, str_of(node.get("version"))?))).map(|(path, version)| {
-        let major = rt::re!(r"^v?(\d+)\.").exec(&version).map(|found| num::number(found.str(1)) as i64);
-        WindowsNodeProbe { path: from_windows_path(&path), version, major }
-    });
     Ok(WindowsAndroidProbe {
-        caption: text("caption").unwrap_or_else(|| "Windows".to_owned()),
-        build: text("build").unwrap_or_default(),
         user: text("user").unwrap_or_default(),
         service: truth("service"),
         console_user: text("consoleUser"),
-        desktop_sessions,
         profile: text("profile"),
-        profile_source: text("profileSource").and_then(|source| WindowsProfileSource::from_name(&source)),
         root: text("root").map(|root| from_windows_path(&root)),
         cpus: int("cpus").unwrap_or(1).max(1),
-        total_mem_bytes: int("totalMemBytes"),
         free_mem_bytes: int("freeMemBytes"),
         disk_free_bytes: int("diskFreeBytes"),
         hypervisor_platform: int("hypervisorPlatform"),
@@ -491,8 +393,6 @@ pub fn parse_windows_probe(stdout: &str) -> rt::Result<WindowsAndroidProbe> {
         firmware_virtualization: value.get("firmwareVirtualization").and_then(Value::as_bool),
         gpus,
         path: text("path").unwrap_or_else(|| r"C:\Windows\System32;C:\Windows".to_owned()),
-        node,
-        java: truth("java"),
         accel: object("accel").map(|accel| parse_accel_check(accel.get("output").and_then(Value::as_str).unwrap_or_default())),
     })
 }
@@ -877,8 +777,9 @@ impl ErrorClass for NoDesktopSessionError {
     }
 }
 
-/// Try `plan` in order until one attempt works: a failed hardware mode is reported to `remember` (`(entry, failed)`; later goldens
-/// skip it), a missing desktop session only moves on. Resolves the attempt that worked; fails with every failure when none did, or at
+/// Try `plan` in order until one attempt works. The hardware modes that failed before it are then reported to `remember`
+/// (`(entry, failed)`; later goldens skip them): a machine where no mode works has another problem (a full disk, a lost link), and a
+/// missing desktop session is no GPU failure either. Resolves the attempt that worked; fails with every failure when none did, or at
 /// once when `signal` aborted.
 pub async fn try_gpu_modes(
     plan: &[WindowsGpuAttempt],
@@ -886,23 +787,25 @@ pub async fn try_gpu_modes(
     remember: impl AsyncFn(WindowsGpuAttempt, bool) -> rt::Result<()>,
     signal: &AbortSignal,
 ) -> rt::Result<WindowsGpuAttempt> {
-    let mut failures = Vec::new();
+    let (mut failures, mut gpu_failed) = (Vec::new(), Vec::new());
     for entry in plan.iter().copied() {
-        let tried = async {
-            attempt(entry).await?;
-            if entry.hardware {
-                remember(entry, false).await?;
+        if let Err(error) = attempt(entry).await {
+            if signal.aborted() {
+                return Err(error);
             }
-            rt::Result::<()>::Ok(())
-        };
-        let Err(error) = tried.await else { return Ok(entry) };
-        if signal.aborted() {
-            return Err(error);
+            failures.push(format!("{}: {}", entry.gpu, error.message()));
+            if entry.hardware && !error.is::<NoDesktopSessionError>() {
+                gpu_failed.push(entry);
+            }
+            continue;
         }
-        failures.push(format!("{}: {}", entry.gpu, error.message()));
-        if entry.hardware && !error.is::<NoDesktopSessionError>() {
-            remember(entry, true).await?;
+        for failed in gpu_failed {
+            remember(failed, true).await?;
         }
+        if entry.hardware {
+            remember(entry, false).await?;
+        }
+        return Ok(entry);
     }
     Err(Error::new(failures.join("; ")))
 }
@@ -1016,8 +919,7 @@ pub struct WindowsProblemsInput {
 pub fn windows_probe_problems(probe: &WindowsAndroidProbe, input: &WindowsProblemsInput) -> Vec<MachineProblem> {
     let machine = &input.machine;
     let mut problems = Vec::from_iter(whpx_problem(probe, machine));
-    let on_gpu = [WINDOWS_ANGLE_GPU_MODE, WINDOWS_HOST_GPU_MODE].iter().any(|mode| input.golden_gpu.as_deref() == Some(mode.as_str()));
-    if input.desktop_session || on_gpu {
+    if input.desktop_session || input.golden_gpu.as_deref() == Some(WINDOWS_ANGLE_GPU_MODE.as_str()) {
         return problems;
     }
     let (message, fix) = if probe.console_user.is_some() {
