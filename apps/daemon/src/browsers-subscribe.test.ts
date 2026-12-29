@@ -235,6 +235,38 @@ test("a failed load is retried only while the tab still shows it", async (t) => 
   assert.equal(chrome.visited.length, 2, "another address, or a page that loaded");
 });
 
+test("a tab a link took to an address as it is loads what is found for it, unless it was refused", async (t) => {
+  const history = [{ url: "http://localhost:3000/" }];
+  const chrome = fakeChrome(jpegShot, { "Page.getNavigationHistory": async () => ({ currentIndex: 0, entries: history }) });
+  const manager = await managerWith(t, async () => chrome);
+  let away = false;
+  manager.setBeforeLoad(async (_projectPath, url) => {
+    if (away) throw new Error("The project's box is not connected.");
+    return url.replace("localhost:3000", "localhost:50000");
+  });
+  const tab = await manager.create("/ws/acme/app");
+  const linked = "http://localhost:3000/";
+  // The page went there by itself: the record follows it.
+  chrome.at.url = linked;
+  await manager.navigate(tab.id, "forward");
+  assert.equal(manager.get(tab.id)!.url, linked);
+  await manager.replaceLoad(tab.id, "http://localhost:4000/");
+  assert.deepEqual(chrome.visited, []);
+  await manager.replaceLoad(tab.id, linked);
+  assert.deepEqual(chrome.visited, ["http://localhost:50000/"]);
+  // What answered there is not a page the browser can show.
+  chrome.at.url = "chrome-error://chromewebdata/";
+  await manager.replaceLoad(tab.id, linked);
+  assert.equal(chrome.visited.length, 2);
+  chrome.at.url = linked;
+  away = true;
+  await manager.replaceLoad(tab.id, linked);
+  assert.equal(manager.get(tab.id)!.status, "error");
+  away = false;
+  await manager.replaceLoad(tab.id, linked);
+  assert.equal(chrome.visited.length, 2, "a refused address waits for retryFailedLoad");
+});
+
 test("an address that can be reached while its page is still being made is loaded", async (t) => {
   const chrome = fakeChrome(jpegShot);
   const manager = await managerWith(t, async () => chrome);

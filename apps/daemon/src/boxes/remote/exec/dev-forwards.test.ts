@@ -57,14 +57,18 @@ function rig(options: { ports?: BoxListeningPort[]; fakeForward?: boolean; brows
   const sessionEvents = new EventEmitter();
   const browserEvents = new EventEmitter();
   const retried: string[] = [];
+  const replaced: string[] = [];
+  const warnings: unknown[] = [];
   const forwards = new BoxDevForwards({
     registry: boxes.registry,
     hub: boxes.hub,
     sessions: { list: (projectPath) => sessions.filter((s) => projectPath === undefined || s.projectPath === projectPath), lifecycle: sessionEvents },
     browsers: {
       list: (projectPath) => tabs.filter((t) => projectPath === undefined || t.projectPath === projectPath), lifecycle: browserEvents,
-      retryFailedLoad: async (id, url) => void retried.push(`${id} ${url}`)
+      retryFailedLoad: async (id, url) => void retried.push(`${id} ${url}`),
+      replaceLoad: async (id, url) => void replaced.push(`${id} ${url}`)
     },
+    logger: { warn: (message, meta) => warnings.push([message, meta?.port]) },
     ...(options.browserInBox !== undefined ? { browserRunsInBox: (projectPath: string) => options.browserInBox! && boxes.registry.locate(projectPath).kind === "box" } : {}),
     ...(options.ownPorts ? { ownPorts: (boxId: string) => (boxId === "box-1" ? options.ownPorts! : []) } : {}),
     ...(options.saved ? { saved: options.saved } : {})
@@ -76,6 +80,8 @@ function rig(options: { ports?: BoxListeningPort[]; fakeForward?: boolean; brows
     forwardCalls,
     closed,
     retried,
+    replaced,
+    warnings,
     nextClosed: () => new Promise<number>((resolve) => forwardEvents.once("closed", resolve)),
     sessionEvents,
     browserEvents,
@@ -199,6 +205,26 @@ test("a box tab on a port the host has in use loads a forward on a free port, ne
     assert.equal(await r.forwards.addressFor("/srv/workspaces/acme/host-project", "http://localhost:3000/"), "http://localhost:3000/");
     r.connection.setConnected(false);
     await assert.rejects(r.forwards.addressFor(PROJECT, "http://localhost:3000/"), { code: "BOX_NOT_READY" });
+  } finally {
+    await r.forwards.dispose();
+  }
+});
+
+test("a tab a link took to a port the host has in use is moved to the box's own server; the refused port is logged once per tab", async () => {
+  const r = rig({ fakeForward: true, ports: [], hostPortsInUse: [3000] });
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  try {
+    const tab = { id: "tab-1", projectPath: PROJECT, url: "http://localhost:3000/a" };
+    for (const linked of [tab, tab, { ...tab, id: "tab-2" }]) {
+      r.browserEvents.emit("updated", linked);
+      await settled();
+    }
+    assert.deepEqual(r.replaced, ["tab-1 http://localhost:3000/a", "tab-1 http://localhost:3000/a", "tab-2 http://localhost:3000/a"]);
+    assert.deepEqual(r.warnings, [["box port forward failed", 3000], ["box port forward failed", 3000]]);
+    // The host's own tab keeps the host's service.
+    r.browserEvents.emit("updated", { ...tab, projectPath: "/srv/workspaces/acme/host-project" });
+    await settled();
+    assert.equal(r.replaced.length, 3);
   } finally {
     await r.forwards.dispose();
   }

@@ -53,10 +53,16 @@ struct Browsers {
     lifecycle: BrowserLifecycle,
     /// `<tab id> <url>` of each load tried again.
     retried: RefCell<Vec<String>>,
+    /// `<tab id> <url>` of each load replaced.
+    replaced: RefCell<Vec<String>>,
 }
 impl BoxDevForwardBrowsers for Browsers {
     fn retry_failed_load(self: Rc<Self>, id: String, url: String) -> LocalBoxFuture<'static, Result<()>> {
         self.retried.borrow_mut().push(format!("{id} {url}"));
+        Box::pin(async { Ok(()) })
+    }
+    fn replace_load(self: Rc<Self>, id: String, url: String) -> LocalBoxFuture<'static, Result<()>> {
+        self.replaced.borrow_mut().push(format!("{id} {url}"));
         Box::pin(async { Ok(()) })
     }
     fn list(&self, project_path: Option<&str>) -> Vec<BoxDevForwardTab> {
@@ -109,6 +115,8 @@ struct Rig {
     forward_events: Emitter<u16>,
     sessions: Rc<Sessions>,
     browsers: Rc<Browsers>,
+    /// `(message, port)` of each warning.
+    warnings: Rc<RefCell<Vec<(String, Value)>>>,
 }
 impl Rig {
     fn next_closed(&self) -> Promise<u16> {
@@ -161,7 +169,10 @@ fn rig(options: RigOptions) -> Rig {
     let sessions = Rc::new(Sessions { list: RefCell::new(vec![session(SessionStatus::Running)]), lifecycle: SessionLifecycle::default() });
     let browsers = Rc::new(Browsers::default());
     let registry = boxes.registry.clone();
+    let warnings: Rc<RefCell<Vec<(String, Value)>>> = Rc::default();
+    let warned = warnings.clone();
     let forwards = BoxDevForwards::new(BoxDevForwardDeps {
+        logger: Some(Rc::new(move |message, meta| warned.borrow_mut().push((message.to_owned(), meta.get("port").cloned().unwrap_or_default())))),
         browser_runs_in_box: options
             .browser_in_box
             .map(|in_box| Rc::new(move |path: &str| in_box && matches!(registry.locate(path), ProjectLocation::Box { .. })) as Rc<dyn Fn(&str) -> bool>),
@@ -171,7 +182,7 @@ fn rig(options: RigOptions) -> Rig {
         saved: options.saved,
         ..BoxDevForwardDeps::new(boxes.registry.clone(), boxes.hub.clone(), sessions.clone(), browsers.clone())
     });
-    Rig { connection, boxes, forwards, forward_calls, closed, forward_events, sessions, browsers }
+    Rig { connection, boxes, forwards, forward_calls, closed, forward_events, sessions, browsers, warnings }
 }
 
 /// "a sniffed box dev server is suggested at its host forward, which really reaches it"
@@ -278,6 +289,26 @@ async fn a_box_tab_on_a_port_the_host_has_in_use_loads_a_forward_on_a_free_port(
     r.connection.set_connected(false);
     let away = r.forwards.address_for(PROJECT, "http://localhost:3000/").await.unwrap_err();
     assert_eq!(away.code(), Some("BOX_NOT_READY"));
+    r.forwards.dispose().await;
+}
+
+/// "a tab a link took to a port the host has in use is moved to the box's own server; the refused port is logged once per tab"
+#[rt::test]
+async fn a_tab_a_link_took_to_a_port_the_host_has_in_use_is_moved() {
+    let r = rig(RigOptions { fake_forward: true, ports: Some(Vec::new()), host_ports_in_use: vec![3000], ..Default::default() });
+    let url = "http://localhost:3000/a";
+    for id in ["tab-1", "tab-1", "tab-2"] {
+        r.browsers.lifecycle.updated.emit(&BrowserSummary { id: id.into(), ..Rig::browser(url) });
+        rt::promise::after_microtasks(20).await;
+    }
+    let moved = ["tab-1 http://localhost:3000/a", "tab-1 http://localhost:3000/a", "tab-2 http://localhost:3000/a"];
+    assert_eq!(*r.browsers.replaced.borrow(), moved);
+    let refused = ("box port forward failed".to_owned(), Value::from(3000));
+    assert_eq!(*r.warnings.borrow(), [refused.clone(), refused]);
+    // The host's own tab keeps the host's service.
+    r.browsers.lifecycle.updated.emit(&BrowserSummary { project_path: HOST_PROJECT.into(), ..Rig::browser(url) });
+    rt::promise::after_microtasks(20).await;
+    assert_eq!(r.browsers.replaced.borrow().len(), 3);
     r.forwards.dispose().await;
 }
 

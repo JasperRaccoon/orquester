@@ -16,7 +16,8 @@
  *   that no forward serves gets a same-port forward (the port the tab already
  *   points at) before its page loads. When the host has that port in use, the
  *   tab loads a forward on a free one instead (`addressFor`): never what the
- *   host has there.
+ *   host has there. A link or a redirect loads its address without asking, so a
+ *   tab that got to the host's port that way is moved to such a forward.
  * - A page that failed to load for want of its forward (a link to another port,
  *   a box that was away) is loaded again once that is there.
  * - The host port of a forward a tab points at is remembered with its box port
@@ -57,6 +58,8 @@ export interface BoxDevForwardDeps {
     lifecycle: EventEmitter;
     /** Loads `url` again in a tab that failed to load it. */
     retryFailedLoad(id: string, url: string): Promise<void>;
+    /** Loads what `addressFor` answers for `url` in a tab that shows what the host has there. */
+    replaceLoad(id: string, url: string): Promise<void>;
   };
   /** Box projects whose Browser tab runs Chromium in the box (`BoxBrowsers.runsInBox`); none when absent. */
   browserRunsInBox?: (projectPath: string) => boolean;
@@ -154,6 +157,8 @@ export class BoxDevForwards {
   private readonly forwards = new Map<string, Set<ForwardEntry>>();
   /** The forwards tabs point at, as last written to `deps.saved.file`. */
   private saved: SavedForward[];
+  /** Tab id → the host ports it asked for that could not be forwarded, each logged once. */
+  private readonly refusedPorts = new Map<string, Set<number>>();
   /** The writes of `deps.saved.file`, in order. */
   private saveQueue: Promise<void> = Promise.resolve();
   private readonly unsubscribe: (() => void)[] = [];
@@ -161,7 +166,8 @@ export class BoxDevForwards {
   constructor(private readonly deps: BoxDevForwardDeps) {
     this.saved = readSavedForwards(deps.saved?.file);
     const sweep = (): void => void this.sweep();
-    const onTabClosed = (): void => {
+    const onTabClosed = ({ id }: { id: string }): void => {
+      this.refusedPorts.delete(id);
       this.rememberTabs();
       sweep();
     };
@@ -336,7 +342,7 @@ export class BoxDevForwards {
    * A box project's tab on `localhost:<port>`: a forward serves that host port. With none yet, it is
    * the remembered forward of that port, else the box port of the same number. The tab loads again
    * if it failed without the forward: one made just now, or (`reconnected`) one whose box is back.
-   * Never rejects.
+   * A tab on a port the host has in use gets a forward on a free one. Never rejects.
    */
   private async followBrowser(tab: BrowserTab, reconnected = false): Promise<void> {
     const port = this.forwardedPort(tab.projectPath, tab.url);
@@ -352,7 +358,11 @@ export class BoxDevForwards {
       await this.ensure(target.boxId, target.connection, tab.projectPath, boxPort, port);
       retry ||= !listening;
     } catch (error) {
-      failed(error);
+      const refused = this.refusedPorts.get(tab.id) ?? new Set<number>();
+      this.refusedPorts.set(tab.id, refused);
+      if (!refused.has(port)) failed(error);
+      refused.add(port);
+      await this.deps.browsers.replaceLoad(tab.id, tab.url).catch(failed);
     }
     if (retry) await this.deps.browsers.retryFailedLoad(tab.id, tab.url).catch(failed);
   }

@@ -695,17 +695,28 @@ impl BrowserManager {
     /// Load `url` again in the tab that still has it as its address and could not load it; anything else is left alone. For an address that can
     /// be reached only since then.
     pub async fn retry_failed_load(self: &Rc<Self>, id: &str, url: &str) -> rt::Result<()> {
+        let failed = self.shown_at(id, url).await.is_some_and(|(refused, shown)| refused || shown.starts_with("chrome-error:"));
+        if failed { self.navigate(id, BrowserNavAction::Goto, Some(url)).await } else { Ok(()) }
+    }
+
+    /// Load what [`Self::before_load`] finds for `url` in the tab that shows, or failed to load, what answered at `url` itself (a link loads
+    /// its address as it is). A tab refused that address stays so.
+    pub async fn replace_load(self: &Rc<Self>, id: &str, url: &str) -> rt::Result<()> {
+        let there = self.shown_at(id, url).await.is_some_and(|(refused, shown)| !refused && (shown == url || shown.starts_with("chrome-error:")));
+        if there { self.navigate(id, BrowserNavAction::Goto, Some(url)).await } else { Ok(()) }
+    }
+
+    /// Of the tab with a page whose address is `url`: whether that was refused, and its page's own URL.
+    async fn shown_at(&self, id: &str, url: &str) -> Option<(bool, String)> {
         // A page being made may have asked for the address before it could be reached.
         let ensuring = self.tab(id).and_then(|tab| tab.0.borrow().ensuring.clone());
         if let Some(ensuring) = ensuring {
             let _ = ensuring.await;
         }
-        let failed = self.tab(id).is_some_and(|tab| {
-            let state = tab.0.borrow();
-            let failed_page = |page: &Rc<dyn Page>| state.refused || page.url().starts_with("chrome-error:");
-            state.record.url == url && state.page.as_ref().is_some_and(failed_page)
-        });
-        if failed { self.navigate(id, BrowserNavAction::Goto, Some(url)).await } else { Ok(()) }
+        let tab = self.tab(id)?;
+        let state = tab.0.borrow();
+        let page = state.page.as_ref().filter(|_| state.record.url == url)?;
+        Some((state.refused, page.url()))
     }
 
     /// Switch a tab between the desktop and mobile viewports.

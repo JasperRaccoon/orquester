@@ -357,11 +357,26 @@ export class BrowserManager {
    * else is left alone. For an address that can be reached only since then.
    */
   async retryFailedLoad(id: string, url: string): Promise<void> {
+    const tab = await this.tabAt(id, url);
+    if (tab && (tab.refused || tab.page!.url().startsWith("chrome-error:"))) await this.navigate(id, "goto", url);
+  }
+
+  /**
+   * Load what {@link beforeLoad} finds for `url` in the tab that shows, or failed to load, what
+   * answered at `url` itself (a link loads its address as it is). A tab refused that address stays so.
+   */
+  async replaceLoad(id: string, url: string): Promise<void> {
+    const tab = await this.tabAt(id, url);
+    const shown = tab?.page?.url();
+    if (tab && !tab.refused && (shown === url || shown?.startsWith("chrome-error:"))) await this.navigate(id, "goto", url);
+  }
+
+  /** The tab with a page whose address is `url`. */
+  private async tabAt(id: string, url: string): Promise<Tab | null> {
     // A page being made may have asked for the address before it could be reached.
     await this.tabs.get(id)?.ensuring?.catch(() => undefined);
     const tab = this.tabs.get(id);
-    if (!tab?.page || tab.record.url !== url) return;
-    if (tab.refused || tab.page.url().startsWith("chrome-error:")) await this.navigate(id, "goto", url);
+    return tab?.page && tab.record.url === url ? tab : null;
   }
 
   async setViewport(id: string, mode: BrowserViewportMode): Promise<void> {

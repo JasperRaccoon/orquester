@@ -9,7 +9,8 @@
 //!   host service or an OAuth callback would use later).
 //! - A Browser tab of a box project opened or navigated to `localhost:<port>` that no forward serves gets a same-port forward (the
 //!   port the tab already points at) before its page loads. When the host has that port in use, the tab loads a forward on a free one
-//!   instead (`address_for`): never what the host has there.
+//!   instead (`address_for`): never what the host has there. A link or a redirect loads its address without asking, so a tab that got
+//!   to the host's port that way is moved to such a forward.
 //! - A page that failed to load for want of its forward (a link to another port, a box that was away) is loaded again once that is there.
 //! - The host port of a forward a tab points at is remembered with its box port (`deps.saved`), so the tab reaches the same dev server
 //!   after a restart.
@@ -76,6 +77,8 @@ pub trait BoxDevForwardBrowsers {
     fn lifecycle(&self) -> &BrowserLifecycle;
     /// Loads `url` again in the tab `id`, which failed to load it.
     fn retry_failed_load(self: Rc<Self>, id: String, url: String) -> LocalBoxFuture<'static, Result<()>>;
+    /// Loads what `address_for` answers for `url` in the tab `id`, which shows what the host has there.
+    fn replace_load(self: Rc<Self>, id: String, url: String) -> LocalBoxFuture<'static, Result<()>>;
 }
 impl BoxDevForwardBrowsers for BrowserManager {
     fn list(&self, project_path: Option<&str>) -> Vec<BoxDevForwardTab> {
@@ -86,6 +89,9 @@ impl BoxDevForwardBrowsers for BrowserManager {
     }
     fn retry_failed_load(self: Rc<Self>, id: String, url: String) -> LocalBoxFuture<'static, Result<()>> {
         Box::pin(async move { BrowserManager::retry_failed_load(&self, &id, &url).await })
+    }
+    fn replace_load(self: Rc<Self>, id: String, url: String) -> LocalBoxFuture<'static, Result<()>> {
+        Box::pin(async move { BrowserManager::replace_load(&self, &id, &url).await })
     }
 }
 
@@ -227,6 +233,8 @@ pub struct BoxDevForwards {
     forwards: RefCell<IndexMap<String, Vec<Rc<ForwardEntry>>>>,
     /// The forwards tabs point at, as last written to `deps.saved.file`.
     saved: RefCell<Vec<SavedForward>>,
+    /// Tab id → the host ports it asked for that could not be forwarded, each logged once.
+    refused_ports: RefCell<IndexMap<String, HashSet<u16>>>,
     /// The writes of `deps.saved.file`, in order.
     save_queue: RefCell<Promise<()>>,
     /// The listeners hold a `Weak` of this.
@@ -240,6 +248,7 @@ impl BoxDevForwards {
             deps,
             forwards: RefCell::default(),
             saved: RefCell::new(saved),
+            refused_ports: RefCell::default(),
             save_queue: RefCell::new(Promise::resolved(())),
             unsubscribe: RefCell::default(),
         });
@@ -266,8 +275,9 @@ impl BoxDevForwards {
         let subscriptions = vec![
             sessions.closed.on(move |_| closed()),
             sessions.exited.on(move |_| exited()),
-            browsers.closed.on(move |_| {
+            browsers.closed.on(move |tab| {
                 if let Some(this) = forgetting.upgrade() {
+                    this.refused_ports.borrow_mut().shift_remove(&tab.id);
                     this.remember_tabs();
                 }
                 tab_closed();
@@ -450,7 +460,7 @@ impl BoxDevForwards {
 
     /// A box project's tab on `localhost:<port>`: a forward serves that host port. With none yet, it is the remembered forward of that port,
     /// else the box port of the same number. The tab loads again if it failed without the forward: one made just now, or (`reconnected`) one
-    /// whose box is back.
+    /// whose box is back. A tab on a port the host has in use gets a forward on a free one.
     async fn follow_browser(self: &Rc<Self>, tab: &BoxDevForwardTab, reconnected: bool) {
         let Some(port) = self.forwarded_port(&tab.project_path, &tab.url) else { return };
         let Some((box_id, connection)) = self.connection_for(&tab.project_path) else { return };
@@ -462,7 +472,14 @@ impl BoxDevForwards {
         let mut retry = reconnected;
         match self.ensure(&box_id, &connection, &tab.project_path, box_port, Some(port)).await {
             Ok(_) => retry |= !listening,
-            Err(error) => failed(error),
+            Err(error) => {
+                if self.refused_ports.borrow_mut().entry(tab.id.clone()).or_default().insert(port) {
+                    failed(error);
+                }
+                if let Err(error) = self.deps.browsers.clone().replace_load(tab.id.clone(), tab.url.clone()).await {
+                    failed(error);
+                }
+            }
         }
         if retry && let Err(error) = self.deps.browsers.clone().retry_failed_load(tab.id.clone(), tab.url.clone()).await {
             failed(error);

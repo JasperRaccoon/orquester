@@ -330,6 +330,47 @@ async fn a_failed_load_is_retried_only_while_the_tab_still_shows_it() {
     assert_eq!(page.visited.borrow().len(), 3, "another address, or a page that loaded");
 }
 
+/// a tab a link took to an address as it is loads what is found for it, unless it was refused
+#[rt::test]
+async fn a_tab_a_link_took_to_an_address_loads_what_is_found_for_it() {
+    let dir = temp_dir("orq-browsers-sub-");
+    let linked = "http://localhost:3000/";
+    let history = json!({ "currentIndex": 0, "entries": [{ "url": linked }] });
+    let (chrome, opened) = one_page_chrome(FakeCDPSession::new(move |_, _| Promise::resolved(Ok(history.clone()))));
+    let manager = manager_with(&dir, Rc::new(Launched(chrome)));
+    let away = Rc::new(Cell::new(false));
+    let is_away = away.clone();
+    manager.set_before_load(Some(Rc::new(move |_, url| {
+        Promise::resolved(if is_away.get() {
+            Err(rt::Error::new("The project's box is not connected."))
+        } else {
+            Ok(url.replace("localhost:3000", "localhost:50000"))
+        })
+    })));
+    let id = manager.create("/ws/acme/app", None).await.unwrap().id;
+    let _watching = manager.subscribe(&id, Rc::new(Sink::default())).await.unwrap();
+    // The page went there by itself: the record follows it.
+    let page = opened.borrow().clone().unwrap();
+    page.set_url(linked);
+    manager.navigate(&id, BrowserNavAction::Forward, None).await.unwrap();
+    assert_eq!(manager.get(&id).unwrap().url, linked);
+    manager.replace_load(&id, "http://localhost:4000/").await.unwrap();
+    assert!(page.visited.borrow().is_empty());
+    manager.replace_load(&id, linked).await.unwrap();
+    assert_eq!(*page.visited.borrow(), ["http://localhost:50000/"]);
+    // What answered there is not a page the browser can show.
+    page.set_url("chrome-error://chromewebdata/");
+    manager.replace_load(&id, linked).await.unwrap();
+    assert_eq!(page.visited.borrow().len(), 2);
+    page.set_url(linked);
+    away.set(true);
+    manager.replace_load(&id, linked).await.unwrap();
+    assert_eq!(manager.get(&id).unwrap().status, BrowserStatus::Error);
+    away.set(false);
+    manager.replace_load(&id, linked).await.unwrap();
+    assert_eq!(page.visited.borrow().len(), 2, "a refused address waits for retry_failed_load");
+}
+
 /// an address that can be reached while its page is still being made is loaded
 #[rt::test]
 async fn an_address_that_can_be_reached_while_its_page_is_still_being_made_is_loaded() {
