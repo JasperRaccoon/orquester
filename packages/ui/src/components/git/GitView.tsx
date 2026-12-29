@@ -162,10 +162,10 @@ export const GitView: React.FC<{ projectPath: string; active?: boolean }> = ({
   // Server-pushed status. While this tab is active we hold a subscription to
   // one `/events?project=<path>` stream: that subscription is what makes the
   // daemon poll this project at all, and it only pushes when the status or a
-  // listed file's content changed — so an external commit / file save shows up in ~2s without this
-  // client polling every 3s. The stream itself is SHARED (and its reconnect
-  // backoff / give-up owned) by `subscribeProjectGit`, so a grid full of cells
-  // costs one connection, not one per cell.
+  // listed file's content changed — so an external commit / file save shows up in
+  // ~2s without this client polling every 3s. The stream itself is SHARED (and
+  // its reconnect backoff / give-up owned) by `subscribeProjectGit`, so a grid
+  // full of cells costs one connection, not one per cell.
   //
   // A push means "something changed on disk", which includes the stash list and
   // the commit log, so it drives `reconcile` (not `refresh`) — otherwise a stash

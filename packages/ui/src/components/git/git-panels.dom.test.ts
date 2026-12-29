@@ -8,13 +8,14 @@ import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement, type ReactElement } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { GitCommitDetail, GitLogEntry, GitStashEntry } from "@orquester/api";
+import type { GitCommitDetail, GitLogEntry, GitStashEntry, GitStatusResponse } from "@orquester/api";
 
 import type { ApiClient } from "../../lib/api-client";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let OrquesterProvider: typeof import("../../context/orquester-context").OrquesterProvider;
+let ChangesPanel: typeof import("./ChangesPanel").ChangesPanel;
 let HistoryPanel: typeof import("./HistoryPanel").HistoryPanel;
 let StashSection: typeof import("./StashSection").StashSection;
 
@@ -32,6 +33,7 @@ before(async () => {
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ OrquesterProvider } = await import("../../context/orquester-context"));
+  ({ ChangesPanel } = await import("./ChangesPanel"));
   ({ HistoryPanel } = await import("./HistoryPanel"));
   ({ StashSection } = await import("./StashSection"));
 });
@@ -62,6 +64,33 @@ const click = (text: string) =>
     assert.ok(found, `nothing to press says ${text}`);
     found.click();
   });
+
+describe("ChangesPanel", () => {
+  it("says that the rest of a conflicted file is missing when the size limit cut its diff", async () => {
+    const status: GitStatusResponse = {
+      isRepo: true,
+      branch: "main",
+      detached: false,
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      lastFetched: null,
+      files: [{ path: "b.ts", status: "conflicted", staged: false, unstaged: true }]
+    };
+    const diff = "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -1 +1,5 @@\n+<<<<<<< HEAD\n mine\n";
+    const api = {
+      gitStashes: async () => [],
+      gitWorkingDiff: async () => ({ isRepo: true, diff, truncated: true, untracked: [] })
+    };
+    const ignore = () => {};
+    await render(
+      api,
+      createElement(ChangesPanel, { projectPath: "/repo", status, reloadToken: 0, syncing: null, onChanged: ignore, onError: ignore, onSync: ignore })
+    );
+    await click("b.ts");
+    assert.match(document.body.textContent ?? "", /The rest of this diff is too long to show/);
+  });
+});
 
 describe("HistoryPanel", () => {
   const log = Array.from({ length: 170 }, (_, index): GitLogEntry => ({
