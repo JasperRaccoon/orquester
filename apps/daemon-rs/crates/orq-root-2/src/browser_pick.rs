@@ -9,11 +9,11 @@ use rt::url::Url;
 use rt::{num, str16};
 
 // Hard budgets: the page is hostile, so everything it reports is clamped again here whatever the in-page script promised.
-const HTML_SNIPPET_MAX: i64 = 4096;
-const TEXT_SNIPPET_MAX: i64 = 400;
-const SELECTOR_MAX: i64 = 512;
-const ELEMENT_PATH_MAX: i64 = 512;
-const ATTR_VALUE_MAX: i64 = 256;
+const HTML_SNIPPET_MAX: usize = 4096;
+const TEXT_SNIPPET_MAX: usize = 400;
+const SELECTOR_MAX: usize = 512;
+const ELEMENT_PATH_MAX: usize = 512;
+const ATTR_VALUE_MAX: usize = 256;
 const MAX_CLASSES: usize = 24;
 const MAX_REACT_COMPONENTS: usize = 8;
 /// Bytes of the PNG a pick may carry.
@@ -44,7 +44,7 @@ const STYLE_PROPS: &[&str] = &[
 /// The two spellings of a double quote: raw, or as outerHTML writes it inside an attribute.
 const QUOTE: &str = r##"(?:"|&(?:quot|#34);)"##;
 /// A key's or value's quote, escaped any number of times.
-const QUOTE_MARK: &str = r##"\\*(?:["']|&(?:quot|#34);)"##;
+const QUOTE_MARK: &str = r##"\\*(?:["']|&(?:quot|#3[49]);)"##;
 /// What a cookie's value may hold besides plain characters: an escape; a string that opens after a separator (JSON, "x y"); a quote
 /// inside a word. Any other quote encloses the header and ends it.
 const COOKIE_UNIT: &str = r##"\\[^\n<]|(?<=[={\[,:(\s])(?:"[^"\n<]*(?:"|(?=[\n<]|$))|'[^'\n<]*(?:'|(?=[\n<]|$)))|(?<![={\[,:(\s])["'](?=[^\s>,)\]}])"##;
@@ -54,21 +54,26 @@ const COOKIE_UNIT: &str = r##"\\[^\n<]|(?<=[={\[,:(\s])(?:"[^"\n<]*(?:"|(?=[\n<]
 fn secret_pattern() -> String {
     // An Authorization parameter's quoted value, its closing quote included unless the text was cut off before it.
     let auth_quoted = format!(r##"\\*(?:"[^"<]*(?:"|$)|&(?:quot|#34);(?:(?!{QUOTE})[^<])*(?:&(?:quot|#34);)?)"##);
-    let pair = format!(r##"(?=[^\s"'<=])(?:{COOKIE_UNIT}|(?<=[{{\[,:])[^\S\n]+(?=[^\s<])|[^\s;\\"'<])+"##);
+    let pair = format!(r##"(?=[^\s"'<])(?:{COOKIE_UNIT}|(?<=[{{\[,:])[^\S\n]+(?=[^\s<])|[^\s;\\"'<])+"##);
+    // A value whose quote is escaped (group 4 its backslashes, group 5 the quote): up to that quote behind no more backslashes. Behind
+    // more, a quote belongs to the value. A plain double quote behind no more encloses the value and ends it too.
+    let end = format!(r##"(?:\5|{QUOTE})"##);
+    let escaped_value =
+        format!(r##"(\\+)(["']|&(?:quot|#3[49]);)(?=[^\s>"'<])(?:\4\\+{end}|\\+(?!\\|{end})|(?!{end})[^\\<])*(?=\\*{end}|$)"##);
     [
         format!(r##"(authorization)["']?\s*[=:]\s*[^\s&"'<]+[^\S\n]+(?:(?:[^\s,"'<=]*=)?{auth_quoted}|[^\s,"'<]+)(?:\s*,\s*[^\s,"'<=]+=(?:{auth_quoted}|[^\s,"'<]*))*|"##),
-        format!(r##"(cookie)["']?\s*:\s*(?=[^\s;"'<=])(?:(?:{COOKIE_UNIT}|[^\n\\"'<])*;[^\S\n]*(?=[^\s;"'<=]+=))?{pair}(?:(?:;[^\S\n]*)+{pair})*|"##),
+        format!(r##"(cookie)["']?\s*:\s*(?=[^\s;"'<])(?:(?:{COOKIE_UNIT}|[^\n\\"'<])*;[^\S\n]*(?=[^\s;"'<=]*=))?{pair}(?:(?:;[^\S\n]*)+{pair})*|"##),
         format!(r##"(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)(?:{QUOTE_MARK})?\s*[=:](?:\s*(?:"##),
         r##""(?=[^\s>"'<])(?:\\.|[^"\\<])*(?="|$)|"##.to_owned(),
         r##"'(?=[^\s>"'<])(?:\\.|[^'\\<])*(?='|$)|"##.to_owned(),
         format!(r##"&(?:quot|#34);(?=[^\s>"'<])(?:\\.|(?!{QUOTE})[^\\<])*(?={QUOTE}|$)|"##),
-        format!(r##"\\{QUOTE}(?=[^\s>"'<\\])(?:\\\\(?:\\.|[^"\\<])|\\(?!{QUOTE})[^\\]|(?!{QUOTE})[^\\<])*(?=\\?{QUOTE}|$))"##),
+        format!(r##"&#39;(?=[^\s>"'<])(?:\\.|(?!&#39;|{QUOTE})[^\\<])*(?=&#39;|{QUOTE}|$)|{escaped_value})"##),
         format!(r##"|(?:\s*(?:bearer|basic|token)\s+|\s+(?=[^<]))?(?:{QUOTE_MARK}(?=[^\s>"'<]))?[^&\s"']*)"##),
     ]
     .concat()
 }
 /// More than any field keeps, so that a hostile page's text cannot keep the pattern busy.
-const REDACT_MAX: i64 = 4 * HTML_SNIPPET_MAX;
+const REDACT_MAX: usize = 4 * HTML_SNIPPET_MAX;
 
 /// Without C0 and C1 control characters, `\t` and `\n` excepted: the picked payload is delivered into a PTY as a bracketed paste,
 /// and a raw ESC in page text (`\x1b[201~`) would end the paste and let the bytes after it run as typed keystrokes.
@@ -77,11 +82,11 @@ fn strip_control(value: &str) -> String {
 }
 /// A string of at most `max` characters; "" for anything else. Redacted BEFORE the cut: the replacement can't push it over `max`,
 /// and a secret across the cut is still caught whole.
-fn text(value: Option<&Value>, max: i64) -> String {
+fn text(value: Option<&Value>, max: usize) -> String {
     let Some(value) = value.and_then(Value::as_str) else { return String::new() };
     let secret = rt::re!(&secret_pattern(), "gi");
     let read = strip_control(value);
-    str16::slice(&secret.replace(&str16::slice(&read, 0, REDACT_MAX), "$1$2$3=<redacted>"), 0, max).into_owned()
+    str16::head(&secret.replace(str16::head(&read, REDACT_MAX), "$1$2$3=<redacted>"), max).to_owned()
 }
 fn round(value: Option<&Value>) -> f64 {
     value.and_then(Value::as_f64).filter(|n| n.is_finite()).map_or(0.0, num::round)
@@ -118,7 +123,7 @@ pub fn clamp_browser_pick_payload(raw: &Value) -> Option<BrowserPickPayload> {
     let mut computed_styles = IndexMap::new();
     for prop in STYLE_PROPS {
         if let Some(value) = json::get_str(target, &["computedStyles", prop]) {
-            computed_styles.insert((*prop).to_owned(), str16::slice(&strip_control(value), 0, 128).into_owned());
+            computed_styles.insert((*prop).to_owned(), str16::head(&strip_control(value), 128).to_owned());
         }
     }
     let rect = |side: &str| round(json::get(target, &["rectViewport", side]));
@@ -314,6 +319,9 @@ pub const PICKER_SCRIPT: &str = concat!(
     return { reactSource: source, reactComponents: names.length ? names : undefined };
   }
 
+  // Never ends in half a surrogate pair.
+  function head(text, max) { return text.slice(0, max).replace(/[\uD800-\uDBFF]$/, ""); }
+
   function extract(el) {
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
@@ -342,8 +350,8 @@ pub const PICKER_SCRIPT: &str = concat!(
           role: el.getAttribute("role") || "",
           name: el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title") || ""
         },
-        textSnippet: (el.innerText || "").slice(0, MAXT),
-        htmlSnippet: (clone.outerHTML || "").slice(0, MAXH),
+        textSnippet: head(el.innerText || "", MAXT),
+        htmlSnippet: head(clone.outerHTML || "", MAXH),
         ...rx
       }
     };

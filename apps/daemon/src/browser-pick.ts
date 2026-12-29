@@ -1,4 +1,4 @@
-import type { BrowserPickPayload, BrowserPickTarget } from "@orquester/api";
+import { headChars, type BrowserPickPayload, type BrowserPickTarget } from "@orquester/api";
 
 // Hard budgets — the page is hostile; everything it reports gets re-clamped
 // here regardless of what the in-page script promised. (Pattern from Orca's
@@ -20,25 +20,29 @@ const ATTR_ALLOW = new Set([
 // The two spellings of a double quote: raw, or as outerHTML writes it inside an attribute.
 const QUOTE = String.raw`(?:"|&(?:quot|#34);)`;
 // A key's or value's quote, escaped any number of times.
-const QUOTE_MARK = String.raw`\\*(?:["']|&(?:quot|#34);)`;
+const QUOTE_MARK = String.raw`\\*(?:["']|&(?:quot|#3[49]);)`;
 // An Authorization parameter's quoted value, its closing quote included unless the text was cut off before it.
 const AUTH_QUOTED = String.raw`\\*(?:"[^"<]*(?:"|$)|&(?:quot|#34);(?:(?!${QUOTE})[^<])*(?:&(?:quot|#34);)?)`;
 // What a cookie's value may hold besides plain characters: an escape; a string that opens after a separator (JSON, "x y"); a
 // quote inside a word. Any other quote encloses the header and ends it.
 const COOKIE_UNIT = String.raw`\\[^\n<]|(?<=[={\[,:(\s])(?:"[^"\n<]*(?:"|(?=[\n<]|$))|'[^'\n<]*(?:'|(?=[\n<]|$)))|(?<![={\[,:(\s])["'](?=[^\s>,)\]}])`;
-const COOKIE_PAIR = String.raw`(?=[^\s"'<=])(?:${COOKIE_UNIT}|(?<=[{\[,:])[^\S\n]+(?=[^\s<])|[^\s;\\"'<])+`;
+const COOKIE_PAIR = String.raw`(?=[^\s"'<])(?:${COOKIE_UNIT}|(?<=[{\[,:])[^\S\n]+(?=[^\s<])|[^\s;\\"'<])+`;
+// A value whose quote is escaped (group 4 its backslashes, group 5 the quote): up to that quote behind no more backslashes. Behind
+// more, a quote belongs to the value. A plain double quote behind no more encloses the value and ends it too.
+const ESCAPED_END = String.raw`(?:\5|${QUOTE})`;
+const ESCAPED_VALUE = String.raw`(\\+)(["']|&(?:quot|#3[49]);)(?=[^\s>"'<])(?:\4\\+${ESCAPED_END}|\\+(?!\\|${ESCAPED_END})|(?!${ESCAPED_END})[^\\<])*(?=\\*${ESCAPED_END}|$)`;
 // After the key, which may be quoted: an Authorization's scheme word and value (`k=v` parameters included), a Cookie header's
 // every pair (up to the last `; name=` of its line, spaces or not), or one value, quoted or a run. A run may follow a space, an
 // auth scheme word or a quote; a space before a tag ("Password: <input") has none. A quoted value may be cut off by the text's end.
 const SECRET_RE = new RegExp(
   [
     String.raw`(authorization)["']?\s*[=:]\s*[^\s&"'<]+[^\S\n]+(?:(?:[^\s,"'<=]*=)?${AUTH_QUOTED}|[^\s,"'<]+)(?:\s*,\s*[^\s,"'<=]+=(?:${AUTH_QUOTED}|[^\s,"'<]*))*`,
-    String.raw`(cookie)["']?\s*:\s*(?=[^\s;"'<=])(?:(?:${COOKIE_UNIT}|[^\n\\"'<])*;[^\S\n]*(?=[^\s;"'<=]+=))?${COOKIE_PAIR}(?:(?:;[^\S\n]*)+${COOKIE_PAIR})*`,
+    String.raw`(cookie)["']?\s*:\s*(?=[^\s;"'<])(?:(?:${COOKIE_UNIT}|[^\n\\"'<])*;[^\S\n]*(?=[^\s;"'<=]*=))?${COOKIE_PAIR}(?:(?:;[^\S\n]*)+${COOKIE_PAIR})*`,
     String.raw`(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)(?:${QUOTE_MARK})?\s*[=:](?:\s*(?:` +
       String.raw`"(?=[^\s>"'<])(?:\\.|[^"\\<])*(?="|$)|` +
       String.raw`'(?=[^\s>"'<])(?:\\.|[^'\\<])*(?='|$)|` +
       String.raw`&(?:quot|#34);(?=[^\s>"'<])(?:\\.|(?!${QUOTE})[^\\<])*(?=${QUOTE}|$)|` +
-      String.raw`\\${QUOTE}(?=[^\s>"'<\\])(?:\\\\(?:\\.|[^"\\<])|\\(?!${QUOTE})[^\\]|(?!${QUOTE})[^\\<])*(?=\\?${QUOTE}|$))` +
+      String.raw`&#39;(?=[^\s>"'<])(?:\\.|(?!&#39;|${QUOTE})[^\\<])*(?=&#39;|${QUOTE}|$)|${ESCAPED_VALUE})` +
       String.raw`|(?:\s*(?:bearer|basic|token)\s+|\s+(?=[^<]))?(?:${QUOTE_MARK}(?=[^\s>"'<]))?[^&\s"']*)`
   ].join("|"),
   "gi"
@@ -63,7 +67,7 @@ function str(v: unknown, max: number): string {
   // secret straddling the cap boundary is still fully caught; strip control
   // chars at the same boundary so hostile page output can't inject into a PTY.
   return typeof v === "string"
-    ? v.replace(CONTROL_RE, "").slice(0, REDACT_MAX).replace(SECRET_RE, "$1$2$3=<redacted>").slice(0, max)
+    ? headChars(headChars(v.replace(CONTROL_RE, ""), REDACT_MAX).replace(SECRET_RE, "$1$2$3=<redacted>"), max)
     : "";
 }
 
@@ -109,7 +113,7 @@ export function clampBrowserPickPayload(raw: unknown): BrowserPickPayload | null
   if (typeof target.computedStyles === "object" && target.computedStyles !== null) {
     for (const prop of STYLE_PROPS) {
       const v = (target.computedStyles as Record<string, unknown>)[prop];
-      if (typeof v === "string") computedStyles[prop] = v.replace(CONTROL_RE, "").slice(0, 128);
+      if (typeof v === "string") computedStyles[prop] = headChars(v.replace(CONTROL_RE, ""), 128);
     }
   }
 
@@ -311,6 +315,9 @@ export const PICKER_SCRIPT = String.raw`
     return { reactSource: source, reactComponents: names.length ? names : undefined };
   }
 
+  // Never ends in half a surrogate pair.
+  function head(text, max) { return text.slice(0, max).replace(/[\uD800-\uDBFF]$/, ""); }
+
   function extract(el) {
     const r = el.getBoundingClientRect();
     const cs = getComputedStyle(el);
@@ -339,8 +346,8 @@ export const PICKER_SCRIPT = String.raw`
           role: el.getAttribute("role") || "",
           name: el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("title") || ""
         },
-        textSnippet: (el.innerText || "").slice(0, MAXT),
-        htmlSnippet: (clone.outerHTML || "").slice(0, MAXH),
+        textSnippet: head(el.innerText || "", MAXT),
+        htmlSnippet: head(clone.outerHTML || "", MAXH),
         ...rx
       }
     };

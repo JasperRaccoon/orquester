@@ -42,3 +42,23 @@ test("a cookie's pairs after a value with quotes, spaces or JSON are redacted, u
   assert.equal(snippet("\"Cookie: p={\\\"a\\\":\\\"b\\\"}; sid=SECRET\", \"x; y=1\""), "\"Cookie=<redacted>\", \"x; y=1\"");
   assert.equal(snippet("<a title=\"Cookie: a=1; sid=SECRET\" rel=\"x; y=1\">text; z=1</a>"), "<a title=\"Cookie=<redacted>\" rel=\"x; y=1\">text; z=1</a>");
 });
+
+test("a value with spaces is redacted up to its own quote, however often that is escaped or spelled as an apostrophe entity", () => {
+  let json = "{\"password\":\"SEC \\\"R E\\\" T\",\"user\":\"ann\"}";
+  for (let depth = 1; depth <= 3; depth += 1) {
+    json = JSON.stringify(json).slice(1, -1);
+    const quote = `${"\\".repeat(2 ** depth - 1)}"`;
+    assert.equal(snippet(json), `{${quote}password=<redacted>${quote},${quote}user${quote}:${quote}ann${quote}}`);
+  }
+  assert.equal(snippet("password=&#39;SEC RET&#39; next"), "password=<redacted>&#39; next");
+  assert.equal(snippet("{\\'password\\':\\'SEC RET\\',\\'user\\':1}"), "{\\'password=<redacted>\\',\\'user\\':1}");
+});
+
+test("a Cookie header's nameless pair neither leaks nor ends the redaction", () => {
+  assert.equal(snippet("Cookie: =x; sid=SECRET next"), "Cookie=<redacted> next");
+  assert.equal(snippet("Cookie: a=1; =SECRET next"), "Cookie=<redacted> next");
+});
+
+test("a snippet cut at its limit never ends in half a character", () => {
+  assert.equal(snippet(`a${"\u{1f600}".repeat(300)}`), `a${"\u{1f600}".repeat(199)}`);
+});

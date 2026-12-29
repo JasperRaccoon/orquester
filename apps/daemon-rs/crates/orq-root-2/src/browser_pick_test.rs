@@ -51,3 +51,30 @@ fn a_cookies_pairs_after_quotes_spaces_or_json_are_redacted() {
     assert_eq!(snippet("\"Cookie: p={\\\"a\\\":\\\"b\\\"}; sid=SECRET\", \"x; y=1\""), "\"Cookie=<redacted>\", \"x; y=1\"");
     assert_eq!(snippet("<a title=\"Cookie: a=1; sid=SECRET\" rel=\"x; y=1\">text; z=1</a>"), "<a title=\"Cookie=<redacted>\" rel=\"x; y=1\">text; z=1</a>");
 }
+
+/// a value with spaces is redacted up to its own quote, however often that is escaped or spelled as an apostrophe entity
+#[test]
+fn a_value_with_spaces_is_redacted_up_to_its_own_quote() {
+    let mut text = "{\"password\":\"SEC \\\"R E\\\" T\",\"user\":\"ann\"}".to_owned();
+    for depth in 1..=3 {
+        let quoted = rt::json::quote(&text);
+        text = quoted[1..quoted.len() - 1].to_owned();
+        let quote = format!("{}\"", "\\".repeat((1 << depth) - 1));
+        assert_eq!(snippet(&text), format!("{{{quote}password=<redacted>{quote},{quote}user{quote}:{quote}ann{quote}}}"));
+    }
+    assert_eq!(snippet("password=&#39;SEC RET&#39; next"), "password=<redacted>&#39; next");
+    assert_eq!(snippet("{\\'password\\':\\'SEC RET\\',\\'user\\':1}"), "{\\'password=<redacted>\\',\\'user\\':1}");
+}
+
+/// a Cookie header's nameless pair neither leaks nor ends the redaction
+#[test]
+fn a_cookies_nameless_pair_is_redacted_with_the_others() {
+    assert_eq!(snippet("Cookie: =x; sid=SECRET next"), "Cookie=<redacted> next");
+    assert_eq!(snippet("Cookie: a=1; =SECRET next"), "Cookie=<redacted> next");
+}
+
+/// a snippet cut at its limit never ends in half a character
+#[test]
+fn a_cut_snippet_never_ends_in_half_a_character() {
+    assert_eq!(snippet(&format!("a{}", "\u{1f600}".repeat(300))), format!("a{}", "\u{1f600}".repeat(199)));
+}
