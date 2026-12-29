@@ -106,16 +106,14 @@ impl ClaudeSession {
 
         let request_id = self.request_key(&options.request_id);
         let existing = self.pending_approvals.borrow().get(&request_id).cloned();
-        let (pending, opened) = match existing {
+        let pending = match existing {
             // Idempotent per request id: the first card stays, and this delivery waits on the same decision.
-            Some(existing) => (existing, false),
-            None => (self.open_approval(request_id, &tool_name, &tool_input, tool_use_id, &options), true),
+            Some(existing) => existing,
+            None => self.open_approval(request_id, &tool_name, &tool_input, tool_use_id, &options),
         };
 
         let (decision, response) = pending.decided.promise().await;
-        if opened {
-            self.note_activity();
-        }
+        self.note_activity();
         permission_result_for_decision(PermissionResultForDecisionInput {
             suggestions: pending.suggestions.as_deref(),
             redirect: response.redirect == Some(true),
@@ -253,7 +251,6 @@ impl ClaudeSession {
         // Idempotent per request id, like the approval path: the SDK redelivers a request whose response was lost in a transport gap, and a second
         // entry would park the first control request forever (nothing could reach its deferred any more) and open a second question card.
         let existing = self.pending_user_inputs.borrow().get(&request_id).map(|open| open.answered.clone());
-        let opened = existing.is_none();
         let answered = existing.unwrap_or_else(|| {
             let answered = Deferred::new();
             let pending = PendingUserInput {
@@ -279,9 +276,7 @@ impl ClaudeSession {
         });
 
         let answers = answered.promise().await;
-        if opened {
-            self.note_activity();
-        }
+        self.note_activity();
         match answers {
             None => PermissionResult::deny(CANCELLED_MESSAGE),
             Some(answers) => PermissionResult::allow(json::to_value(&build_ask_user_question_reply(&tool_input, &answers))),

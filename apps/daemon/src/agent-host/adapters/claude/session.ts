@@ -702,7 +702,7 @@ export class ClaudeSession {
       await this.teardown({
         reason: `Claude did not finish starting: ${describeFailure(error)}`,
         status: "error",
-        exitKind: "error",
+        exitKind: "error"
       });
       throw error instanceof Error ? error : new Error(describeFailure(error));
     }
@@ -2194,16 +2194,6 @@ export class ClaudeSession {
       throw new Error("The Claude session is no longer running.");
     }
 
-    // A `sendTurn` while a real turn runs is a steer: the message is queued
-    // into the live agent loop and the work continues as the SAME turn. A
-    // stale SYNTHETIC turn (background output between prompts) is auto-closed
-    // instead so it cannot block the user's next turn.
-    const current = this.normalizer.turnState;
-    const steering = current !== undefined && !current.synthetic ? current : undefined;
-    if (current !== undefined && steering === undefined) {
-      this.emit(this.normalizer.completeTurn("completed"));
-    }
-
     await this.applyModelSelection(input.modelSelection);
     await this.applyInteractionMode(input.interactionMode);
 
@@ -2218,6 +2208,17 @@ export class ClaudeSession {
     // A Stop beside this send may have closed the session meanwhile: a turn opened on it never settles.
     if (this.closed) {
       throw new Error("The Claude session is no longer running.");
+    }
+
+    // A `sendTurn` while a real turn runs is a steer: the message is queued
+    // into the live agent loop and the work continues as the SAME turn. A
+    // stale SYNTHETIC turn (background output between prompts) is auto-closed
+    // instead so it cannot block the user's next turn.
+    // Read after the last await: a turn may settle or open during the preparation.
+    const current = this.normalizer.turnState;
+    const steering = current !== undefined && !current.synthetic ? current : undefined;
+    if (current !== undefined && steering === undefined) {
+      this.emit(this.normalizer.completeTurn("completed"));
     }
 
     const turnId = steering?.turnId ?? this.options.context.ids.uuid();

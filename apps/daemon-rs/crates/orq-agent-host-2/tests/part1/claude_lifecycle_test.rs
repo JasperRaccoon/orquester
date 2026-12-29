@@ -372,6 +372,8 @@ struct HarnessOptions {
     signal: Option<AbortSignal>,
     /// The directory an attachment id is a file of, for a test that needs the bytes read for real.
     attachments: Option<String>,
+    /// What an attachment's path waits for; absent = nothing.
+    attachments_held: Option<Promise<()>>,
     /// The host's session-tool service; absent = none registered.
     session_tools: Option<Rc<dyn SessionToolsHost>>,
     /// `<appdir>/tmp` (a profile chat writes its launch files there); default `/tmp`.
@@ -419,6 +421,7 @@ async fn make_harness(options: HarnessOptions) -> Harness {
 
     let binary = (!options.no_binary).then(|| "/usr/local/bin/claude".to_owned());
     let attachments = options.attachments.clone().unwrap_or_else(|| "/attachments".to_owned());
+    let attachments_held = options.attachments_held.clone();
     let attachments_dir = options.attachments_dir.clone();
     let node_options = options.node_options;
     let tmp_dir = options.tmp_dir.clone().unwrap_or_else(|| "/tmp".to_owned());
@@ -428,7 +431,13 @@ async fn make_harness(options: HarnessOptions) -> Harness {
         ids: counting_ids(),
         resolve_attachment_path: Rc::new(move |_, id| {
             let found = path::join(&[&attachments, id]);
-            Box::pin(async move { Ok(found) })
+            let held = attachments_held.clone();
+            Box::pin(async move {
+                if let Some(held) = held {
+                    held.await;
+                }
+                Ok(found)
+            })
         }),
         attachments_dir: Rc::new(move |thread_id| {
             attachments_dir.clone().unwrap_or_else(|| format!("/appdir/threads/{thread_id}/attachments"))
@@ -984,6 +993,30 @@ async fn steering_reuses_the_active_turn() {
     // The steer rides the same prompt queue, with no uuid of its own.
     assert_eq!(peer.received.borrow().len(), 2);
     assert_eq!(peer.message(1).get("uuid"), None);
+    h.close().await;
+}
+
+/// "a message whose running turn settles while it is prepared opens a turn of its own"
+#[rt::test(paused)]
+async fn a_message_whose_running_turn_settles_while_it_is_prepared_opens_a_turn_of_its_own() {
+    let held = Deferred::new();
+    let h = make_harness(HarnessOptions { attachments_held: Some(held.promise()), ..Default::default() }).await;
+    let peer = h.start().await;
+    let first = h.turn("do the thing").await;
+    let attachments = vec![AttachmentRef::file("att-1", "q3.xlsx", None, 10)];
+    let sending = h.adapter.send_turn(SendTurnInput { attachments, ..turn("and then this") });
+    // Into the send, which then waits for the attachment.
+    after_microtasks(10).await;
+    peer.emit(success_result());
+    h.wait_for("turn.completed").await;
+    held.resolve(());
+    let second = soon("the send", String::new, sending).await.unwrap();
+    peer.next_turn().await;
+    assert_ne!(second.turn_id, first.turn_id);
+    drain().await;
+    assert_eq!(h.count("turn.started"), 2);
+    assert_eq!(h.count("turn.completed"), 1);
+    assert_eq!(peer.message(1)["uuid"], second.turn_id.as_str());
     h.close().await;
 }
 

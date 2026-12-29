@@ -952,6 +952,40 @@ describe("claude adapter — turns", () => {
     assert.equal(peer.received[1]?.uuid, undefined);
   });
 
+  it("a message whose running turn settles while it is prepared opens a turn of its own", async () => {
+    const held = createDeferred<string>();
+    const harness = await makeHarness({ resolveAttachmentPath: () => held.promise });
+    await harness.adapter.startSession(START);
+    const peer = harness.peers[0]!;
+
+    const first = await harness.turn("do the thing");
+    const handed = peer.nextTurn();
+    const sending = harness.adapter.sendTurn({
+      threadId: START.threadId,
+      input: "and then this",
+      attachments: [{ type: "file", id: "att-1", name: "q3.xlsx", sizeBytes: 10 }],
+      interactionMode: "default"
+    });
+    peer.emit(successResult());
+    await harness.waitFor("turn.completed");
+    held.resolve("/attachments/att-1");
+    const second = await sending;
+    await handed;
+
+    assert.notEqual(second.turnId, first.turnId);
+    assert.deepEqual(
+      harness.events
+        .filter((event) => event.type === "turn.started" || event.type === "turn.completed")
+        .map((event) => [event.type, event.turnId]),
+      [
+        ["turn.started", first.turnId],
+        ["turn.completed", first.turnId],
+        ["turn.started", second.turnId]
+      ]
+    );
+    assert.equal(peer.received[1]?.uuid, second.turnId);
+  });
+
   it("plan mode is per turn and restores the session's base mode", async () => {
     const harness = await makeHarness();
     await harness.adapter.startSession(START);

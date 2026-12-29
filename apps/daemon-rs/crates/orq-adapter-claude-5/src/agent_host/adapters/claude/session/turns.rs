@@ -117,11 +117,6 @@ impl ClaudeSession {
         if self.closed.get() {
             return Err(Error::new("The Claude session is no longer running."));
         }
-        let current = self.normalizer.turn_state();
-        let steering = current.as_ref().filter(|turn| !turn.synthetic).map(|turn| turn.turn_id.clone());
-        if current.is_some() && steering.is_none() {
-            self.emit(self.normalizer.complete_turn(RuntimeTurnState::Completed, None, None));
-        }
 
         self.apply_model_selection(input.model_selection.as_ref()).await;
         self.apply_interaction_mode(input.interaction_mode).await;
@@ -132,6 +127,13 @@ impl ClaudeSession {
         // A Stop beside this send may have closed the session meanwhile: a turn opened on it never settles.
         if self.closed.get() {
             return Err(Error::new("The Claude session is no longer running."));
+        }
+
+        // Read after the last await: a turn may settle or open during the preparation.
+        let current = self.normalizer.turn_state();
+        let steering = current.as_ref().filter(|turn| !turn.synthetic).map(|turn| turn.turn_id.clone());
+        if current.is_some() && steering.is_none() {
+            self.emit(self.normalizer.complete_turn(RuntimeTurnState::Completed, None, None));
         }
 
         let turn_id = if let Some(turn_id) = steering {
