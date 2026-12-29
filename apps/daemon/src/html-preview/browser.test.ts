@@ -288,15 +288,6 @@ describe("html preview browser", { skip }, () => {
     assert.deepEqual(await readdir(scratch), []);
   });
 
-  it("stops when the call is cancelled", async () => {
-    const controller = new AbortController();
-    const html = `<script>console.log("started"); while (true) {}</script>`;
-    const pending = browser.capture({ html, width: 320, urlFragment: "", signal: controller.signal });
-    controller.abort();
-    await assert.rejects(pending, (error: unknown) => error instanceof HtmlPreviewError && error.code === "cancelled");
-    assert.deepEqual(await readdir(scratch), []);
-  });
-
   it("measures a page at each width, ascending, each from a fresh load", async () => {
     const text = `<!doctype html><style>html,body{margin:0}</style><p style="margin:0">${"word ".repeat(400)}</p>`;
     const heights = await browser.measure({ html: text, widths: [1144, 320, 728], urlFragment: "" });
@@ -658,6 +649,23 @@ describe("html preview browser: slots, queue and cancellation", () => {
     await assert.rejects(running, (error: unknown) => error instanceof HtmlPreviewError && error.code === "cancelled");
     assert.ok(args.includes("--remote-debugging-pipe"), args.join(" "));
     assert.ok(!args.includes("--no-sandbox"), args.join(" "));
+  });
+
+  it("tries the sandbox first at every launch: a Chromium that died as it started turns it off for no later page", async (t) => {
+    // Dies as it starts, noting how it was launched.
+    const fake = await fakeChromium(
+      (marks) => `#!/bin/sh\ncase " $* " in *" --no-sandbox "*) echo bare ;; *) echo sandboxed ;; esac >> "${marks}/../launches"\n`
+    );
+    t.after(() => fake.cleanup());
+    const browser = new HtmlPreviewBrowser({ resolveChromium: () => fake.executable, tmpDir: scratch });
+    for (const _page of [1, 2]) {
+      await assert.rejects(
+        browser.capture({ html: FIXED(1), width: 320, urlFragment: "" }),
+        (error: unknown) => error instanceof HtmlPreviewError && error.code === "browser-failed"
+      );
+    }
+    const launches = readFileSync(join(fake.executable, "..", "launches"), "utf8").trim().split("\n");
+    assert.deepEqual(launches, ["sandboxed", "bare", "sandboxed", "bare"]);
   });
 
   it("the daemon's stop kills a preview in flight, removes its profile, and refuses any after it", async (t) => {

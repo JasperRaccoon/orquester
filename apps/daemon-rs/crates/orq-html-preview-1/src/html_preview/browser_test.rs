@@ -293,18 +293,6 @@ async fn gives_up_at_the_deadline_killing_the_browser_and_removing_its_profile()
     nothing_in(&scratch);
 }
 
-/// stops when the call is cancelled
-#[rt::test]
-async fn stops_when_the_call_is_cancelled() {
-    let Some((scratch, browser)) = real_browser() else { return };
-    let controller = AbortController::new();
-    let html = r#"<script>console.log("started"); while (true) {}</script>"#;
-    let pending = browser.capture(HtmlCaptureInput { signal: Some(controller.signal()), ..page(html, 320) });
-    controller.abort();
-    refused(pending.await, HtmlPreviewErrorCode::Cancelled);
-    nothing_in(&scratch);
-}
-
 /// measures a page at each width, ascending, each from a fresh load
 #[rt::test]
 async fn measures_a_page_at_each_width_ascending_each_from_a_fresh_load() {
@@ -674,6 +662,21 @@ async fn names_a_browser_binary_that_cannot_be_started_and_never_takes_it_for_a_
     assert!(!args.contains(&"--no-sandbox"), "{args:?}");
 }
 
+/// tries the sandbox first at every launch: a Chromium that died as it started turns it off for no later page
+#[rt::test]
+async fn tries_the_sandbox_first_at_every_launch() {
+    // Dies as it starts, noting how it was launched.
+    let script = |marks: &str| format!("#!/bin/sh\ncase \" $* \" in *\" --no-sandbox \"*) echo bare ;; *) echo sandboxed ;; esac >> \"{marks}/../launches\"\n");
+    let fake = fake_chromium(script).await;
+    let scratch = temp_dir("orq-html-preview-test-");
+    let browser = HtmlPreviewBrowser::new(options(&fake.executable, &scratch));
+    for _page in 0..2 {
+        refused(browser.capture(page(fixed(1), 320)).await, HtmlPreviewErrorCode::BrowserFailed);
+    }
+    let launches = rt::fs::sync::read_file_to_string(&fake.dir.join("launches")).unwrap();
+    assert_eq!(launches.lines().collect::<Vec<_>>(), ["sandboxed", "bare", "sandboxed", "bare"]);
+}
+
 /// the daemon's stop kills a preview in flight, removes its profile, and refuses any after it
 #[rt::test]
 async fn the_daemons_stop_kills_a_preview_in_flight_removes_its_profile_and_refuses_any_after_it() {
@@ -808,21 +811,4 @@ async fn the_deadline_ends_a_call_even_where_puppeteer_would_wait_forever() {
     next.abort();
     refused(after.await, HtmlPreviewErrorCode::Cancelled);
     nothing_in(&own);
-}
-
-// the Windows tree kill
-
-/// runs taskkill /T /F on the pid, bounded by a timeout, and says whether it worked
-#[rt::test]
-async fn runs_taskkill_on_the_pid_bounded_by_a_timeout_and_says_whether_it_worked() {
-    let calls = Rc::<RefCell<Vec<(String, Vec<String>, i64)>>>::default();
-    let c = calls.clone();
-    let run: SpawnSyncFn = Rc::new(move |command, args, options| {
-        c.borrow_mut().push((command.to_owned(), args.iter().map(|arg| (*arg).to_owned()).collect(), options.timeout));
-        let status = if c.borrow().len() == 1 { 0 } else { 1 };
-        Ok(SpawnSyncReturns { status: Some(status), pid: 1, ..Default::default() })
-    });
-    assert!(kill_windows_tree(4242, Some(run.clone())));
-    assert_eq!(calls.borrow()[0], ("taskkill".into(), ["/pid", "4242", "/T", "/F"].map(str::to_owned).into(), TASKKILL_TIMEOUT_MS));
-    assert!(!kill_windows_tree(4242, Some(run)), "a failed taskkill: the caller kills the process itself");
 }

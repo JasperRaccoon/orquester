@@ -12,10 +12,11 @@
 //!   addresses; WebRTC is removed (its UDP bypasses any proxy).
 //! - **The page is served, never a file.** It loads from a made-up web origin answered by request interception, so it cannot read local files; local images
 //!   reach it already inlined. The main frame stays on the page.
-//! - **Bounded.** A hard deadline kills the browser's process group (its tree on Windows); console output is capped; at most two browsers run at once.
+//! - **Bounded.** A hard deadline kills the browser's process group; console output is capped; at most two browsers run at once.
 //!   Chromium is spawned here and puppeteer gets only its pipe, so a stop kills the process even while puppeteer is still connecting, and every call ends
 //!   once Chromium has exited, never waiting on puppeteer, which leaves some of its waits pending forever when Chromium dies under them (a target it is
 //!   still setting up never settles).
+use crate::slot_gate::{SlotGate, WaitingCap};
 use super::public_proxy::{PublicProxy, PublicProxyOptions, start_public_proxy};
 use cdp::{
     Async, Browser, ConnectOptions, ConnectionTransport, ConsoleMessage, ContinueRequestOverrides, DownloadBehavior, DownloadPolicy, GoToOptions, HTTPRequest,
@@ -28,7 +29,7 @@ use orq_root_2::browsers::is_retryable_sandbox_failure;
 use rt::abort::{AbortController, AbortSignal};
 use rt::fs::RmOptions;
 use rt::net::Socket;
-use rt::process::{SIGKILL, SIGTERM, SpawnOptions, SpawnSyncOptions, SpawnSyncReturns, Stdio};
+use rt::process::{SIGKILL, SpawnOptions, Stdio};
 use rt::{Deferred, Error, ErrorClass, LocalBoxFuture, Promise, Result, str16};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -282,26 +283,6 @@ struct Chromium {
     exited: Promise<Option<Error>>,
 }
 
-/// How long `taskkill` may take before the direct kill takes over: the tree kill is synchronous (it also runs while the daemon exits), so a `taskkill` that
-/// hangs must never hang the daemon with it.
-pub const TASKKILL_TIMEOUT_MS: i64 = 5_000;
-
-/// `spawnSync`: `(command, args, options)`.
-pub type SpawnSyncFn = Rc<dyn Fn(&str, &[&str], SpawnSyncOptions) -> Result<SpawnSyncReturns>>;
-
-/// Kill a Windows process tree by pid (`taskkill /pid <pid> /T /F`), bounded by [`TASKKILL_TIMEOUT_MS`] (the command is killed past it). True only when it
-/// reported success in time; the caller then falls back to killing the process itself. `run` is the test seam (`spawn_sync` when `None`).
-pub fn kill_windows_tree(pid: i64, run: Option<SpawnSyncFn>) -> bool {
-    let pid = pid.to_string();
-    let args = ["/pid", &pid, "/T", "/F"];
-    let options = SpawnSyncOptions { stdio: Stdio::Ignore.into(), timeout: TASKKILL_TIMEOUT_MS, kill_signal: Some(SIGKILL), ..Default::default() };
-    let result = match run {
-        Some(run) => run("taskkill", &args, options),
-        None => rt::process::spawn_sync("taskkill", &args, options),
-    };
-    result.is_ok_and(|r| r.status == Some(0) && r.error.is_none())
-}
-
 thread_local! {
     /// The kills of every Chromium still running: the daemon exiting takes them with it.
     static RUNNING: RefCell<IndexMap<u64, Rc<dyn Fn()>>> = RefCell::default();
@@ -316,25 +297,16 @@ fn start_chromium(executable: &str, args: &[String]) -> Result<Chromium> {
             running.iter().for_each(|kill| kill());
         });
     }
-    // On POSIX, detached: its pid leads a process group that every process it starts joins, killed as one. Windows has no such groups: its tree is killed
-    // by pid instead.
-    let posix = !cfg!(windows);
+    // Detached: its pid leads a process group that every process it starts joins, killed as one.
     let child = rt::process::spawn(
         executable,
         args,
-        SpawnOptions { detached: posix, stdio: [Stdio::Ignore, Stdio::Ignore, Stdio::Ignore, Stdio::Pipe, Stdio::Pipe].into(), ..Default::default() },
+        SpawnOptions { detached: true, stdio: [Stdio::Ignore, Stdio::Ignore, Stdio::Ignore, Stdio::Pipe, Stdio::Pipe].into(), ..Default::default() },
     )?;
     let c = child.clone();
     let kill: Rc<dyn Fn()> = Rc::new(move || {
         // Until it is reaped its pid (and so its group's id) cannot be reused.
         let Some(pid) = c.pid.filter(|_| c.is_running()) else { return };
-        if !posix {
-            // Synchronous, as this also runs while the daemon exits, and bounded (TASKKILL_TIMEOUT_MS).
-            if !kill_windows_tree(pid, None) {
-                c.kill(SIGTERM);
-            }
-            return;
-        }
         if rt::process::kill(-pid, SIGKILL).is_err() {
             c.kill(SIGKILL);
         }
@@ -362,59 +334,6 @@ fn start_chromium(executable: &str, args: &[String]) -> Result<Chromium> {
 }
 
 pub const PREVIEWS_BUSY_MESSAGE: &str = "Previews are busy right now; try again in a few seconds.";
-
-/// A counting semaphore: a freed slot passes straight to the next waiter, waits honour an abort signal, and at most `max_waiting` wait; past that a call is
-/// refused as busy at once.
-struct Gate {
-    limit: usize,
-    max_waiting: usize,
-    active: Cell<usize>,
-    waiters: RefCell<VecDeque<(u64, Rc<dyn Fn()>)>>,
-    next: Cell<u64>,
-}
-impl Gate {
-    fn new(limit: usize, max_waiting: usize) -> Rc<Self> {
-        Rc::new(Self { limit, max_waiting, active: Cell::new(0), waiters: RefCell::default(), next: Cell::new(0) })
-    }
-
-    async fn enter(self: &Rc<Self>, signal: &AbortSignal) -> Result<Rc<dyn Fn()>> {
-        signal.throw_if_aborted()?;
-        if self.active.get() < self.limit {
-            self.active.set(self.active.get() + 1);
-        } else {
-            if self.waiters.borrow().len() >= self.max_waiting {
-                return Err(HtmlPreviewError::new(HtmlPreviewErrorCode::Busy, PREVIEWS_BUSY_MESSAGE).into());
-            }
-            let turn = Deferred::<Result<()>>::new();
-            let id = self.next.replace(self.next.get() + 1);
-            let (gate, t) = (Rc::downgrade(self), turn.clone());
-            let listener = signal.on_abort(move |reason| {
-                if let Some(gate) = gate.upgrade() {
-                    gate.waiters.borrow_mut().retain(|(waiter, _)| *waiter != id);
-                }
-                t.reject(reason.clone());
-            });
-            let (s, t) = (signal.clone(), turn.clone());
-            let hand_over: Rc<dyn Fn()> = Rc::new(move || {
-                s.off(listener);
-                t.resolve(Ok(()));
-            });
-            self.waiters.borrow_mut().push_back((id, hand_over));
-            turn.promise().await?;
-        }
-        let (gate, released) = (self.clone(), Cell::new(false));
-        Ok(Rc::new(move || {
-            if released.replace(true) {
-                return;
-            }
-            let next = gate.waiters.borrow_mut().pop_front();
-            match next {
-                Some((_, next)) => next(),
-                None => gate.active.set(gate.active.get() - 1),
-            }
-        }))
-    }
-}
 
 /// A page, or what makes it, run only once the call has its browser slot, so a queue holds no inlined pages.
 pub enum HtmlSource {
@@ -496,9 +415,7 @@ pub struct HtmlPreviewBrowser {
     /// The calls outlive their callers.
     me: Weak<Self>,
     opts: HtmlPreviewBrowserOptions,
-    gate: Rc<Gate>,
-    /// Learnt once per daemon: false after the sandbox failed to start here.
-    sandbox_works: Cell<bool>,
+    gate: Rc<SlotGate>,
     /// The calls in flight, by a number of their own: `stop()` cancels each and waits for it to clean up.
     in_flight: RefCell<IndexMap<u64, (AbortController, Promise<()>)>>,
     next_call: Cell<u64>,
@@ -534,8 +451,10 @@ impl HtmlPreviewBrowser {
         Rc::new_cyclic(|me| Self {
             me: me.clone(),
             opts,
-            gate: Gate::new(MAX_CONCURRENT_BROWSERS, MAX_WAITING_CALLS),
-            sandbox_works: Cell::new(true),
+            gate: SlotGate::new(
+                MAX_CONCURRENT_BROWSERS,
+                Some(WaitingCap { max: MAX_WAITING_CALLS, refusal: || HtmlPreviewError::new(HtmlPreviewErrorCode::Busy, PREVIEWS_BUSY_MESSAGE).into() }),
+            ),
             in_flight: RefCell::default(),
             next_call: Cell::new(0),
             closed: Cell::new(false),
@@ -555,7 +474,7 @@ impl HtmlPreviewBrowser {
         rt::promise::all_settled(calls.into_iter().map(|(_, finished)| finished)).await;
     }
 
-    /// At boot: remove the temporary profiles a daemon that died mid-preview left behind, this process's own [`PREVIEW_PROFILE_PREFIX`] directories
+    /// At boot: remove the temporary profiles a daemon that died mid-preview left behind, this user's own [`PREVIEW_PROFILE_PREFIX`] directories
     /// older than [`STALE_PROFILE_AGE_MS`] (younger ones may be another daemon's running preview sharing the temp dir). Answers their names. `now` is unix
     /// ms, the clock's when `None`.
     pub async fn sweep_stale_profiles(&self, now: Option<i64>) -> Vec<String> {
@@ -574,8 +493,9 @@ impl HtmlPreviewBrowser {
             if info.uid != rt::process::getuid() {
                 continue;
             }
-            let _ = rt::fs::rm(&path, RmOptions::RECURSIVE_FORCE).await;
-            removed.push(entry);
+            if rt::fs::rm(&path, RmOptions::RECURSIVE_FORCE).await.is_ok() {
+                removed.push(entry);
+            }
         }
         removed
     }
@@ -728,20 +648,17 @@ impl HtmlPreviewBrowser {
         result
     }
 
-    /// Starts Chromium with the sandbox, and once more without it where it cannot start (as `browsers.rs`). Each Chromium goes to `started` the moment it is
-    /// spawned, so a stop kills even one still starting; a failed attempt's has exited before this goes on.
+    /// Starts Chromium with the sandbox, and once more without it where it cannot start (as `browsers.rs`). Every launch tries the sandbox first: a
+    /// Chromium that merely died as it started looks just the same. Each Chromium goes to `started` the moment it is spawned, so a stop kills even one still
+    /// starting; a failed attempt's has exited before this goes on.
     async fn launch(&self, executable: &str, profile: &str, proxy_port: u16, signal: &AbortSignal, started: impl Fn(Chromium)) -> Result<Rc<dyn Browser>> {
-        if !self.sandbox_works.get() {
-            return self.attempt(false, executable, profile, proxy_port, signal, &started).await;
-        }
         match self.attempt(true, executable, profile, proxy_port, signal, &started).await {
             Ok(browser) => Ok(browser),
             Err(error) => {
                 if signal.aborted() || error.is::<HtmlPreviewError>() || !is_retryable_sandbox_failure(&error) {
                     return Err(error);
                 }
-                self.sandbox_works.set(false);
-                self.log("[html-preview] Chromium's sandbox is unavailable here; previews run without it", &error);
+                self.log("[html-preview] Chromium did not start with its sandbox; this page runs without it", &error);
                 self.attempt(false, executable, profile, proxy_port, signal, &started).await
             }
         }

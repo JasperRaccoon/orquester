@@ -42,6 +42,7 @@ import puppeteer, {
 } from "puppeteer-core";
 
 import { isRetryableSandboxFailure } from "../browsers.ts";
+import { SlotGate } from "../slot-gate.ts";
 import { startPublicProxy, type PublicProxyOptions } from "./public-proxy.ts";
 
 export type HtmlPreviewErrorCode = "browser-unavailable" | "browser-failed" | "busy" | "timeout" | "cancelled";
@@ -324,51 +325,6 @@ function startChromium(executable: string, args: string[]): Chromium {
 
 export const PREVIEWS_BUSY_MESSAGE = "Previews are busy right now; try again in a few seconds.";
 
-/**
- * A counting semaphore: a freed slot passes straight to the next waiter,
- * waits honour an abort signal, and at most `maxWaiting` wait — past that a
- * call is refused as busy at once.
- */
-class Gate {
-  private active = 0;
-  private readonly waiters: Array<() => void> = [];
-
-  constructor(
-    private readonly limit: number,
-    private readonly maxWaiting = Number.POSITIVE_INFINITY
-  ) {}
-
-  async enter(signal: AbortSignal): Promise<() => void> {
-    signal.throwIfAborted();
-    if (this.active < this.limit) {
-      this.active += 1;
-    } else {
-      if (this.waiters.length >= this.maxWaiting) throw new HtmlPreviewError("busy", PREVIEWS_BUSY_MESSAGE);
-      await new Promise<void>((resolve, reject) => {
-        const onAbort = (): void => {
-          const index = this.waiters.indexOf(handOver);
-          if (index !== -1) this.waiters.splice(index, 1);
-          reject(signal.reason);
-        };
-        const handOver = (): void => {
-          signal.removeEventListener("abort", onAbort);
-          resolve();
-        };
-        this.waiters.push(handOver);
-        signal.addEventListener("abort", onAbort, { once: true });
-      });
-    }
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const next = this.waiters.shift();
-      if (next) next();
-      else this.active -= 1;
-    };
-  }
-}
-
 /** What previewing and measuring need of a browser (tests pass a fake). */
 export type HtmlPageRenderer = Pick<HtmlPreviewBrowser, "available" | "capture" | "measure">;
 
@@ -386,9 +342,10 @@ export const PREVIEW_PROFILE_PREFIX = "orq-html-preview-";
 export const STALE_PROFILE_AGE_MS = 10 * 60_000;
 
 export class HtmlPreviewBrowser {
-  private readonly gate = new Gate(MAX_CONCURRENT_BROWSERS, MAX_WAITING_CALLS);
-  /** Learnt once per daemon: false after the sandbox failed to start here. */
-  private sandboxWorks = true;
+  private readonly gate = new SlotGate(MAX_CONCURRENT_BROWSERS, {
+    max: MAX_WAITING_CALLS,
+    refusal: () => new HtmlPreviewError("busy", PREVIEWS_BUSY_MESSAGE)
+  });
   /** The calls in flight: `stop()` cancels each and waits for it to clean up. */
   private readonly inFlight = new Map<AbortController, Promise<unknown>>();
   private closed = false;
@@ -409,7 +366,7 @@ export class HtmlPreviewBrowser {
 
   /**
    * At boot: remove the temporary profiles a daemon that died mid-preview left behind —
-   * this process's own `PREVIEW_PROFILE_PREFIX` directories older than `STALE_PROFILE_AGE_MS`
+   * this user's own `PREVIEW_PROFILE_PREFIX` directories older than `STALE_PROFILE_AGE_MS`
    * (younger ones may be another daemon's running preview sharing the temp dir). Never throws.
    */
   async sweepStaleProfiles(now = Date.now()): Promise<string[]> {
@@ -422,8 +379,8 @@ export class HtmlPreviewBrowser {
       const info = await lstat(path).catch(() => null);
       if (info === null || !info.isDirectory() || now - info.mtimeMs < STALE_PROFILE_AGE_MS) continue;
       if (typeof process.getuid === "function" && info.uid !== process.getuid()) continue;
-      await rm(path, { recursive: true, force: true }).catch(() => undefined);
-      removed.push(entry);
+      const gone = await rm(path, { recursive: true, force: true }).then(() => true, () => false);
+      if (gone) removed.push(entry);
     }
     return removed;
   }
@@ -612,7 +569,8 @@ export class HtmlPreviewBrowser {
 
   /**
    * Starts Chromium with the sandbox, and once more without it where it
-   * cannot start (as `../browsers.ts`). Each Chromium goes to `started` the
+   * cannot start (as `../browsers.ts`). Every launch tries the sandbox first:
+   * a Chromium that merely died as it started looks just the same. Each Chromium goes to `started` the
    * moment it is spawned, so a stop kills even one still starting; a failed
    * attempt's has exited before this goes on.
    */
@@ -674,13 +632,11 @@ export class HtmlPreviewBrowser {
         );
       }
     };
-    if (!this.sandboxWorks) return attempt(false);
     try {
       return await attempt(true);
     } catch (error) {
       if (signal.aborted || error instanceof HtmlPreviewError || !isRetryableSandboxFailure(error)) throw error;
-      this.sandboxWorks = false;
-      this.opts.log?.("[html-preview] Chromium's sandbox is unavailable here; previews run without it", error);
+      this.opts.log?.("[html-preview] Chromium did not start with its sandbox; this page runs without it", error);
       return attempt(false);
     }
   }
