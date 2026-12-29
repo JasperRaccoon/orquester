@@ -7,14 +7,10 @@
  */
 
 import { strict as assert } from "node:assert";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import Fastify from "fastify";
 import { boxPathMapFor, type RegistryEntry } from "@orquester/api";
-import { agentHostSocketPath, agentHostTokenPath, boxSocketPath } from "@orquester/config";
+import { boxSocketPath } from "@orquester/config";
 
 import { agentHostAuthValue, daemonRoutesForHost, type CreateHostThreadRequest } from "../agent-host/host-protocol.ts";
 import type { BoxConfigSync, BoxTranscriptSync, ProjectLocation } from "../boxes/contracts.ts";
@@ -24,6 +20,7 @@ import { registerBoxHostRoutes } from "./box-host-routes.ts";
 import { registerAgentChatRoutes } from "./proxy-routes.ts";
 import { ChatSessionError } from "./chat-sessions.ts";
 import { AgentChatService, type ChatLaunchEnv } from "./service.ts";
+import { baseServiceOptions, startFakeHost } from "./service.testing.ts";
 
 const CLAUDE: RegistryEntry = {
   id: "claude",
@@ -45,66 +42,21 @@ interface Fixture {
 }
 
 async function makeFixture(options: { boxesCapability?: boolean; location?: (path: string) => ProjectLocation } = {}): Promise<Fixture> {
-  const appdir = await mkdtemp(join(tmpdir(), "orq-chat-boxes-"));
-  const socketPath = agentHostSocketPath(appdir, "linux");
-  await mkdir(join(appdir, "daemon"), { recursive: true });
-  await writeFile(agentHostTokenPath(appdir), "test-token\n", { mode: 0o600 });
   const created: CreateHostThreadRequest[] = [];
-  const send = (res: ServerResponse, status: number, body: unknown): void => {
-    res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-  };
-  const host = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
-      const url = req.url ?? "/";
-      if (url === "/health") {
-        return send(res, 200, {
-          ok: true,
-          protocolVersion: 1,
-          hostInstanceId: "host-1",
-          liveThreadIds: [],
-          activeTurnThreadIds: [],
-          pid: 111,
-          startedAt: "2026-10-20T00:00:00.000Z",
-          capabilities: { sessionProfiles: 1, ...(options.boxesCapability === false ? {} : { boxes: 1 }) }
-        });
-      }
-      if (url === "/threads" && req.method === "POST") {
-        created.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as CreateHostThreadRequest);
-        return send(res, 200, {});
-      }
-      return send(res, 200, {});
-    });
-  });
-  host.keepAliveTimeout = 0;
-  await new Promise<void>((resolve) => host.listen(socketPath, resolve));
+  const host = await startFakeHost(
+    () => ({ capabilities: { sessionProfiles: 1, ...(options.boxesCapability === false ? {} : { boxes: 1 }) } }),
+    ({ method, url, body }) => {
+      if (url === "/threads" && method === "POST") created.push(JSON.parse(body) as CreateHostThreadRequest);
+      return undefined;
+    }
+  );
   const service = new AgentChatService({
-    baseDir: appdir,
-    platform: "linux",
-    cwd: appdir,
-    sessionPath: "/usr/bin",
-    env: {},
-    tmux: {
-      hasServiceSession: async () => false,
-      listServiceSessions: async () => [],
-      killServiceSession: async () => {
-        throw new Error("the fixture must never kill a host");
-      },
-      newServiceSession: async () => {
-        throw new Error("the fixture must adopt the fake host");
-      }
-    },
-    broadcaster: { publish: () => undefined },
-    push: { notifyStructural: async () => undefined, notifyApprovalNeeded: async () => undefined },
+    ...baseServiceOptions(host.appdir),
     registryEntry: (refId) => (refId === CLAUDE.id ? CLAUDE : undefined),
     resolveLaunchEnv: async (_entry, ctx): Promise<ChatLaunchEnv | null> => {
       const accountId = ctx.accountId === "system" ? undefined : (ctx.accountId ?? "acc-1");
       return accountId ? { env: { CLAUDE_CONFIG_DIR: `/accounts/${accountId}` }, accountId } : { env: {} };
-    },
-    systemClaudeConfigFile: () => join(appdir, ".claude.json"),
-    resolveTrustedProjectDir: async () => null,
-    sendAttachment: async (reply) => reply
+    }
   });
   service.setBoxes({
     registry: { locate: options.location ?? ((): ProjectLocation => ({ kind: "host" })) },
@@ -112,14 +64,12 @@ async function makeFixture(options: { boxesCapability?: boolean; location?: (pat
   });
   await service.init();
   return {
-    appdir,
+    appdir: host.appdir,
     service,
     created,
     cleanup: async () => {
       await service.stop();
-      host.closeAllConnections();
-      await new Promise<void>((resolve) => host.close(() => resolve()));
-      await rm(appdir, { recursive: true, force: true });
+      await host.close();
     }
   };
 }

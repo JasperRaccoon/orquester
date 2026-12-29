@@ -40,6 +40,7 @@ import { completeTurn, createScriptedAdapter, createTestHost, type TestHost } fr
 import { createAgentHostServer, type AgentHostServer } from "../agent-host/server/http-server.ts";
 import { registerThreadLaunchProfileRoute } from "../agent-chat/profile-launch-route.ts";
 import { AgentChatService, type ChatLaunchEnv } from "../agent-chat/service.ts";
+import { baseServiceOptions } from "../agent-chat/service.testing.ts";
 import type { AgentHomes } from "../agent-profile/adapters/types.ts";
 import { createProfileLaunchResolver } from "./launch.ts";
 import { SessionProfileLifecycle } from "./lifecycle.ts";
@@ -251,23 +252,7 @@ async function startDaemon(world: World, records = "{}"): Promise<Daemon> {
   };
   const homeVar: Record<SessionProfileAgentId, string> = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME", grok: "GROK_HOME", opencode: "" };
   const chat = new AgentChatService({
-    baseDir: world.appdir,
-    platform: "linux",
-    cwd: world.appdir,
-    sessionPath: "/usr/bin",
-    env: {},
-    tmux: {
-      hasServiceSession: async () => false,
-      listServiceSessions: async () => [],
-      killServiceSession: async () => {
-        throw new Error("the test never kills its host");
-      },
-      newServiceSession: async () => {
-        throw new Error("the test adopts its in-process host");
-      }
-    },
-    broadcaster: { publish: () => undefined },
-    push: { notifyStructural: async () => undefined, notifyApprovalNeeded: async () => undefined },
+    ...baseServiceOptions(world.appdir),
     registryEntry: (refId) => (AGENTS.includes(refId as SessionProfileAgentId) ? entryFor(refId as SessionProfileAgentId) : undefined),
     resolveLaunchEnv: async (entry, ctx): Promise<ChatLaunchEnv | null> => {
       const agent = entry.id as SessionProfileAgentId;
@@ -279,8 +264,6 @@ async function startDaemon(world: World, records = "{}"): Promise<Daemon> {
       accounts: (["claude", "codex", "grok"] as const).map((agent) => ({ id: ACCOUNT[agent], agent, label: agent }) as never)
     }),
     systemClaudeConfigFile: () => world.homes.claudeJson,
-    resolveTrustedProjectDir: async () => null,
-    sendAttachment: async (reply) => reply,
     sessionProfiles: {
       resolve: createProfileLaunchResolver({ lifecycle, accountHome: (agent, accountId) => (accountId === null ? systemHome[agent] : world.accountHome[agent]) }),
       profileName: (profileId) => profiles.deletedName(profileId)

@@ -7,14 +7,9 @@
  */
 
 import { strict as assert } from "node:assert";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import Fastify from "fastify";
 import type { RegistryEntry, SessionSummary } from "@orquester/api";
-import { agentHostSocketPath, agentHostTokenPath } from "@orquester/config";
 
 import {
   daemonRoutesForHost,
@@ -32,6 +27,7 @@ import { ChatSessionError } from "./chat-sessions.ts";
 import { AgentHostSupervisor, type AgentHostStatus } from "./supervisor.ts";
 import { registerThreadLaunchProfileRoute } from "./profile-launch-route.ts";
 import { AgentChatService, type ChatLaunchEnv } from "./service.ts";
+import { baseServiceOptions, startFakeHost } from "./service.testing.ts";
 
 const CODEX: RegistryEntry = {
   id: "codex",
@@ -74,10 +70,6 @@ const contributionFor = (profileId: string): ProfileLaunchContribution => ({
 });
 
 async function makeFixture(options: { capability?: boolean; profiles?: false } = {}): Promise<Fixture> {
-  const appdir = await mkdtemp(join(tmpdir(), "orq-chat-profiles-"));
-  const socketPath = agentHostSocketPath(appdir, "linux");
-  await mkdir(join(appdir, "daemon"), { recursive: true });
-  await writeFile(agentHostTokenPath(appdir), "test-token\n", { mode: 0o600 });
   const state: Fixture = {
     service: null as unknown as AgentChatService,
     created: [],
@@ -92,78 +84,39 @@ async function makeFixture(options: { capability?: boolean; profiles?: false } =
     identityProfileId: undefined,
     cleanup: async () => {
       await state.service.stop();
-      host.closeAllConnections();
-      await new Promise<void>((resolve) => host.close(() => resolve()));
-      await rm(appdir, { recursive: true, force: true });
+      await host.close();
     }
   };
-  const send = (res: ServerResponse, status: number, body: unknown): void => {
-    res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-  };
-  const host = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
-      const body = Buffer.concat(chunks).toString("utf8");
-      const url = req.url ?? "/";
-      if (url === "/health") {
-        return send(res, 200, {
-          ok: true,
-          protocolVersion: 1,
-          hostInstanceId: state.hostInstanceId,
-          liveThreadIds: [],
-          activeTurnThreadIds: [],
-          pid: 111,
-          startedAt: "2026-10-18T00:00:00.000Z",
-          ...(options.capability === false ? {} : { capabilities: { sessionProfiles: 1 } })
-        });
-      }
-      if (url === "/threads" && req.method === "POST") {
+  const host = await startFakeHost(
+    () => ({ hostInstanceId: state.hostInstanceId, ...(options.capability === false ? {} : { capabilities: { sessionProfiles: 1 } }) }),
+    ({ method, url, body }) => {
+      if (url === "/threads" && method === "POST") {
         state.created.push(JSON.parse(body) as CreateHostThreadRequest);
-        return send(res, 200, {});
+        return undefined;
       }
       const fork = /^\/threads\/([^/]+)\/fork$/.exec(url);
-      if (fork && req.method === "POST") {
+      if (fork && method === "POST") {
         const request = JSON.parse(body) as ForkHostThreadRequest;
         state.forks.push({ parentId: decodeURIComponent(fork[1]!), body: request });
         if (state.dropForkAnswer) {
           state.dropForkAnswer = false;
-          req.socket.destroy();
-          return;
+          return "drop";
         }
         const lineage = { parentThreadId: decodeURIComponent(fork[1]!), relation: "fork", forkedFrom: { turnId: "t1" }, createdAt: "2026-10-18T00:00:00.000Z" };
-        return send(res, 200, { head: { id: request.threadId, lineage }, strategy: "native", lineage });
+        return { status: 200, body: { head: { id: request.threadId, lineage }, strategy: "native", lineage } };
       }
       const identity = /^\/threads\/([^/]+)\/identity$/.exec(url);
-      if (identity && req.method === "POST") {
+      if (identity && method === "POST") {
         state.identities.push({ threadId: decodeURIComponent(identity[1]!), body: JSON.parse(body) as SetThreadIdentityRequest });
-        if (state.refuseIdentity) return send(res, state.refuseIdentity.status, state.refuseIdentity.body);
-        return send(res, 200, { seq: 42, ...(state.identityProfileId !== undefined ? { profileId: state.identityProfileId } : {}) });
+        if (state.refuseIdentity) return state.refuseIdentity;
+        return { status: 200, body: { seq: 42, ...(state.identityProfileId !== undefined ? { profileId: state.identityProfileId } : {}) } };
       }
-      if (url === "/profiles/leases" && req.method === "GET") {
-        return send(res, state.leasesAnswer.status, state.leasesAnswer.body);
-      }
-      return send(res, 200, {});
-    });
-  });
-  host.keepAliveTimeout = 0;
-  host.headersTimeout = 0;
-  host.requestTimeout = 0;
-  await new Promise<void>((resolve) => host.listen(socketPath, resolve));
+      if (url === "/profiles/leases" && method === "GET") return state.leasesAnswer;
+      return undefined;
+    }
+  );
   state.service = new AgentChatService({
-    baseDir: appdir,
-    platform: "linux",
-    cwd: appdir,
-    sessionPath: "/usr/bin",
-    env: {},
-    tmux: {
-      hasServiceSession: async () => false,
-      listServiceSessions: async () => [],
-      killServiceSession: async () => { throw new Error("the fixture must never kill a host"); },
-      newServiceSession: async () => { throw new Error("the fixture must adopt the fake host"); }
-    },
-    broadcaster: { publish: () => undefined },
-    push: { notifyStructural: async () => undefined, notifyApprovalNeeded: async () => undefined },
+    ...baseServiceOptions(host.appdir),
     registryEntry: (refId) => (refId === CODEX.id ? CODEX : undefined),
     resolveLaunchEnv: async (_entry, ctx): Promise<ChatLaunchEnv | null> => {
       const accountId = ctx.accountId === "system" ? undefined : (ctx.accountId ?? "acc-1");
@@ -174,9 +127,6 @@ async function makeFixture(options: { capability?: boolean; profiles?: false } =
     listManagedAccounts: () => ({
       accounts: ["acc-1", "acc-2"].map((id) => ({ id, agent: "codex", label: id }) as never)
     }),
-    systemClaudeConfigFile: () => join(appdir, ".claude.json"),
-    resolveTrustedProjectDir: async () => null,
-    sendAttachment: async (reply) => reply,
     ...(options.profiles === false
       ? {}
       : {

@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { EventEmitter, once } from "node:events";
 import { createWriteStream } from "node:fs";
-import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { request as httpRequest, type IncomingMessage } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -9,13 +9,7 @@ import { Readable } from "node:stream";
 import { test, type TestContext } from "node:test";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { AgentAccount, RegistryEntry } from "@orquester/api";
-import {
-  agentHostSocketPath,
-  agentHostTokenPath,
-  createDefaultClientConfig,
-  createDefaultDaemonConfig,
-  parseSessionsConfig
-} from "@orquester/config";
+import { createDefaultClientConfig, createDefaultDaemonConfig, parseSessionsConfig } from "@orquester/config";
 import { Broadcaster } from "../broadcaster.ts";
 import { createServer as createDaemonApp } from "../index.ts";
 import { InjectDaemonApi } from "../mcp/daemon-api.ts";
@@ -26,6 +20,7 @@ import {
   type SetThreadIdentityRequest
 } from "../agent-host/host-protocol.ts";
 import { AgentChatService, FORK_CONFIRM_MAX_BACKOFF_MS, FORK_CONFIRM_MAX_REFUSALS, type ChatLaunchEnv } from "./service.ts";
+import { baseServiceOptions, HOST_HEALTH, listenAsHost } from "./service.testing.ts";
 import { ChatSessionError, ChatSessionManager } from "./chat-sessions.ts";
 import { HostUnavailableError } from "./host-client.ts";
 import { UploadTooLargeError } from "../upload-stream.ts";
@@ -171,13 +166,6 @@ async function makeFixture(
     now?: () => number;
   } = {}
 ): Promise<Fixture> {
-  const appdir = await mkdtemp(join(tmpdir(), "orq-chat-service-"));
-  // The REAL paths, so boot adoption probes the fake host rather than deciding
-  // nothing is listening and spawning one. No host process is ever started
-  // here: the tmux boundary below refuses any attempt to start one.
-  const socketPath = agentHostSocketPath(appdir, "linux");
-  await mkdir(join(appdir, "daemon"), { recursive: true });
-  await writeFile(agentHostTokenPath(appdir), "test-token\n", { mode: 0o600 });
   const state: Fixture = {
     created: [],
     identities: [],
@@ -187,7 +175,7 @@ async function makeFixture(
     refuseUpload: null,
     refuseUploadAfterBody: null,
     onUpload: null,
-    appdir,
+    appdir: "",
     launchFor: () => launch,
     accounts: [],
     refreshes: [],
@@ -212,7 +200,7 @@ async function makeFixture(
     broadcasts: new EventEmitter(),
     service: null as unknown as AgentChatService
   };
-  const host = createServer((req: IncomingMessage, res: ServerResponse) => {
+  const host = await listenAsHost((req, res) => {
     const reply = (answer: { status: number; body: unknown }) =>
       res.writeHead(answer.status, { "content-type": "application/json" }).end(JSON.stringify(answer.body));
     res.on("finish", () => state.requests.emit(req.url ?? "/"));
@@ -233,16 +221,7 @@ async function makeFixture(
       if (req.url === "/health") {
         reply({
           status: 200,
-          body: {
-            ok: true,
-            protocolVersion: 1,
-            hostInstanceId: "host-1",
-            liveThreadIds: [],
-            activeTurnThreadIds: [],
-            pid: 111,
-            startedAt: "2026-09-21T00:00:00.000Z",
-            ...state.health
-          }
+          body: { ...HOST_HEALTH, ...state.health }
         });
         return;
       }
@@ -352,52 +331,29 @@ async function makeFixture(
       reply({ status: 200, body: {} });
     });
   });
-  // The real host's timeouts (`agent-host/server/http-server.ts`): none. A
-  // connection closes only when one end tears it down. With Node's defaults
-  // the fake host closed an idle connection itself after 5 s, so a test that
-  // waited on that close passed whether or not the daemon tore anything down.
-  host.keepAliveTimeout = 0;
-  host.headersTimeout = 0;
-  host.requestTimeout = 0;
-  await new Promise<void>((resolve) => host.listen(socketPath, resolve));
+  state.appdir = host.appdir;
 
   const createService = () => new AgentChatService({
     ...(options.now !== undefined ? { now: options.now } : {}),
-    baseDir: appdir,
-    platform: "linux",
-    cwd: appdir,
-    sessionPath: "/usr/bin",
-    env: {},
-    tmux: {
-      hasServiceSession: async () => false,
-      listServiceSessions: async () => [],
-      killServiceSession: async () => { throw new Error("the fixture must never kill a host"); },
-      newServiceSession: async () => { throw new Error("the fixture must adopt the fake host"); }
-    },
+    ...baseServiceOptions(host.appdir),
     broadcaster: { publish: (_topic, kind) => { state.broadcasts.emit(kind); } },
-    push: { notifyStructural: async () => undefined, notifyApprovalNeeded: async () => undefined },
     registryEntry: (refId) => (refId === entry.id ? entry : options.extraEntries?.find((extra) => extra.id === refId)),
     ...(options.gitStatusShort ? { gitStatusShort: options.gitStatusShort } : {}),
     resolveLaunchEnv: async (_entry, ctx) => state.launchFor(ctx),
     listManagedAccounts: () => ({ accounts: state.accounts }),
-    systemClaudeConfigFile: () => join(appdir, ".claude.json"),
     // The real confinement lives in `index.ts` (realpath + assertInsideFsRoot);
     // here the sandbox is `<appdir>/ws`, so a path outside it answers null.
     resolveTrustedProjectDir: async (projectPath) => {
-      const root = join(appdir, "ws");
+      const root = join(host.appdir, "ws");
       const resolvedPath = resolve(projectPath);
       return resolvedPath === root || resolvedPath.startsWith(root + sep) ? resolvedPath : null;
     },
-    sendAttachment: async (reply) => reply,
     ...(options.htmlPreview ? { htmlPreview: options.htmlPreview } : {})
   });
   state.service = createService();
   t.after(async () => {
     await state.service.stop();
-    // An upload a test left open would otherwise hold `close` forever.
-    host.closeAllConnections();
-    await new Promise<void>((resolve) => host.close(() => resolve()));
-    await rm(appdir, { recursive: true, force: true });
+    await host.close();
   });
   state.restart = async () => {
     const records = parseSessionsConfig(JSON.parse(JSON.stringify({ version: 1, sessions: state.service.chat.records() }))).sessions;
