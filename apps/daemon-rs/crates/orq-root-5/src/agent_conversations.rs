@@ -7,10 +7,10 @@
 use indexmap::IndexSet;
 use futures::StreamExt;
 use orq_api_5::api_pkg::{AgentConversationHome, AgentConversationSummary};
-use rt::fs::{self, Dirent, ReadStream, ReadStreamOptions};
+use rt::fs::{self, Dirent, ReadStreamOptions};
 use rt::json::{Map, Value};
 use rt::path::{basename, join};
-use rt::readline::{Interface, InterfaceOptions, Lines, create_interface_with};
+use rt::stream::ReadableIterator;
 use rt::{Result, date, env, str16};
 use std::future::Future;
 
@@ -431,27 +431,35 @@ async fn list_grok(project_path: &str, roots: &[AgentHomeRoot]) -> Result<Vec<Ag
 
 // --- shared helpers ---
 
-/// A file's lines, read lazily: dropping it stops the read, which is the point, as most transcripts are only inspected for their first line.
+/// A JSONL file's lines, read lazily: dropping it stops the read, which is the point, as most transcripts are only inspected for their first
+/// line. Only `\n` ends one: JSON text may hold U+2028 and U+2029, where `rt::readline` breaks too.
 struct FileLines {
-    stream: ReadStream,
-    interface: Interface,
-    lines: Lines,
+    chunks: ReadableIterator,
+    /// What is read and not yet given out, from `at` on.
+    buffer: Vec<u8>,
+    at: usize,
 }
 impl FileLines {
     fn open(path: &str) -> Self {
-        let stream = fs::create_read_stream(path, ReadStreamOptions { utf8: true, ..Default::default() });
-        let interface = create_interface_with(&stream, InterfaceOptions { crlf_delay: Some(i64::MAX), ..Default::default() });
-        let lines = interface.lines();
-        Self { stream, interface, lines }
+        Self { chunks: fs::create_read_stream(path, ReadStreamOptions::default()).iter(), buffer: Vec::new(), at: 0 }
     }
     async fn next(&mut self) -> Option<Result<String>> {
-        self.lines.next().await
-    }
-}
-impl Drop for FileLines {
-    fn drop(&mut self) {
-        self.interface.close();
-        self.stream.destroy();
+        let mut searched = self.at;
+        loop {
+            if let Some(end) = self.buffer[searched..].iter().position(|&byte| byte == b'\n') {
+                let line = String::from_utf8_lossy(&self.buffer[self.at..searched + end]).into_owned();
+                self.at = searched + end + 1;
+                return Some(Ok(line));
+            }
+            self.buffer.drain(..std::mem::take(&mut self.at));
+            searched = self.buffer.len();
+            match self.chunks.next().await {
+                Some(Ok(chunk)) => self.buffer.extend_from_slice(&chunk),
+                Some(Err(error)) => return Some(Err(error)),
+                None if self.buffer.is_empty() => return None,
+                None => return Some(Ok(String::from_utf8_lossy(&std::mem::take(&mut self.buffer)).into_owned())),
+            }
+        }
     }
 }
 

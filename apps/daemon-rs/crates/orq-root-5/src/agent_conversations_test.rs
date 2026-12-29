@@ -52,6 +52,15 @@ async fn claude_history_is_read_from_the_dir_the_cli_names() {
     }
 }
 
+/// "a transcript line that holds U+2028 or U+2029 is one line"
+#[rt::test]
+async fn a_transcript_line_that_holds_a_line_separator_is_one_line() {
+    let root = scratch();
+    write_claude_transcript(&root, "system-claude", "/w/p", "mine", "first\u{2028}second\u{2029}third", &dir_name("/w/p"));
+    let rows = list_agent_conversations("/w/p", options(&root, &[])).await;
+    assert_eq!(rows.iter().map(|row| row.title.as_str()).collect::<Vec<_>>(), ["first second third"]);
+}
+
 /// "a claude dir name over 200 chars is matched by its prefix and the transcript's cwd"
 #[rt::test]
 async fn a_long_claude_dir_name_is_matched_by_its_prefix_and_cwd() {

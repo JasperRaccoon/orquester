@@ -12,7 +12,6 @@ import { createReadStream } from "node:fs";
 import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { createInterface } from "node:readline";
 import { oneLine, type AgentConversationHome, type AgentConversationSummary } from "@orquester/api";
 import { recordOrUndefined as asRecord } from "@orquester/config/json";
 
@@ -544,20 +543,21 @@ async function listGrok(projectPath: string, roots: readonly AgentHomeRoot[]): P
 // ---------------------------------------------------------------------------
 
 /**
- * A file's lines, read lazily — abandoning the loop stops the read, which is
- * the point: most transcripts are only inspected for their first line.
+ * A JSONL file's lines, read lazily — abandoning the loop stops the read, which is
+ * the point: most transcripts are only inspected for their first line. Only `\n`
+ * ends one: JSON text may hold U+2028 and U+2029, where `node:readline` breaks too.
  */
 async function* fileLines(path: string): AsyncGenerator<string> {
-  const stream = createReadStream(path, { encoding: "utf8" });
-  const lines = createInterface({ input: stream, crlfDelay: Infinity });
-  try {
-    for await (const line of lines) {
-      yield line;
+  let rest = "";
+  for await (const chunk of createReadStream(path, { encoding: "utf8" }) as AsyncIterable<string>) {
+    const [first = "", ...lines] = chunk.split("\n");
+    rest += first;
+    for (const line of lines) {
+      yield rest;
+      rest = line;
     }
-  } finally {
-    lines.close();
-    stream.destroy();
   }
+  if (rest) yield rest;
 }
 
 /** Runs `run` over `items` with at most `limit` in flight, preserving order. */

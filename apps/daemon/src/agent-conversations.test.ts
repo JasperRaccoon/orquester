@@ -67,6 +67,14 @@ test("claude history is read from the dir the CLI names after the project path",
   await rm(root, { recursive: true, force: true });
 });
 
+test("a transcript line that holds U+2028 or U+2029 is one line", async () => {
+  const root = await scratch();
+  await writeClaudeTranscript(process.env.CLAUDE_CONFIG_DIR as string, "/w/p", "mine", "first\u2028second\u2029third");
+  const rows = await listAgentConversations("/w/p", { daemonDir: join(root, "daemon"), accountIds: new Set() });
+  assert.deepEqual(rows.map((row) => row.title), ["first second third"]);
+  await rm(root, { recursive: true, force: true });
+});
+
 test("a claude dir name over 200 chars is matched by its prefix and the transcript's cwd", async () => {
   const root = await scratch();
   const home = process.env.CLAUDE_CONFIG_DIR as string;
