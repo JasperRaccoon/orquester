@@ -15,12 +15,10 @@ use orq_adapter_opencode_1::agent_host::adapters::opencode::normalize::{Normaliz
 use orq_agent_host_1::agent_host::services::IngestionDrainOptions;
 use orq_agent_host_boxes_1::agent_host::adapter::Clock;
 use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{
-    FakeClock, RecordingLiveness, RecordingSink, RuntimeEventOverrides, counter_id_gen, runtime_event_json,
+    FakeClock, RecordingLiveness, RecordingSink, RuntimeEventOverrides, counter_id_gen, fold_appended, runtime_event_json,
 };
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    DomainEvent, RuntimeMode, ThreadItem, ThreadMessageRole, apply_domain_event, create_empty_thread_state,
-};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{RuntimeMode, ThreadItem, ThreadMessageRole};
 use rt::json;
 use rt::testing::fixture;
 use serde_json::{Value, json};
@@ -118,20 +116,7 @@ async fn commentary_closed_by_the_ask_folds_once() {
     }
     ingestion.drain(IngestionDrainOptions::default()).await.unwrap();
 
-    let created: DomainEvent = json::from_value(json!({
-        "seq": 1, "eventId": "created", "threadId": "t1", "occurredAt": "2026-09-21T09:59:00.000Z", "commandId": null,
-        "causationEventId": null, "metadata": {}, "type": "thread.created",
-        "payload": {
-            "projectPath": "/repo", "cwd": "/repo", "title": "New thread", "adapter": "opencode", "refId": "opencode", "accountId": "acc1",
-            "home": "system", "modelSelection": { "model": "openrouter/google/gemini-3.1-flash-lite" }, "runtimeMode": "approval-required",
-        },
-    }))
-    .unwrap();
-    let mut folded = apply_domain_event(create_empty_thread_state(), &created);
-    for (index, mut event) in sink.events().into_iter().enumerate() {
-        event.seq = index as i64 + 2;
-        folded = apply_domain_event(folded, &event);
-    }
+    let folded = fold_appended(&sink.events());
     let messages = folded.items.iter().filter_map(|item| match item {
         ThreadItem::Message(message) if message.role == ThreadMessageRole::Assistant => Some(message),
         _ => None,

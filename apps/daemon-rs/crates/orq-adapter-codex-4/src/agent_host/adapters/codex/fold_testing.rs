@@ -5,12 +5,9 @@
 use super::normalise::RuntimeEventDraft;
 use orq_agent_host_1::agent_host::services::IngestionDrainOptions;
 use orq_agent_host_boxes_1::agent_host::adapter::Clock;
-use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingLiveness, RecordingSink, counter_id_gen};
+use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingLiveness, RecordingSink, appended_log, counter_id_gen};
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AccountHomeKind, AgentAdapterId, DomainEvent, DomainEventBase, ModelSelection, RuntimeMode, ThreadCreatedPayload, ThreadFoldState,
-    apply_domain_event, create_empty_thread_state,
-};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEvent, ThreadFoldState, apply_domain_event, create_empty_thread_state};
 use rt::Result;
 use std::rc::Rc;
 
@@ -38,38 +35,7 @@ pub async fn ingest_codex_drafts(steps: &[Vec<RuntimeEventDraft>]) -> Result<Vec
         ingestion.drain(IngestionDrainOptions::default()).await?;
     }
     ingestion.drain(IngestionDrainOptions::default()).await?;
-
-    let created = DomainEvent::new(
-        DomainEventBase {
-            seq: 1,
-            event_id: "created".to_owned(),
-            thread_id: FOLD_TESTING_THREAD_ID.to_owned(),
-            occurred_at: "2026-09-21T09:59:00.000Z".to_owned(),
-            ..Default::default()
-        },
-        ThreadCreatedPayload {
-            project_path: "/w/p".to_owned(),
-            cwd: "/w/p".to_owned(),
-            title: "New thread".to_owned(),
-            adapter: AgentAdapterId::Codex,
-            ref_id: "codex".to_owned(),
-            account_id: "acc1".to_owned(),
-            home: AccountHomeKind::System,
-            model_selection: ModelSelection { model: "gpt-5.5".to_owned(), ..Default::default() },
-            runtime_mode: RuntimeMode::ApprovalRequired,
-            lineage: None,
-            profile_id: None,
-            profile_revision: None,
-            box_id: None,
-            origin: rt::Origin::new(),
-        },
-    );
-    let mut log = vec![created];
-    for mut event in sink.events() {
-        event.seq = log.len() as i64 + 1;
-        log.push(event);
-    }
-    Ok(log)
+    Ok(appended_log(&sink.events()))
 }
 
 /// The thread the log folds to, by the real fold.

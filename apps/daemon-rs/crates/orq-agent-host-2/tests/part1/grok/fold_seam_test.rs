@@ -9,12 +9,10 @@ use orq_adapter_grok_2::agent_host::adapters::grok::history::{ProjectHistoryDeps
 use orq_adapter_grok_2::agent_host::adapters::grok::normalize::{GrokEventStamp, GrokNormalizer, GrokNormalizerDeps, GrokStopNotes, GrokTurnOutcome};
 use orq_agent_host_1::agent_host::services::{Ingestion, IngestionDrainOptions, LivenessRegistry};
 use orq_agent_host_2::agent_host::orchestration::testing::{TestClock, create_test_clock};
-use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingSink, counter_id_gen};
+use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingSink, counter_id_gen, fold_appended};
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::{LivenessRegistryOptions, create_liveness_registry};
-use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    BackgroundLiveness, DomainEvent, RuntimeEvent, RuntimeEventBody, ThreadFoldState, ThreadSnapshot, apply_domain_event, create_empty_thread_state,
-};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{BackgroundLiveness, RuntimeEvent, RuntimeEventBody, ThreadFoldState, ThreadSnapshot};
 use orq_html_preview_1::agent_host::adapters::grok::fixtures::{agent_frames, read_capture};
 use rt::json;
 use serde_json::{Value, json};
@@ -122,36 +120,9 @@ impl Seam {
     fn live(&self) -> Option<BackgroundLiveness> {
         self.liveness.liveness(THREAD)
     }
-    /// The fold of what the sink holds, `seq` stamped as the store does; `thread.created` is the host's.
+    /// The fold of what the sink holds.
     fn state(&self) -> ThreadFoldState {
-        let created = json!({
-            "seq": 1,
-            "eventId": "created",
-            "threadId": THREAD,
-            "occurredAt": "2026-09-24T09:59:00.000Z",
-            "commandId": null,
-            "causationEventId": null,
-            "metadata": {},
-            "type": "thread.created",
-            "payload": {
-                "projectPath": "/w/p",
-                "cwd": "/w/p",
-                "title": "New thread",
-                "adapter": "grok",
-                "refId": "grok",
-                "accountId": "acc1",
-                "home": "system",
-                "modelSelection": { "model": "grok-4.6" },
-                "runtimeMode": "approval-required",
-            },
-        });
-        let mut state = apply_domain_event(create_empty_thread_state(), &json::from_value::<DomainEvent>(created).unwrap());
-        for (index, event) in self.sink.events().iter().enumerate() {
-            let mut event = json::to_value(event);
-            event["seq"] = json!(index + 2);
-            state = apply_domain_event(state, &json::from_value::<DomainEvent>(event).unwrap());
-        }
-        state
+        fold_appended(&self.sink.events())
     }
     /// The timeline's activities, as JSON.
     fn activities(&self) -> Vec<Value> {
