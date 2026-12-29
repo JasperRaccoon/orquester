@@ -52,9 +52,11 @@ const COOKIE_UNIT: &str = r##"\\[^\n<]|(?<=[={\[,:(\s])(?:"[^"\n<]*(?:"|(?=[\n<]
 /// pair (up to the last `; name=` of its line, spaces or not), or one value, quoted or a run. A run may follow a space, an auth scheme
 /// word or a quote; a space before a tag ("Password: <input") has none. A quoted value may be cut off by the text's end.
 fn secret_pattern() -> String {
+    // An Authorization parameter's quoted value, its closing quote included unless the text was cut off before it.
+    let auth_quoted = format!(r##"\\*(?:"[^"<]*(?:"|$)|&(?:quot|#34);(?:(?!{QUOTE})[^<])*(?:&(?:quot|#34);)?)"##);
     let pair = format!(r##"(?=[^\s"'<=])(?:{COOKIE_UNIT}|(?<=[{{\[,:])[^\S\n]+(?=[^\s<])|[^\s;\\"'<])+"##);
     [
-        r##"(authorization)["']?\s*[=:]\s*[^\s&"'<]+[^\S\n]+(?:(?:[^\s,"'<=]*=)?\\*"[^"<]*"|[^\s,"'<]+)(?:\s*,\s*[^\s,"'<=]+=(?:\\*"[^"<]*"|[^\s,"'<]*))*|"##.to_owned(),
+        format!(r##"(authorization)["']?\s*[=:]\s*[^\s&"'<]+[^\S\n]+(?:(?:[^\s,"'<=]*=)?{auth_quoted}|[^\s,"'<]+)(?:\s*,\s*[^\s,"'<=]+=(?:{auth_quoted}|[^\s,"'<]*))*|"##),
         format!(r##"(cookie)["']?\s*:\s*(?=[^\s;"'<=])(?:(?:{COOKIE_UNIT}|[^\n\\"'<])*;[^\S\n]*(?=[^\s;"'<=]+=))?{pair}(?:(?:;[^\S\n]*)+{pair})*|"##),
         format!(r##"(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)(?:{QUOTE_MARK})?\s*[=:](?:\s*(?:"##),
         r##""(?=[^\s>"'<])(?:\\.|[^"\\<])*(?="|$)|"##.to_owned(),

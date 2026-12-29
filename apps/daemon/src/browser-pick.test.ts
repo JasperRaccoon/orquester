@@ -30,6 +30,8 @@ test("a secret in JSON escaped as an attribute or as a string is redacted, also 
   assert.equal(snippet("{\\\"password\\\":\\\"SEC \\\\\\\"RET\\\",\\\"user\\\":\\\"ann\\\"}"), "{\\\"password=<redacted>\\\",\\\"user\\\":\\\"ann\\\"}");
   assert.equal(snippet("Authorization: Digest username=\\\"u\\\", response=\\\"SECRET\\\" next"), "Authorization=<redacted> next");
   assert.equal(snippet("{\"password\":\"SEC RET"), "{\"password=<redacted>");
+  assert.equal(snippet("title=\"Authorization: Digest realm=&quot;a b&quot;, response=&quot;SECRET&quot;\">next"), "title=\"Authorization=<redacted>\">next");
+  assert.equal(snippet("Authorization: Digest realm=\"a b\", response=\"SEC RET"), "Authorization=<redacted>");
 });
 
 test("a cookie's pairs after a value with quotes, spaces or JSON are redacted, up to the enclosing quote, tag or line end", () => {

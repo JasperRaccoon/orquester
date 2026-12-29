@@ -37,6 +37,8 @@ fn a_secret_in_escaped_json_is_redacted() {
     assert_eq!(snippet("{\\\"password\\\":\\\"SEC \\\\\\\"RET\\\",\\\"user\\\":\\\"ann\\\"}"), "{\\\"password=<redacted>\\\",\\\"user\\\":\\\"ann\\\"}");
     assert_eq!(snippet("Authorization: Digest username=\\\"u\\\", response=\\\"SECRET\\\" next"), "Authorization=<redacted> next");
     assert_eq!(snippet("{\"password\":\"SEC RET"), "{\"password=<redacted>");
+    assert_eq!(snippet("title=\"Authorization: Digest realm=&quot;a b&quot;, response=&quot;SECRET&quot;\">next"), "title=\"Authorization=<redacted>\">next");
+    assert_eq!(snippet("Authorization: Digest realm=\"a b\", response=\"SEC RET"), "Authorization=<redacted>");
 }
 
 /// a cookie's pairs after a value with quotes, spaces or JSON are redacted, up to the enclosing quote, tag or line end

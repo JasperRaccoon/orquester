@@ -21,6 +21,8 @@ const ATTR_ALLOW = new Set([
 const QUOTE = String.raw`(?:"|&(?:quot|#34);)`;
 // A key's or value's quote, escaped any number of times.
 const QUOTE_MARK = String.raw`\\*(?:["']|&(?:quot|#34);)`;
+// An Authorization parameter's quoted value, its closing quote included unless the text was cut off before it.
+const AUTH_QUOTED = String.raw`\\*(?:"[^"<]*(?:"|$)|&(?:quot|#34);(?:(?!${QUOTE})[^<])*(?:&(?:quot|#34);)?)`;
 // What a cookie's value may hold besides plain characters: an escape; a string that opens after a separator (JSON, "x y"); a
 // quote inside a word. Any other quote encloses the header and ends it.
 const COOKIE_UNIT = String.raw`\\[^\n<]|(?<=[={\[,:(\s])(?:"[^"\n<]*(?:"|(?=[\n<]|$))|'[^'\n<]*(?:'|(?=[\n<]|$)))|(?<![={\[,:(\s])["'](?=[^\s>,)\]}])`;
@@ -30,7 +32,7 @@ const COOKIE_PAIR = String.raw`(?=[^\s"'<=])(?:${COOKIE_UNIT}|(?<=[{\[,:])[^\S\n
 // auth scheme word or a quote; a space before a tag ("Password: <input") has none. A quoted value may be cut off by the text's end.
 const SECRET_RE = new RegExp(
   [
-    String.raw`(authorization)["']?\s*[=:]\s*[^\s&"'<]+[^\S\n]+(?:(?:[^\s,"'<=]*=)?\\*"[^"<]*"|[^\s,"'<]+)(?:\s*,\s*[^\s,"'<=]+=(?:\\*"[^"<]*"|[^\s,"'<]*))*`,
+    String.raw`(authorization)["']?\s*[=:]\s*[^\s&"'<]+[^\S\n]+(?:(?:[^\s,"'<=]*=)?${AUTH_QUOTED}|[^\s,"'<]+)(?:\s*,\s*[^\s,"'<=]+=(?:${AUTH_QUOTED}|[^\s,"'<]*))*`,
     String.raw`(cookie)["']?\s*:\s*(?=[^\s;"'<=])(?:(?:${COOKIE_UNIT}|[^\n\\"'<])*;[^\S\n]*(?=[^\s;"'<=]+=))?${COOKIE_PAIR}(?:(?:;[^\S\n]*)+${COOKIE_PAIR})*`,
     String.raw`(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)(?:${QUOTE_MARK})?\s*[=:](?:\s*(?:` +
       String.raw`"(?=[^\s>"'<])(?:\\.|[^"\\<])*(?="|$)|` +
