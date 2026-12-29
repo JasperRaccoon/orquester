@@ -19,7 +19,7 @@ import type {
   SshProbe,
   UrlContext
 } from "./types";
-import { GitRemoteError, keyBody, POLL_PAGE_SIZE, retryAfterMs } from "./types";
+import { GitRemoteError, keyBody, POLL_PAGE_SIZE, retryAfterMs, sshFailureLine } from "./types";
 
 /**
  * Bitbucket Cloud (`bitbucket.org`) provider.
@@ -444,7 +444,7 @@ export const bitbucketCloudProvider: GitProvider = {
         const match = /logged in as ([^\s.]+)/i.exec(text);
         return match
           ? { ok: true, login: match[1], message: text.slice(0, 200) }
-          : { ok: false, message: text.slice(0, 200) || "No greeting from Bitbucket." };
+          : { ok: false, message: sshFailureLine(text) || "No greeting from Bitbucket." };
       }
     };
   },

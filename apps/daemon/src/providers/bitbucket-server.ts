@@ -21,7 +21,7 @@ import type {
   SshProbe,
   UrlContext
 } from "./types";
-import { GitRemoteError, keyBody, POLL_PAGE_SIZE, retryAfterMs } from "./types";
+import { GitRemoteError, keyBody, POLL_PAGE_SIZE, retryAfterMs, sshFailureLine } from "./types";
 
 /** The git trigger's DC listing reads at most this many OPEN pull requests per poll. */
 const DC_OPEN_PULLS_CAP = 200;
@@ -621,7 +621,7 @@ export const bitbucketServerProvider: GitProvider = {
       parse: (text) =>
         text && !SSH_FAILURE.test(text)
           ? { ok: true, login: ctx.login, message: text.slice(0, 200) }
-          : { ok: false, message: text.slice(0, 200) || "No response from the SSH endpoint." }
+          : { ok: false, message: sshFailureLine(text) || "No response from the SSH endpoint." }
     };
   },
 

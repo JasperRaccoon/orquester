@@ -18,7 +18,7 @@ import type {
   SshProbe,
   UrlContext
 } from "./types";
-import { GitRemoteError, keyBody, POLL_PAGE_SIZE, retryAfterMs } from "./types";
+import { GitRemoteError, keyBody, POLL_PAGE_SIZE, retryAfterMs, sshFailureLine } from "./types";
 
 const GITHUB_API = "https://api.github.com";
 
@@ -410,7 +410,7 @@ export const githubProvider: GitProvider = {
         const match = /Hi ([^!]+)!/.exec(text);
         return match
           ? { ok: true, login: match[1], message: text.slice(0, 200) }
-          : { ok: false, message: text.slice(0, 200) || "No greeting from GitHub." };
+          : { ok: false, message: sshFailureLine(text) || "No greeting from GitHub." };
       }
     };
   },

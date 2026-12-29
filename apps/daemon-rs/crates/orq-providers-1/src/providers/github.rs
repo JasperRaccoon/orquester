@@ -8,7 +8,7 @@ use super::rate_gate::{HostRateGate, HostRateGateOptions, RequestMode, rate_gate
 use super::types::{
     AccountUrlContext, CloneUrls, ConditionalListOptions, ConditionalPage, CreateRepoOpts, CredentialSpec, FoundSshKey, GitProvider, GitRemoteError,
     GitRemoteErrorKind, KeyUpload, POLL_PAGE_SIZE, ParsedRepo, ProviderCreds, ProviderIdentity, PullRequestInfo, PullRequestState, ReleaseInfo, SshProbe,
-    SshProbeResult, UrlContext, is_object, key_body, read_of_null, retry_after_ms,
+    SshProbeResult, UrlContext, is_object, key_body, read_of_null, retry_after_ms, ssh_failure_line,
 };
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{OwnerKind, OwnerSummary, RepoSummary, RepoVisibility};
@@ -316,10 +316,10 @@ impl GitProvider for GithubProvider {
         // GitHub's `ssh -T` always exits non-zero (it doesn't grant a shell), so callers parse stdout/stderr rather than trusting
         // the exit code.
         let parse = |text: &str| {
-            let message = str16::slice(text, 0, 200).into_owned();
             match rt::re!(r"Hi ([^!]+)!").exec(text) {
-                Some(found) => SshProbeResult { ok: true, login: Some(found.str(1).to_owned()), message: Some(message) },
+                Some(found) => SshProbeResult { ok: true, login: Some(found.str(1).to_owned()), message: Some(str16::slice(text, 0, 200).into_owned()) },
                 None => {
+                    let message = ssh_failure_line(text);
                     let message = if message.is_empty() { "No greeting from GitHub.".to_owned() } else { message };
                     SshProbeResult { ok: false, login: None, message: Some(message) }
                 }

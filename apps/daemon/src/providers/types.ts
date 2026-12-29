@@ -76,6 +76,12 @@ export interface SshProbe {
   parse: (text: string) => { ok: boolean; login?: string; message?: string };
 }
 
+/** The line of a failed `ssh`'s output that says why: its last one, for its warnings and their banner (a changed host key's) come first. */
+export function sshFailureLine(text: string): string {
+  const lines = text.split("\n").map((line) => line.trim());
+  return (lines.filter((line) => line !== "" && !line.startsWith("@")).at(-1) ?? "").slice(0, 200);
+}
+
 /** Options for creating a repo; `owner` is an id from `listOwners`. */
 export interface CreateRepoOpts {
   owner: string;

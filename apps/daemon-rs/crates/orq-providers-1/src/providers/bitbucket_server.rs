@@ -16,7 +16,7 @@ use super::rate_gate::{HostRateGateOptions, RequestMode, rate_gate_for};
 use super::types::{
     AccountUrlContext, CloneUrls, ConditionalListOptions, ConditionalPage, CreateRepoOpts, CredentialSpec, FoundSshKey, GitProvider, GitRemoteError,
     GitRemoteErrorKind, KeyUpload, POLL_PAGE_SIZE, ParsedRepo, ProviderCreds, ProviderIdentity, PullRequestInfo, PullRequestState, ReleaseInfo, SshProbe,
-    SshProbeResult, UrlContext, is_object, key_body, read_of_null, retry_after_ms,
+    SshProbeResult, UrlContext, is_object, key_body, read_of_null, retry_after_ms, ssh_failure_line,
 };
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
@@ -555,10 +555,10 @@ impl GitProvider for BitbucketServerProvider {
         // DC's SSH endpoint has no fixed greeting, so treat any output that is no ssh failure as success rather than matching a
         // login out of it.
         let parse = move |text: &str| {
-            let message = str16::slice(text, 0, 200).into_owned();
             if !text.is_empty() && !ssh_failure().test(text) {
-                return SshProbeResult { ok: true, login: Some(login.clone()), message: Some(message) };
+                return SshProbeResult { ok: true, login: Some(login.clone()), message: Some(str16::slice(text, 0, 200).into_owned()) };
             }
+            let message = ssh_failure_line(text);
             let message = if message.is_empty() { "No response from the SSH endpoint.".to_owned() } else { message };
             SshProbeResult { ok: false, login: None, message: Some(message) }
         };
