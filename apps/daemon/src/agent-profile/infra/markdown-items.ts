@@ -99,9 +99,9 @@ async function readDocument(
  * The skills directly under `root`: every child directory holding a
  * `SKILL.md`, symlinked ones followed (and marked). A broken symlink or a
  * directory the daemon may not enter is listed with an `error` so it can still
- * be seen (and the link deleted); a directory without
- * `SKILL.md` is not a skill and is left out. Hidden entries (`.system`, …) are
- * skipped. A missing root answers `[]`.
+ * be seen (and the link deleted); a directory without `SKILL.md` is not a skill
+ * and is left out. Hidden entries (`.system`, …) are skipped. A missing root
+ * answers `[]`.
  */
 export async function scanSkills(root: string): Promise<ScannedSkill[]> {
   const skills: ScannedSkill[] = [];
@@ -150,8 +150,8 @@ export async function scanSkills(root: string): Promise<ScannedSkill[]> {
 /**
  * The commands under `root`: every visible `*.md` file (symlinks followed),
  * and with `nested` every `*.md` one folder level down, named `folder/file`.
- * An unparseable frontmatter is an `error` on its entry. A missing root
- * answers `[]`.
+ * An unparseable frontmatter is an `error` on its entry, a folder that cannot
+ * be listed an entry `folder/` with an `error`. A missing root answers `[]`.
  */
 export async function scanCommands(root: string, options: { nested: boolean }): Promise<ScannedCommand[]> {
   const commands: ScannedCommand[] = [];
@@ -168,7 +168,12 @@ export async function scanCommands(root: string, options: { nested: boolean }): 
       const isFile = isSymlink ? target?.isFile() === true : dirent.isFile();
       if (isDir) {
         if (options.nested && depth === 0) {
-          await visit(path, `${dirent.name}/`, depth + 1);
+          try {
+            await visit(path, `${dirent.name}/`, depth + 1);
+          } catch (error) {
+            // `git/`, so that it never takes the place of a command `git`.
+            commands.push({ name: `${dirent.name}/`, file: path, frontmatter: {}, isSymlink, error: `${path}: ${message(error)}` });
+          }
         }
         continue;
       }

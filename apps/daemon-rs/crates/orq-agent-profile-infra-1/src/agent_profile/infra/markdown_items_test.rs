@@ -90,6 +90,23 @@ async fn scan_commands_lists_md_files_one_folder_level_when_nested() {
     assert_eq!(scan_commands(&root.join("missing"), ScanCommandsOptions { nested: true }).await.unwrap(), []);
 }
 
+/// scanCommands lists a folder it cannot read with an error, beside the other commands
+#[rt::test]
+async fn scan_commands_lists_a_folder_it_cannot_read_with_an_error_beside_the_other_commands() {
+    if rt::process::getuid() == 0 {
+        return; // root reads any folder
+    }
+    let root = temp_dir("orquester-profile-md-");
+    let (commands, folder) = (root.join("commands"), root.join("commands/git"));
+    root.write("commands/git.md", "body");
+    root.write("commands/git/pr.md", "body");
+    fs::chmod(&folder, 0o000).await.unwrap();
+    let found = scan_commands(&commands, ScanCommandsOptions { nested: true }).await;
+    fs::chmod(&folder, 0o700).await.unwrap();
+    let found: Vec<_> = found.unwrap().into_iter().map(|c| (c.name, c.file, c.error.is_some())).collect();
+    assert_eq!(found, [("git/".to_owned(), folder, true), ("git".to_owned(), root.join("commands/git.md"), false)]);
+}
+
 /// readSkillFiles lists the other files, skipping node_modules and .git, never following links
 #[rt::test]
 async fn read_skill_files_lists_the_other_files_never_following_links() {

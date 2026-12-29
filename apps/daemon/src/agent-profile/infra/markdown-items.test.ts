@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -98,6 +98,26 @@ test("scanCommands lists .md files, one folder level when nested", async (t) => 
   assert.equal(nested.find((command) => command.name === "git/pr")?.file, join(commands, "git", "pr.md"));
   assert.deepEqual(await scanCommands(join(root, "missing"), { nested: true }), []);
 });
+
+test(
+  "scanCommands lists a folder it cannot read with an error, beside the other commands",
+  { skip: process.getuid?.() === 0 && "root reads any folder" },
+  async (t) => {
+    const { root } = await scratch(t);
+    const commands = join(root, "commands");
+    await put(join(commands, "git.md"), "body");
+    await put(join(commands, "git", "pr.md"), "body");
+    await chmod(join(commands, "git"), 0o000);
+    const found = await scanCommands(commands, { nested: true }).finally(() => chmod(join(commands, "git"), 0o700));
+    assert.deepEqual(
+      found.map((command) => [command.name, command.file, command.error !== undefined]),
+      [
+        ["git/", join(commands, "git"), true],
+        ["git", join(commands, "git.md"), false]
+      ]
+    );
+  }
+);
 
 test("readSkillFiles lists the other files, skipping node_modules and .git, never following links", async (t) => {
   const { root } = await scratch(t);

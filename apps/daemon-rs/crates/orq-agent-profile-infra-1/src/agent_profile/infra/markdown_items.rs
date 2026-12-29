@@ -101,8 +101,8 @@ async fn read_document(file: &str) -> ReadDocument {
 }
 
 /// The skills directly under `root`: every child directory holding a `SKILL.md`, symlinked ones followed (and marked). A broken symlink or a
-/// directory the daemon may not enter is listed with an `error` so it can still be seen (and the link deleted); a directory without `SKILL.md` is not a skill and is left out. Hidden entries
-/// (`.system`, …) are skipped. A missing root answers an empty list.
+/// directory the daemon may not enter is listed with an `error` so it can still be seen (and the link deleted); a directory without
+/// `SKILL.md` is not a skill and is left out. Hidden entries (`.system`, …) are skipped. A missing root answers an empty list.
 pub async fn scan_skills(root: &str) -> rt::Result<Vec<ScannedSkill>> {
     let mut skills = Vec::new();
     for dirent in entries(root).await? {
@@ -169,7 +169,12 @@ fn visit_commands<'a>(
             let is_file = if is_symlink { target.is_some_and(Stats::is_file) } else { dirent.is_file() };
             if is_dir {
                 if options.nested && depth == 0 {
-                    visit_commands(&path, &format!("{}/", dirent.name), depth + 1, options, commands).await?;
+                    let folder = format!("{}/", dirent.name);
+                    if let Err(error) = visit_commands(&path, &folder, depth + 1, options, commands).await {
+                        // `git/`, so that it never takes the place of a command `git`.
+                        let error = Some(format!("{path}: {}", error.message()));
+                        commands.push(ScannedCommand { name: folder, file: path, is_symlink, error, ..Default::default() });
+                    }
                 }
                 continue;
             }
@@ -194,7 +199,8 @@ fn visit_commands<'a>(
 }
 
 /// The commands under `root`: every visible `*.md` file (symlinks followed), and with `nested` every `*.md` one folder level down, named
-/// `folder/file`. An unparseable frontmatter is an `error` on its entry. A missing root answers an empty list.
+/// `folder/file`. An unparseable frontmatter is an `error` on its entry, a folder that cannot be listed an entry `folder/` with an `error`.
+/// A missing root answers an empty list.
 pub async fn scan_commands(root: &str, options: ScanCommandsOptions) -> rt::Result<Vec<ScannedCommand>> {
     let mut commands = Vec::new();
     visit_commands(root, "", 0, options, &mut commands).await?;
