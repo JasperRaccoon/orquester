@@ -36,6 +36,7 @@ import {
   type DevicesVphoneHostSettings
 } from "@orquester/api";
 import type { StoredDeviceLease } from "@orquester/config";
+import { asRecord } from "@orquester/config/json";
 
 import type { BoxConnection, BoxHostForward, BoxProcess } from "../../../boxes/contracts.ts";
 import { DeviceError, errorText, isDeviceError } from "../../errors.ts";
@@ -63,7 +64,7 @@ import {
   VPHONE_BASE_MACHINE,
   VphoneCli
 } from "./cli.ts";
-import { asRecord, VphoneGuestClient, VphoneRpcError } from "./guest-client.ts";
+import { VphoneGuestClient, VphoneRpcError } from "./guest-client.ts";
 import { chooseCloneSource, evaluateVphoneReadiness, probeVphoneHost, VPHONE_TEMPLATE_ACTION, type VphoneProbe } from "./readiness.ts";
 import type { VphoneSnapshot } from "./snapshot.ts";
 

@@ -42,6 +42,7 @@
  * touched: the omission is the snapshot's projection only.
  */
 
+import { asRecord } from "@orquester/config/json";
 import {
   CALL_CLOSER_KINDS,
   CALL_OPENER_KINDS
@@ -68,12 +69,6 @@ export const ON_DEMAND_AGENT_ACTIVITY_KINDS: ReadonlySet<string> = new Set([
 ]);
 
 const CALL_LIFECYCLE_KINDS: ReadonlySet<string> = new Set([...CALL_OPENER_KINDS, ...CALL_CLOSER_KINDS]);
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 /** A string that is not blank, as written: untrimmed, since views compare ids verbatim. */
 export function nonBlank(value: unknown): string | undefined {

@@ -48,6 +48,7 @@ import {
   type ThreadActivityItem,
   type ThreadFoldState
 } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 import { taskLinkageActivityFields } from "../ingestion/activities.ts";
 import { cancelledRequestActivity } from "./events.ts";
@@ -212,12 +213,6 @@ export function stoppedWorkNotice(
         : `${names.length} background tasks stopped with the agent host`,
     detail: `The agent host stopped while this was still running, and it ended with it: ${listed}${more}. Ask the agent to start it again if it is still needed.`
   };
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 /** An id as the fold reads one: any non-empty string, blank or not. */

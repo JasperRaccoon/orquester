@@ -17,6 +17,7 @@ import {
   type ThreadPromptEntry,
   type ThreadSearchHit
 } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 import type {
   IndexedItemPosition,
@@ -812,10 +813,4 @@ function toIndexedTurn(value: unknown): IndexedTurn | null {
     firstByte,
     endByte
   };
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }

@@ -18,17 +18,12 @@
  */
 
 import { asTrimmedString, slimActivityPayload, type ThreadActivityItem } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 /** The coalescing window. */
 export const COALESCE_WINDOW_MS = 50;
 /** Past this many pending rows the window is closed early. */
 export const MAX_PENDING_UPDATES = 512;
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 /**
  * The stable tool-call identity a coalescing run keys on. Only a real id

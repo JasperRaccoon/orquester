@@ -70,6 +70,7 @@ import {
   type ThreadItem,
   type Turn
 } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 /** At most this many started turns are sent whole; older ones are a "load older" away. */
 const WIRE_WINDOW_MAX_TURNS = 10;
@@ -263,12 +264,6 @@ export function trimToWireWindow(
 
 const PLAN_COMPLETED_KIND = "turn.proposed.completed";
 const PLAN_DELTA_KIND = "turn.proposed.delta";
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function idIn(activity: ThreadActivityItem, key: "toolUseId" | "taskId"): string | null {
   return nonBlank(asRecord(activity.payload)?.[key]) ?? null;

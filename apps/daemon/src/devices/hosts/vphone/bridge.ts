@@ -23,9 +23,10 @@ import type { Duplex } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { WebSocket, WebSocketServer, type RawData } from "ws";
+import { asRecord } from "@orquester/config/json";
 
 import { toBuffer } from "../../../ws-data.ts";
-import { asRecord, parseJson, type VphoneGuestClient } from "./guest-client.ts";
+import { parseJson, type VphoneGuestClient } from "./guest-client.ts";
 import { decodeScreenReply, encodeScreenRequest, HostScreenToAvcc, MJPEG_BOUNDARY, mjpegPart } from "./screen-protocol.ts";
 
 /** serve-sim helper socket tags (`packages/ui/src/components/device/stream/serveSimInput.ts`). */

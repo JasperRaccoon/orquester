@@ -46,6 +46,7 @@
  * `@orquester/api` is shared with the browser.
  */
 
+import { asRecord } from "@orquester/config/json";
 import type { ThreadActivityItem } from "./thread.ts";
 
 /** The lifecycle kinds that open a call: the first one in list order is its opening row. */
@@ -97,12 +98,6 @@ interface TaskFacts {
   startIndex: number;
   lastActive: number;
   closed: boolean;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 /** `payload[key]` when it is a string with something in it, else null. */

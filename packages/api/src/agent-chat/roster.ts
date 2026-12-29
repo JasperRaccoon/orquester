@@ -23,6 +23,7 @@
  * {@link RuntimeSubagent.agentKind} instead of breaking out.
  */
 
+import { asRecord } from "@orquester/config/json";
 import { headChars, nonNegativeNumber } from "./goal.ts";
 import type {
   RuntimeTaskStatus,
@@ -71,12 +72,6 @@ function appendActivity(
 
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 /** Every count of a {@link SubagentUsage} a provider may leave out. */

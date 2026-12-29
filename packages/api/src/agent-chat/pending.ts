@@ -16,6 +16,7 @@
  *   rather than shown as an unanswerable card.
  */
 
+import { asRecord } from "@orquester/config/json";
 import { isUserInputPreviewFormat } from "./runtime-events.ts";
 import type { ProviderRequestKind, UserInputQuestion } from "./runtime-events.ts";
 import type {
@@ -108,12 +109,6 @@ function isStaleRequestFailure(
 ): boolean {
   const detail = typeof payload.detail === "string" ? payload.detail.toLowerCase() : "";
   return STALE_REQUEST_FAILURE_DETAILS[kind].some((fragment) => detail.includes(fragment));
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function isApprovalOption(value: unknown): value is ApprovalOption {

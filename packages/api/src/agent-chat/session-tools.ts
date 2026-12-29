@@ -23,6 +23,8 @@
  *   thread id (`adapters/opencode/session-tools.ts`).
  */
 
+import { asRecord } from "@orquester/config/json";
+
 /** The MCP server name every provider is given. */
 export const SESSION_TOOLS_SERVER_NAME = "orquester";
 
@@ -75,12 +77,6 @@ export function isSessionToolsServerName(server: unknown): boolean {
       OPENCODE_SESSION_TOOLS_SERVER_PATTERN.test(server) ||
       CODEX_SESSION_TOOLS_ALTERNATE_PATTERN.test(server))
   );
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 /**

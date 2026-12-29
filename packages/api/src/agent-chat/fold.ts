@@ -46,6 +46,7 @@
  * independent, correct states.
  */
 
+import { asRecord } from "@orquester/config/json";
 import { isCompactionActivity } from "./compaction.ts";
 import type {
   DomainEvent,
@@ -274,12 +275,6 @@ function touchesRoster(activityKind: string): boolean {
     activityKind === "task.completed" ||
     activityKind === "tool.progress"
   );
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 /**

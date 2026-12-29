@@ -4,6 +4,7 @@
  */
 
 import type { DeviceProfile, DeviceSummary } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
 
 /** Every simulator Orquester creates is named with this prefix (a lease's is `orq-<leaseId>`). */
 export const ORQ_SIM_PREFIX = "orq-";
@@ -51,22 +52,18 @@ export interface SimCatalog {
   runtimes: SimRuntime[];
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
 function deviceTypeOf(value: unknown): SimDeviceType | null {
-  const entry = record(value);
+  const entry = asRecord(value);
   if (!entry || typeof entry.name !== "string" || typeof entry.identifier !== "string") return null;
   return { name: entry.name, identifier: entry.identifier, ...(typeof entry.productFamily === "string" ? { productFamily: entry.productFamily } : {}) };
 }
 
 export function parseSimCatalog(stdout: string): SimCatalog {
-  const data = record(JSON.parse(stdout)) ?? {};
+  const data = asRecord(JSON.parse(stdout)) ?? {};
   const deviceTypes = (Array.isArray(data.devicetypes) ? data.devicetypes : []).flatMap((entry) => deviceTypeOf(entry) ?? []);
   const runtimes: SimRuntime[] = [];
   for (const raw of Array.isArray(data.runtimes) ? data.runtimes : []) {
-    const entry = record(raw);
+    const entry = asRecord(raw);
     if (!entry || typeof entry.identifier !== "string" || typeof entry.version !== "string") continue;
     runtimes.push({
       identifier: entry.identifier,
@@ -157,14 +154,14 @@ export interface SimDevice {
 
 /** iOS simulators from `simctl list -j devices` (unavailable ones left out). */
 export function parseSimDevices(stdout: string): SimDevice[] {
-  const data = record(JSON.parse(stdout)) ?? {};
-  const byRuntime = record(data.devices) ?? {};
+  const data = asRecord(JSON.parse(stdout)) ?? {};
+  const byRuntime = asRecord(data.devices) ?? {};
   const devices: SimDevice[] = [];
   for (const [runtimeId, list] of Object.entries(byRuntime)) {
     const ios = /\.iOS-(\d+(?:-\d+)*)$/.exec(runtimeId);
     if (!ios || !Array.isArray(list)) continue;
     for (const raw of list) {
-      const entry = record(raw);
+      const entry = asRecord(raw);
       if (!entry || typeof entry.udid !== "string" || typeof entry.name !== "string" || entry.isAvailable === false) continue;
       devices.push({ udid: entry.udid, name: entry.name, state: typeof entry.state === "string" ? entry.state : "Unknown", runtimeId, osVersion: ios[1]!.replace(/-/g, ".") });
     }

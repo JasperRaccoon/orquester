@@ -31,6 +31,7 @@
  * by the old rule is otherwise trusted too.
  */
 
+import { asRecord } from "@orquester/config/json";
 import type { ThreadActivityItem, ThreadItem } from "./thread.ts";
 
 /**
@@ -42,12 +43,6 @@ import type { ThreadActivityItem, ThreadItem } from "./thread.ts";
  * rather than as a divider claiming a compaction that has not happened yet.
  */
 export type CompactionMarkerState = "compacting" | "compacted" | "compaction-failed";
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 function isNonBlankString(value: unknown): boolean {
   return typeof value === "string" && value.trim().length > 0;

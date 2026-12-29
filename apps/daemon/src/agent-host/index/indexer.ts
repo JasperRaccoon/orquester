@@ -84,6 +84,7 @@ import {
   parseGoalUpdatedPayload,
   startedTurns
 } from "@orquester/api/agent-chat";
+import { asRecord } from "@orquester/config/json";
 
 import { errorText } from "../../error-text.ts";
 import type { AdapterLogger, Clock } from "../adapter.ts";
@@ -1698,12 +1699,6 @@ function toInflightPrompt(value: unknown, cursor: Cursor): InflightPrompt | null
 
 export function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }
 
 function toStringOrNull(value: unknown): string | null {

@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { WORKFLOW_LIMITS } from "@orquester/api";
+import { asRecord } from "@orquester/config/json";
 
 import type {
   Clock,
@@ -113,10 +114,6 @@ async function fileSize(path: string): Promise<number> {
   } catch {
     return 0;
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
 /** The result shape the executors read out of `result.json`; undefined for anything else. */

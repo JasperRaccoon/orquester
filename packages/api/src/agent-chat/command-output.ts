@@ -30,12 +30,8 @@
  * locations. *
  */
 
+import { asRecord } from "@orquester/config/json";
 import { asTrimmedString } from "./slim.ts";
-
-const asRecord = (value: unknown): Record<string, unknown> | null =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 
 /**
  * The places a command's provider data carries its output, in the order they

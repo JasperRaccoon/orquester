@@ -47,6 +47,7 @@
  * so they must reach it whole.
  */
 
+import { asRecord } from "@orquester/config/json";
 import { IMAGE_GENERATION_ITEM_TYPE, readImageToolReference } from "./chat-images.ts";
 import { mcpAppReferenceOfActivityPayload } from "./mcp-app.ts";
 import { projectSessionToolData } from "./session-tools.ts";
@@ -96,12 +97,6 @@ const MCP_ITEM_KEPT_FIELDS = [
 
 /** How deep the string cap walks before it gives up and drops the branch. */
 const MAX_CAP_DEPTH = 12;
-
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
 
 /** `value` trimmed, or null when it is not a string or is blank. */
 export function asTrimmedString(value: unknown): string | null {
