@@ -112,7 +112,8 @@ export class TodoListManager {
   async create(scope: TodoScope, refKey: string, name?: string): Promise<TodoRecord> {
     this.assertWritable();
     if (scope !== "workspace" && scope !== "project") throw new TodoError(400, "invalid scope");
-    if (!refKey) throw new TodoError(400, "refKey required");
+    if (typeof refKey !== "string" || !refKey) throw new TodoError(400, "refKey required");
+    if (name != null && typeof name !== "string") throw new TodoError(400, "name must be a string");
     const now = new Date().toISOString();
     const record: TodoRecord = {
       id: randomUUID(),

@@ -1,5 +1,5 @@
 //! The routes other modules own over the shared services (to-dos, saved prompts, identities, plugins, workflows, profiles, …) and Web Push.
-use super::{answer, body, end, filled, on, refuse, text, words};
+use super::{answer, body, end, filled, on, refuse, text};
 use crate::daemon_index::server::{ServerContext, ServerMode};
 use crate::daemon_index::services::present;
 use fastify::{Payload, Reply};
@@ -81,11 +81,12 @@ fn register_todos(ctx: &Rc<ServerContext>) {
             let create = async {
                 let (scope, ref_key) = (text(&body, "scope").unwrap_or(""), text(&body, "refKey").unwrap_or(""));
                 // A missing scope or project is the service's own refusal, before the name is read.
-                let name = match words(&body, "name", "name?.trim") {
+                let name = if body["name"].is_null() { Ok(None) } else { todo_text(&body, "name") };
+                let name = match name {
                     Err(error) if matches!(scope, "workspace" | "project") && !ref_key.is_empty() => return Err(error),
                     name => name.ok().flatten(),
                 };
-                present(&ctx.services.todos, "create")?.create(scope, ref_key, name).await
+                present(&ctx.services.todos, "create")?.create(scope, ref_key, name.as_deref()).await
             };
             match create.await {
                 Ok(record) => reply.code(201).send(Payload::json(&record)),

@@ -51,6 +51,16 @@ test("a list this build cannot read does not hide the others, and every rewrite 
   assert.deepEqual(JSON.parse(await readFile(indexPath, "utf8")), { version: 1, todos: [record("a"), newer], theme: "kept" });
 });
 
+test("a list whose project or name is no text is refused and not created", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "todos-odd-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const todos = new TodoListManager(join(dir, "todos.json"), { warn() {} });
+  const five = 5 as unknown as string;
+  await assert.rejects(todos.create("project", five), { name: "TodoError", status: 400, message: "refKey required" });
+  await assert.rejects(todos.create("project", "/w/acme/api", five), { name: "TodoError", status: 400, message: "name must be a string" });
+  assert.deepEqual(await readdir(dir), []);
+});
+
 test("a change whose name or body is no text is refused and changes nothing", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "todos-odd-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
