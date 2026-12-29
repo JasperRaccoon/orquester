@@ -273,7 +273,8 @@ impl BoxAndroidHostHooks for BoxWindowsAndroidHost {
         {
             // The snapshot did not load (another emulator build, a broken restore): boot it cold. Nobody signed in at the desktop: in
             // a mode that does without it.
-            self.warn(format!("{} on {} did not boot from {} ({}); booting it cold", profile.id, self.id, how.snapshot.as_deref().unwrap_or("a cold start"), error.message()));
+            let from = how.snapshot.as_deref().unwrap_or("a cold start");
+            self.warn(format!("{} on {} did not boot from {from} ({}); booting it cold", profile.id, self.id, error.message()));
             progress("start-device", format!("Starting {} (cold boot)", profile.label));
             let cold = if error.is::<NoDesktopSessionError>() {
                 windows_lease_launch(golden.as_ref().map(Into::into), &plan, false)
@@ -312,7 +313,6 @@ enum AvdUse {
 
 // Preparing
 impl BoxWindowsAndroidHost {
-
     /// What the owner must fix before anything is installed: a user profile for the device root, and WHPX.
     fn require_basics(&self, probe: &WindowsAndroidProbe) -> rt::Result<()> {
         if probe.root.as_ref().is_none_or(|root| root.is_empty()) {

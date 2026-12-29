@@ -512,7 +512,6 @@ impl BoxAndroidHostHooks for BoxAndroidHost {
 
 // Preparing
 impl BoxAndroidHost {
-
     /// Refuses a machine that cannot run emulators.
     fn require_basics(&self, probe: &HostProbe) -> rt::Result<()> {
         let label = &self.deps.label;
