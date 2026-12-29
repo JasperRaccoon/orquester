@@ -23,7 +23,7 @@ fn world() -> World {
 }
 impl World {
     async fn repo(&self) -> ControlRepo {
-        ensure_control_repo("Org", &self.options, None).await.unwrap()
+        ensure_control_repo("Org", &self.options).await.unwrap()
     }
     fn file(&self, path: &str) -> String {
         self.github.repos.borrow()[REPO].files[path].content.clone()
@@ -75,26 +75,22 @@ fn dispatch_inputs(content: &str) -> Value {
 async fn ensuring_the_repo_and_the_file_is_idempotent() {
     let w = world();
     let repo = w.repo().await;
-    let expected = ControlRepo {
-        repository: REPO.into(),
-        default_branch: "main".into(),
-        html_url: "https://github.com/Org/orquester-macos-boxes".into(),
-        created: true,
-    };
-    assert_eq!(repo, expected);
+    assert_eq!(repo, ControlRepo { repository: REPO.into(), default_branch: "main".into() });
     assert!(w.github.repos.borrow()[REPO].private);
-    assert!(!w.repo().await.created);
+    assert_eq!(w.repo().await, repo);
+    let posts = w.github.calls.borrow().iter().filter(|call| call.method == "POST").count();
+    assert_eq!(posts, 1, "an existing repo is not created again");
 
     let template = blacksmith_workflow_template(&plain()).unwrap();
     let ensure = async |content: &str| ensure_workflow_file(&repo, BLACKSMITH_WORKFLOW_PATH, content, &w.options, None).await.unwrap();
-    assert!(ensure(&template).await.changed);
-    assert!(!ensure(&template).await.changed);
+    assert!(ensure(&template).await);
+    assert!(!ensure(&template).await);
     let updated = blacksmith_workflow_template(&with_tailscale()).unwrap();
-    assert!(ensure(&updated).await.changed);
+    assert!(ensure(&updated).await);
     assert_eq!(w.file(BLACKSMITH_WORKFLOW_PATH), updated);
 
     w.github.repos.borrow_mut()[REPO].private = false;
-    let error = ensure_control_repo("Org", &w.options, None).await.unwrap_err();
+    let error = ensure_control_repo("Org", &w.options).await.unwrap_err();
     assert!(error.message().contains("is public"), "{error}");
 }
 
@@ -139,8 +135,7 @@ async fn a_matching_blob_sha_is_trusted() {
         ("é\n", "c6003325155f475bd7c87731607525dce73be9cf"),
     ] {
         w.set_file(BLACKSMITH_WORKFLOW_PATH, "not decoded", sha);
-        let result = ensure_workflow_file(&repo, BLACKSMITH_WORKFLOW_PATH, content, &w.options, None).await.unwrap();
-        assert_eq!(result, WorkflowFileResult { changed: false, commit_sha: None });
+        assert!(!ensure_workflow_file(&repo, BLACKSMITH_WORKFLOW_PATH, content, &w.options, None).await.unwrap());
     }
 }
 
@@ -191,8 +186,8 @@ async fn an_unindexed_workflow_is_retried() {
     let template = blacksmith_workflow_template(&plain()).unwrap();
     ensure_workflow_file(&repo, BLACKSMITH_WORKFLOW_PATH, &template, &w.options, None).await.unwrap();
     w.github.workflow_get_404s.set(2);
-    let ready = wait_workflow_ready(&repo.repository, BLACKSMITH_WORKFLOW_FILE, &w.options, None).await.unwrap();
-    assert_eq!(ready.state, "active");
+    wait_workflow_ready(&repo.repository, BLACKSMITH_WORKFLOW_FILE, &w.options).await.unwrap();
+    assert_eq!(w.github.workflow_get_404s.get(), 0, "it waited until GitHub listed the workflow");
 
     w.github.dispatch_404s.set(1);
     w.github.dispatch_422s.set(1);

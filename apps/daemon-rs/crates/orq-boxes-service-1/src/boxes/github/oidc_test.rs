@@ -95,7 +95,7 @@ async fn check(verify: &VerifyGithubOidc, token: &str) -> OkOrMessage {
 #[rt::test]
 async fn accepts_a_correctly_signed_token_and_caches_the_keys() {
     let github = fake_github(vec![with(&PRIMARY.jwk, json!({ "kid": "key-1", "use": "sig", "alg": "RS256" }))]);
-    let verify = create_github_oidc_verifier(GithubOidcVerifierOptions::default());
+    let verify = create_github_oidc_verifier();
     assert_eq!(check(&verify, &jwt(json!({}))).await, Ok(()));
     // Repository names compare case-insensitively; a numeric run_id claim is accepted.
     assert_eq!(check(&verify, &jwt(json!({ "repository": "arakuma-studio/Orquester-macOS-boxes", "run_id": 1234567890 }))).await, Ok(()));
@@ -107,7 +107,7 @@ async fn accepts_a_correctly_signed_token_and_caches_the_keys() {
 #[rt::test]
 async fn rejects_wrong_claims_bad_signatures_and_unsupported_tokens() {
     let _github = fake_github(vec![with(&PRIMARY.jwk, json!({ "kid": "key-1" }))]);
-    let verify = create_github_oidc_verifier(GithubOidcVerifierOptions::default());
+    let verify = create_github_oidc_verifier();
     let cases = [
         (jwt(json!({ "iss": "https://evil.example.com" })), "not issued by GitHub"),
         (jwt(json!({ "aud": "https://other.example.com" })), "audience"),
@@ -134,7 +134,7 @@ async fn rejects_wrong_claims_bad_signatures_and_unsupported_tokens() {
 #[rt::test]
 async fn an_unknown_kid_refetches_the_keys_at_most_once_a_minute() {
     let github = fake_github(vec![with(&PRIMARY.jwk, json!({ "kid": "key-1" }))]);
-    let verify = create_github_oidc_verifier(GithubOidcVerifierOptions::default());
+    let verify = create_github_oidc_verifier();
     let clock = Rc::new(Cell::new(now()));
     let reading = clock.clone();
     let options = at(move || reading.get());
@@ -154,7 +154,7 @@ async fn an_unknown_kid_refetches_the_keys_at_most_once_a_minute() {
 /// a discovery failure is reported, not thrown
 #[rt::test]
 async fn a_discovery_failure_is_reported_not_thrown() {
-    let verify = create_github_oidc_verifier(GithubOidcVerifierOptions::default());
+    let verify = create_github_oidc_verifier();
     let _fetch = override_fetch(fetch_fn(|_, _| async { Response::new("down", 503) }));
     let message = check(&verify, &jwt(json!({}))).await.unwrap_err();
     assert!(rt::re!("signing keys.*HTTP 503").test(&message), "{message}");

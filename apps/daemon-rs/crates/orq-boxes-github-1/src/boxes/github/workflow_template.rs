@@ -105,19 +105,9 @@ pub const BLACKSMITH_LINUX_IMAGES: &[BlacksmithImageInfo<BlacksmithLinuxImage>] 
     &[BlacksmithImageInfo { id: BlacksmithLinuxImage::Ubuntu2404, label: "Ubuntu 24.04" }];
 pub const BLACKSMITH_DEFAULT_LINUX_IMAGE: BlacksmithLinuxImage = BlacksmithLinuxImage::Ubuntu2404;
 
-/// Whether it spells a [`BlacksmithSize`] ([`BlacksmithSize::from_name`] gives it).
-pub fn is_blacksmith_size(value: &str) -> bool {
-    BlacksmithSize::from_name(value).is_some()
-}
-
 /// Whether it spells a [`BlacksmithImage`] ([`BlacksmithImage::from_name`] gives it).
 pub fn is_blacksmith_image(value: &str) -> bool {
     BlacksmithImage::from_name(value).is_some()
-}
-
-/// Whether it spells a [`BlacksmithLinuxSize`] ([`BlacksmithLinuxSize::from_name`] gives it).
-pub fn is_blacksmith_linux_size(value: &str) -> bool {
-    BlacksmithLinuxSize::from_name(value).is_some()
 }
 
 /// Whether it spells a [`BlacksmithLinuxImage`] ([`BlacksmithLinuxImage::from_name`] gives it).

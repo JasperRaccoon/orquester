@@ -16,7 +16,9 @@ use super::workflow_template::{
 };
 use indexmap::IndexMap;
 use orq_boxes_1::boxes::contracts::ProviderCallOptions;
-use orq_boxes_providers_1::boxes::providers::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, provider_error_message, provider_request};
+use orq_boxes_providers_1::boxes::providers::http::{
+    ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, abortable_delay, provider_error_message, provider_request,
+};
 use rt::abort::AbortSignal;
 use rt::date::Date;
 use rt::uri::encode_uri_component;
@@ -91,14 +93,6 @@ fn repo_path(repository: &str) -> Result<String> {
     match repository.split('/').collect::<Vec<_>>()[..] {
         [owner, name] if !owner.is_empty() && !name.is_empty() => Ok(format!("/repos/{}/{}", encode_uri_component(owner), encode_uri_component(name))),
         _ => Err(Error::new(format!("Not an owner/name repository: {repository}"))),
-    }
-}
-
-async fn abortable_delay(ms: i64, signal: &AbortSignal) -> Result<()> {
-    signal.throw_if_aborted()?;
-    match rt::time::timeout(ms, signal.wait()).await {
-        Some(reason) => Err(reason),
-        None => Ok(()),
     }
 }
 
@@ -314,11 +308,9 @@ pub struct ControlRepo {
     /// `owner/name`.
     pub repository: String,
     pub default_branch: String,
-    pub html_url: String,
-    pub created: bool,
 }
 
-fn to_control_repo(data: &Value, created: bool) -> Result<ControlRepo> {
+fn to_control_repo(data: &Value) -> Result<ControlRepo> {
     let repository = text(data, "full_name");
     if !json::truthy_opt(data.get("private")) {
         return Err(Error::new(format!("{repository} exists but is public; make it private or delete it first")));
@@ -326,27 +318,25 @@ fn to_control_repo(data: &Value, created: bool) -> Result<ControlRepo> {
     if json::truthy_opt(data.get("archived")) {
         return Err(Error::new(format!("{repository} is archived; unarchive it first")));
     }
-    Ok(ControlRepo { repository, default_branch: text(data, "default_branch"), html_url: text(data, "html_url"), created })
+    Ok(ControlRepo { repository, default_branch: text(data, "default_branch") })
 }
 
 /// The control repo, or `None` when it does not exist (or the token cannot see it). Fails when it is public or archived.
 pub async fn get_control_repo(repository: &str, options: &GithubCallOptions) -> Result<Option<ControlRepo>> {
     let response = gh(options, GhRequest { path: repo_path(repository)?, ok_statuses: &[404], ..Default::default() }).await?;
-    if response.status == 404 { Ok(None) } else { to_control_repo(&response.data, false).map(Some) }
+    if response.status == 404 { Ok(None) } else { to_control_repo(&response.data).map(Some) }
 }
 
-/// Create the private control repo in the org, or return it when it exists (idempotent). `name`: TS `options.name`, default
-/// `BLACKSMITH_CONTROL_REPO_NAME`.
-pub async fn ensure_control_repo(org: &str, options: &GithubCallOptions, name: Option<&str>) -> Result<ControlRepo> {
-    let name = name.unwrap_or(BLACKSMITH_CONTROL_REPO_NAME);
-    let path = repo_path(&format!("{org}/{name}"))?;
+/// Create the private control repo in the org, or return it when it exists (idempotent).
+pub async fn ensure_control_repo(org: &str, options: &GithubCallOptions) -> Result<ControlRepo> {
+    let path = repo_path(&format!("{org}/{BLACKSMITH_CONTROL_REPO_NAME}"))?;
     let existing = gh(options, GhRequest { path: path.clone(), ok_statuses: &[404], ..Default::default() }).await?;
     if existing.status == 200 {
-        return to_control_repo(&existing.data, false);
+        return to_control_repo(&existing.data);
     }
 
     let body = json!({
-        "name": name,
+        "name": BLACKSMITH_CONTROL_REPO_NAME,
         "private": true,
         "auto_init": true,
         "description": "Orquester macOS boxes (managed by Orquester; runs on Blacksmith)",
@@ -363,19 +353,11 @@ pub async fn ensure_control_repo(org: &str, options: &GithubCallOptions, name: O
     };
     let created = gh(options, create).await?;
     if created.status == 201 {
-        return to_control_repo(&created.data, true);
+        return to_control_repo(&created.data);
     }
     // 422 "name already exists": created concurrently, or by an earlier attempt whose response was lost.
     let again = gh(options, GhRequest { path, ..Default::default() }).await?;
-    to_control_repo(&again.data, false)
-}
-
-/// What [`ensure_workflow_file`] did.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkflowFileResult {
-    pub changed: bool,
-    /// The commit that wrote the file (`None` when unchanged).
-    pub commit_sha: Option<String>,
+    to_control_repo(&again.data)
 }
 
 /// The git blob id of `content` (what the contents API reports as a file's `sha`).
@@ -385,13 +367,12 @@ fn git_blob_sha(content: &str) -> String {
 
 /// Commit `content` at `path` on the default branch unless it is already there (idempotent, updates when the template changes). The
 /// committed file's blob sha is compared with the content's first; the decoded content decides when they differ. `label`: TS
-/// `options.label`, what the commit message calls the file (default "the Orquester box workflow").
-pub async fn ensure_workflow_file(repo: &ControlRepo, path: &str, content: &str, options: &GithubCallOptions, label: Option<&str>) -> Result<WorkflowFileResult> {
+/// `options.label`, what the commit message calls the file (default "the Orquester box workflow"). Answers whether it wrote.
+pub async fn ensure_workflow_file(repo: &ControlRepo, path: &str, content: &str, options: &GithubCallOptions, label: Option<&str>) -> Result<bool> {
     let label = label.unwrap_or("the Orquester box workflow");
     let wanted = git_blob_sha(content);
     let encoded: Vec<String> = path.split('/').map(encode_uri_component).collect();
     let file_path = format!("{}/contents/{}", repo_path(&repo.repository)?, encoded.join("/"));
-    let unchanged = WorkflowFileResult { changed: false, commit_sha: None };
     for _ in 0..3 {
         let read = GhRequest {
             path: format!("{file_path}?ref={}", encode_uri_component(&repo.default_branch)),
@@ -403,12 +384,12 @@ pub async fn ensure_workflow_file(repo: &ControlRepo, path: &str, content: &str,
         if current.status == 200 {
             sha = opt_text(&current.data, "sha");
             if sha.as_ref() == Some(&wanted) {
-                return Ok(unchanged);
+                return Ok(false);
             }
             if json::get_str(&current.data, &["encoding"]) == Some("base64")
                 && rt::buffer::to_utf8(&rt::base64::decode(text(&current.data, "content"))) == content
             {
-                return Ok(unchanged);
+                return Ok(false);
             }
         }
         let mut body = json!({
@@ -429,8 +410,7 @@ pub async fn ensure_workflow_file(repo: &ControlRepo, path: &str, content: &str,
         };
         let written = gh(options, write).await?;
         if written.status == 200 || written.status == 201 {
-            let commit_sha = json::get_str(&written.data, &["commit", "sha"]).map(str::to_owned);
-            return Ok(WorkflowFileResult { changed: true, commit_sha });
+            return Ok(true);
         }
     }
     Err(Error::new(format!("{PROVIDER}: could not write {path} in {} (it keeps changing)", repo.repository)))
@@ -466,24 +446,16 @@ pub struct ControlWorkflowsResult {
 pub async fn ensure_control_workflows(repo: &ControlRepo, template_options: &BlacksmithWorkflowOptions, options: &GithubCallOptions) -> Result<ControlWorkflowsResult> {
     let mut changed = Vec::new();
     for file in control_workflow_files(template_options)? {
-        let result = ensure_workflow_file(repo, file.path, &file.content, options, Some(file.label)).await?;
-        if result.changed {
+        if ensure_workflow_file(repo, file.path, &file.content, options, Some(file.label)).await? {
             changed.push(file.path.to_owned());
         }
     }
     Ok(ControlWorkflowsResult { changed })
 }
 
-/// A workflow GitHub has registered.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RegisteredWorkflow {
-    pub id: i64,
-    pub state: String,
-}
-
-/// Wait until GitHub has registered the workflow file (it 404s for a short while after the commit). `deadline_ms`: TS
-/// `options.deadlineMs`, default 2 minutes; past it, a [`GithubPollTimeoutError`].
-pub async fn wait_workflow_ready(repository: &str, workflow_file: &str, options: &GithubCallOptions, deadline_ms: Option<i64>) -> Result<RegisteredWorkflow> {
+/// Wait until GitHub has registered the workflow file (it 404s for a short while after the commit); a
+/// [`GithubPollTimeoutError`] after 2 minutes.
+pub async fn wait_workflow_ready(repository: &str, workflow_file: &str, options: &GithubCallOptions) -> Result<()> {
     let attempt = async || {
         let path = format!("{}/actions/workflows/{}", repo_path(repository)?, encode_uri_component(workflow_file));
         let response = gh(options, GhRequest { path, ok_statuses: &[404], ..Default::default() }).await?;
@@ -494,11 +466,11 @@ pub async fn wait_workflow_ready(repository: &str, workflow_file: &str, options:
         if state != "active" {
             return Err(Error::new(format!("{PROVIDER}: the workflow {workflow_file} is {state}; enable it in the repo's Actions tab")));
         }
-        Ok(Some(RegisteredWorkflow { id: json::get_int(&response.data, &["id"]).unwrap_or_default(), state }))
+        Ok(Some(()))
     };
     let poll = PollOptions {
         signal: &options.signal,
-        deadline_ms: deadline_ms.unwrap_or(120_000),
+        deadline_ms: 120_000,
         first_delay_ms: None,
         timeout_message: || format!("{PROVIDER}: {workflow_file} did not appear in {repository}'s workflows"),
     };
@@ -517,10 +489,7 @@ pub struct WorkflowRun {
     /// success | failure | cancelled | timed_out | … once completed.
     pub conclusion: Option<String>,
     pub created_at: String,
-    pub run_started_at: Option<String>,
     pub html_url: String,
-    pub event: String,
-    pub path: String,
 }
 
 fn to_run(data: &Value) -> WorkflowRun {
@@ -530,10 +499,7 @@ fn to_run(data: &Value) -> WorkflowRun {
         status: text(data, "status"),
         conclusion: opt_text(data, "conclusion"),
         created_at: text(data, "created_at"),
-        run_started_at: opt_text(data, "run_started_at"),
         html_url: text(data, "html_url"),
-        event: text(data, "event"),
-        path: text(data, "path"),
     }
 }
 
@@ -640,13 +606,7 @@ pub async fn get_run(repository: &str, run_id: impl Display, options: &GithubCal
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkflowJob {
-    pub id: i64,
-    pub name: String,
     pub status: String,
-    pub conclusion: Option<String>,
-    pub started_at: Option<String>,
-    pub runner_name: Option<String>,
-    pub labels: Vec<String>,
 }
 
 /// The run's jobs; empty when the run no longer exists.
@@ -656,15 +616,8 @@ pub async fn get_run_jobs(repository: &str, run_id: impl Display, options: &Gith
     if response.status == 404 {
         return Ok(Vec::new());
     }
-    let string = |job: &Value, key: &str| job.get(key).filter(|value| !value.is_null()).map(json::string).unwrap_or_default();
     let jobs = json::get_array(&response.data, &["jobs"]).into_iter().flatten().map(|job| WorkflowJob {
-        id: json::get_int(job, &["id"]).unwrap_or_default(),
-        name: string(job, "name"),
-        status: string(job, "status"),
-        conclusion: opt_text(job, "conclusion"),
-        started_at: opt_text(job, "started_at"),
-        runner_name: opt_text(job, "runner_name"),
-        labels: json::get_array(job, &["labels"]).into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+        status: job.get("status").filter(|value| !value.is_null()).map(json::string).unwrap_or_default(),
     });
     Ok(jobs.collect())
 }

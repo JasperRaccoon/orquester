@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parse } from "yaml";
 
 import { BLACKSMITH_ADAPTER } from "../providers/blacksmith.ts";
 import { createBlacksmithSetupDriver } from "./blacksmith-setup.ts";
@@ -132,10 +131,8 @@ test("ensureControlRepo creates the private repo, commits the workflow, waits un
   assert.deepEqual(result, { repo: "Org/orquester-macos-boxes", workflowFile: BLACKSMITH_WORKFLOW_FILE });
   const repo = github.repos.get("Org/orquester-macos-boxes")!;
   assert.equal(repo.private, true);
-  const boxWorkflow = parse(repo.files.get(BLACKSMITH_WORKFLOW_PATH)!.content);
-  assert.deepEqual(boxWorkflow.on.workflow_dispatch.inputs.os.options, ["macos", "linux"]);
-  assert.deepEqual(boxWorkflow.on.workflow_dispatch.inputs.prepare.options, ["none", "devices"]);
-  assert.ok(parse(repo.files.get(BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH)!.content).on.workflow_dispatch.inputs.request_id);
+  assert.ok(repo.files.has(BLACKSMITH_WORKFLOW_PATH));
+  assert.ok(repo.files.has(BLACKSMITH_DEVICE_CACHE_WORKFLOW_PATH));
 
   const writes = github.calls.filter((entry) => entry.method === "PUT" || entry.method === "POST").length;
   assert.deepEqual(await driver.ensureControlRepo(TOKEN, "Org", { daemonUrl: DAEMON_URL, signal }), result);

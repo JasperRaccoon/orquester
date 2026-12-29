@@ -130,10 +130,10 @@ impl BlacksmithSetupDriver for GithubSetupDriver {
             return Err(Error::new(format!("macOS boxes need the daemon reachable over https; {audience} is not.")));
         }
         let github = self.call(token, options.signal);
-        let repo = control_repo::ensure_control_repo(org, &github, None).await?;
+        let repo = control_repo::ensure_control_repo(org, &github).await?;
         // Over the tailnet, each run joins it first with the federated identity (no secret in the repo).
         ensure_control_workflows(&repo, &BlacksmithWorkflowOptions { tailscale: options.tailscale }, &github).await?;
-        wait_workflow_ready(&repo.repository, BLACKSMITH_WORKFLOW_FILE, &github, None).await?;
+        wait_workflow_ready(&repo.repository, BLACKSMITH_WORKFLOW_FILE, &github).await?;
         Ok(BlacksmithControlRepo { repo: repo.repository, workflow_file: BLACKSMITH_WORKFLOW_FILE.to_owned() })
     }
     fn adapter_credentials(&self, setup: &BlacksmithAdapterSetup) -> ProviderCredentials {

@@ -91,16 +91,8 @@ export const BLACKSMITH_DEFAULT_IMAGE: BlacksmithImage = "macos-26";
 export const BLACKSMITH_LINUX_IMAGES: ReadonlyArray<{ id: BlacksmithLinuxImage; label: string }> = [{ id: "ubuntu-2404", label: "Ubuntu 24.04" }];
 export const BLACKSMITH_DEFAULT_LINUX_IMAGE: BlacksmithLinuxImage = "ubuntu-2404";
 
-export function isBlacksmithSize(value: unknown): value is BlacksmithSize {
-  return BLACKSMITH_SIZES.some((size) => size.id === value);
-}
-
 export function isBlacksmithImage(value: unknown): value is BlacksmithImage {
   return BLACKSMITH_IMAGES.some((image) => image.id === value);
-}
-
-export function isBlacksmithLinuxSize(value: unknown): value is BlacksmithLinuxSize {
-  return BLACKSMITH_LINUX_SIZES.some((size) => size.id === value);
 }
 
 export function isBlacksmithLinuxImage(value: unknown): value is BlacksmithLinuxImage {
