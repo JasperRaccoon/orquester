@@ -11,7 +11,7 @@ Written by the crate authors. Read the section of a crate before you use it.
 
 **What users must know**
 - Lone surrogates become U+FFFD. `Match::get/str/text` and `split` borrow, so half an emoji at the edge is dropped; `Match::whole(i)` keeps it as U+FFFD.
-- `Regex` has no `lastIndex`: use `match_all`, `exec_at` (UTF-16 units) or `exec_from` (bytes). `index()` counts UTF-16 units; `start()`, `end()` and `range()` are bytes.
+- `Regex` has no `lastIndex`: use `match_all` or `exec_from` (bytes). `index()` counts UTF-16 units; `start()`, `end()` and `range()` are bytes.
 - After about 4 KB of text a regex builds a DFA prefilter. Build a `Regex` once and reuse it.
 - `parse_as::<T>` reads straight into structs; `parse` and `stringify` give JS number and key order. Nesting past 512 levels throws the `RangeError`; Node accepts more.
 - Use `sort::sort_by` for ported comparators, because Rust's own sort can panic on inconsistent ones.
@@ -28,7 +28,7 @@ Written by the crate authors. Read the section of a crate before you use it.
 **rt-fs is complete and committed (last commit ac3dd03c).** `rt` re-exports it as `fs, os, path, readline, stream, string_decoder, testing`; `assets` comes from rt-core.
 
 **Modules**
-- `path`: all of posix, plus `path::win32`. `os`: everything the daemon calls (signals are in rt-process).
+- `path`: posix and `path::win32`, without `parse`, `format` and `toNamespacedPath`; `extname` is posix only. `os`: everything the daemon calls (signals are in rt-process).
 - `fs` is the promises API and `fs::sync` the `…Sync` one, with the same names. Variants: `read_file_to_string`, `*_with(options)`, `stat_opt`/`lstat_opt` (throwIfNoEntry: false), `readdir_types`, `readdir_recursive`, `sync::realpath_native`. Also `FileHandle`, `Dir`, `create_read_stream`/`create_write_stream`, `watch`, `watch_events` (async iterator), `constants`.
 - `stream`: Readable, Writable, Duplex, Transform, PassThrough, pipeline, finished, tokio IO bridges. `readline`: `create_interface(&Readable)`, `on_line`, `once_line`, `lines().next().await`.
 - `testing`: `fixture`, `fixture_bytes`, `fixture_path`, `temp_dir(prefix)` (removed on drop).
@@ -59,9 +59,9 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 
 **Modules**
 - `process`: `spawn`, `ChildProcess`, `exec_file`, `exec`, `spawn_sync`, `exec_file_sync(_bytes)`, `exec_sync`, `Stdio`, `Signal` and the SIG* consts, `kill`, `on_signal`, `umask`, `startup` (what node does to its process first: open-file limit, signals; for `main` only), pid/ids/cwd/title/exit/warnings, memory/cpu/resource usage, `node_path`, `node_version`, `stdin`/`stdout` streams.
-- `net`: `connect`, `connected().await`, `Socket` (derefs to `Duplex`), `create_server`, `Server`, `is_ip*`, `BlockList`; `net::raw` has plain tokio streams.
+- `net`: `connect`, `connected().await`, `Socket` (derefs to `Duplex`), `create_server`, `Server`, `is_ip*`, `BlockList`.
 - `console`: `log`, `info`, `warn`, `error`; the injected-logger trait `Logger` (every `Pick<Console, …>`), `console()` and `silent()` to pass as one. Append an error argument as ` {error:?}`: it prints as `util.inspect` does (own properties, cause and members on lines of their own), from what the error or its `ErrorClass` (`props`, `own_keys`, `class_name`) says it owns. There are no stack frames: a line ending in `at <anonymous>` stands for them where text follows. An object argument (`logger.warn("x failed", { id, code })`): append `inspect_fields(&[("id", id.into()), ("code", Logged::or_undefined(code))])`, console's own `util.inspect` layout.
-- `dgram`: `create_socket`. `dns`: `lookup*`, `Resolver` (resolve4/6/cname/ns/ptr/txt/mx/srv, reverse, set_servers, cancel). `errors`: Node's error texts.
+- `dgram`: `create_socket`. `dns`: `lookup*`, `Resolver` (resolve4/6, set_servers, cancel). `errors`: Node's error texts.
 
 **Tests:** 23 passed, 0 failed (process 8, net 7, dns 5, dgram 2, umask 1), mostly against golden output of Node 24.22.1. Oracles are in `crates/rt-process/tests/oracle`. Clippy is clean.
 
@@ -74,7 +74,7 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 - `exec_path()` is this binary. Run JS with `node_path()`.
 - `rt::env` is per thread and never writes C `environ`. rt-fs `os::homedir`/`tmpdir` should read it.
 - `umask` is process-wide, so tests using it need their own test file.
-- `ref_`/`unref` do nothing. `socket.async_io()` gives `AsyncRead + AsyncWrite`.
+- `ref_`/`unref` do nothing.
 
 **Not covered**
 - `node:tls`: the daemon never imports it; HTTPS belongs to rt-http.
@@ -109,12 +109,12 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 - One package quirk on invalid TOML: with a table below a date, `TomlDocument` in JS fails on its second read. Here it keeps working.
 
 ## jsonc
-`crates/jsonc` is a port of jsonc-parser 3.3.1, complete but for `getInsertionIndex`. Everything below is exported from the crate root; the modules are private.
+`crates/jsonc` is a port of what the daemon uses of jsonc-parser 3.3.1: parsing to a value or a tree, `modify` and `applyEdits`. Everything below is exported from the crate root; the modules are private.
 
 **Exports**
-- Parser: `parse`, `parse_tree`, `visit`, `strip_comments`, `get_location`, `get_node_value`, `get_node_path`, `find_node_at_location`, `find_node_at_offset`, plus `ParseOptions`, `ParseError`, `Node`, `NodeType`, `Segment`, `JSONPath`, `Location`, `JSONVisitor`, `PathSupplier`, `MAX_DEPTH`
-- Edits: `modify`, `ModificationOptions`, `format`, `FormattingOptions`, `apply_edits`, `Edit`, `EditResult`, `Range`
-- Scanner and codes: `create_scanner`, `JSONScanner`, `SyntaxKind`, `ScanError`, `ParseErrorCode`, `print_parse_error_code`
+- Parser: `parse`, `parse_tree`, `find_node_at_location`, plus `ParseOptions`, `ParseError`, `Node`, `NodeType`, `Segment`, `JSONPath`, `MAX_DEPTH`
+- Edits: `modify`, `ModificationOptions`, `FormattingOptions`, `apply_edits`, `Edit`, `EditResult`
+- Codes: `ParseErrorCode`, `print_parse_error_code`
 
 **Tests:** `test result: ok. 4 passed; 0 failed`. The checked-in golden file covers 230 documents through every function. About 42,000 more generated documents, run locally, also matched the original.
 
@@ -125,13 +125,12 @@ rt-process is committed (b64c2fbc) and re-exported by `rt` as `rt::{process, net
 - `Node` is a cheap handle that keeps its tree alive. Its fields are methods (`node_type()`, `offset()`, `child(0)`), `parent()` always works, and `==` is JS `===`.
 - Parsed values follow JS: `1.0` becomes integer `1`, integer-like keys come first, a repeated key keeps its last value, and `__proto__` is not kept by `parse`.
 - Both option structs can be `const` (`eol: Some(Cow::Borrowed("\n"))`).
-- Original bugs are kept, e.g. `modify` throws a `TypeError` at exactly 200 characters of indent, and a comment token's value includes the character before it.
+- Original bugs are kept, e.g. `modify` throws a `TypeError` at exactly 200 characters of indent.
 
 **Differences from the original**
 - Nesting deeper than 1500 returns `RangeError: Maximum call stack size exceeded`. Node gives up between about 2,700 and 6,200. The lower limit keeps recursion over the resulting `Value` within a 2 MiB debug stack.
 - `Value` cannot hold `Infinity` (`1e999` becomes `Null`) or a lone surrogate (becomes U+FFFD).
-- `JSONVisitor` callbacks cannot throw to stop a walk; the daemon never uses `visit`.
-- `JSON.stringify` is a small private copy in `src/json.rs`, because `rt-js` had no `json` module yet.
+- `JSON.stringify` is a small private copy in `src/json.rs`: `rt-js`'s refuses a value as deep as `MAX_DEPTH`.
 
 The commit also carried other agents' pending lines in `Cargo.lock` and `plan/external-deps.toml` (`regress`, `p384`, `p521`).
 
@@ -234,8 +233,8 @@ Not covered:
 Both crates are finished and committed: `onnx` in c61e7157, `transcribe` in 98befdb6. Under `crates`:
 
 **onnx**
-- Root: `InferenceSession`, `InferenceSessionHandler`, `ModelSource`, `SessionOptions`, `RunOptions`, `Tensor`, `TensorData`, `ValueMetadata`, `library_path`.
-- `testing::mock_create` is the fake-session seam. `tokenizers` has `Tokenizer`, `EncodeOptions`, `Encoding`, `AddedToken`.
+- Root: `InferenceSession`, `InferenceSessionHandler`, `ModelSource`, `SessionOptions`, `Tensor`, `TensorData`, `ValueMetadata`, `library_path`.
+- `testing::mock_create` is the fake-session seam. `tokenizers` has `Tokenizer` (`encode`, `encode_with`: ids only) and `AddedToken`.
 
 **transcribe** (all re-exported at the root)
 - `artifact_dir`, `TranscribeModel`, `Session`, `Stream`, `VadSession`, `TranscribeError`, and the option, result and enum types.
@@ -253,7 +252,7 @@ Both crates are finished and committed: `onnx` in c61e7157, `transcribe` in 98be
 - For rt-js: Node 24 uses Unicode 17; `regress` tables are older and `unicode-normalization` is 18.
 
 **Not covered (unused by the daemon)**
-- onnx: token decoding, non-CPU providers, external data, preallocated outputs, profiling.
+- onnx: token decoding, text pairs, token types, string tensors, fetches, run options, non-CPU providers, external data, preallocated outputs, profiling.
 - transcribe: diarize/langid/turn roles, `runBatch`, `tokenize`, backend listing and device choice, log handler, source-build lookup, macOS exit hook.
 
 ## zod
@@ -349,13 +348,13 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 
 **Exports** (flat at the crate root, with a TypeScript-to-Rust table in the `lib.rs` docs)
 - Query: `query(QueryParams{prompt, options}) -> Result<Rc<dyn Query>>`, `Prompt`, `Options` and its parts, `SDKMessage`/`SDKUserMessage`, `AbortError`.
-- Callbacks: `can_use_tool`, `hook_callback`, `on_user_dialog` and `on_elicitation` build them from async closures; also `PermissionResult`, `PermissionUpdate`, `PermissionMode`.
+- Callbacks: `can_use_tool`, `hook_callback` and `on_user_dialog` build them from async closures; also `PermissionResult`, `PermissionUpdate`, `PermissionMode`.
 - MCP and process: `McpServerConfig`, `McpSdkServerConfigWithInstance`, `SpawnedProcess`, `SpawnOptions`, `SpawnClaudeCodeProcess`.
 - Transcripts, in `sessions`: `get_session_messages`, `fork_session`, `import_session_to_store`.
 - Tests, in `testing`: `FakeCli`, `launched`.
 - I also added `emit_warning_with_code` to `rt-process`.
 
-**Tests:** `test result: ok. 15 passed; 0 failed`, plus 1 doctest. Goldens come from black-box runs of SDK 0.3.278: about 200 option sets, about 150 scripted scenarios, 25 really spawned CLIs, and transcripts (26k random trees fuzzed).
+**Tests:** `test result: ok. 15 passed; 0 failed`, plus 1 doctest. Goldens come from black-box runs of SDK 0.3.278: about 150 option sets, about 150 scripted scenarios, 25 really spawned CLIs, and transcripts (26k random trees fuzzed).
 
 **What users must know**
 - `Query` is a trait whose methods return eager `Promise`s. Methods a stand-in leaves out reject with "query.x is not a function". Control requests have no deadline.
@@ -366,7 +365,7 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 - `query()` sets `CLAUDE_AGENT_SDK_VERSION` in `rt::env`, as the SDK does in `process.env`.
 
 **Not covered**
-- `Options.sessionStore`, `sessionStoreFlush`, `loadTimeoutMs`, and `startup`, `listSessions`, `tool` and `createSdkMcpServer`: the daemon uses none of them.
+- The `Options` the daemon does not set, `onElicitation` among them (every elicitation is declined), and `startup`, `listSessions`, `tool` and `createSdkMcpServer`: the daemon uses none of them.
 - It was not run against the live Claude CLI, which needs an account and the network.
 
 ## cdp
@@ -375,12 +374,12 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 **Exports**
 - Functions: `launch`, `connect`, `default_args`, `same` (TS `===`).
 - Traits: `Browser`, `Page`, `CDPSession`, `ConnectionTransport`.
-- Types: `Frame`, `Target`, `BrowserContext`, `WebWorker`, `HTTPRequest`/`HTTPResponse`, `ConsoleMessage`, `Dialog`, `JSHandle`, `JsValue`, `PageError`, `Connection`; the option structs; `NodeWebSocketTransport`, `PipeTransport`; `TimeoutError`, `ProtocolError`, `TargetCloseError`, `ConnectionClosedError`, `ThrownValue`.
+- Types: `Frame`, `Target`, `BrowserContext`, `WebWorker`, `HTTPRequest`/`HTTPResponse`, `ConsoleMessage`, `JSHandle`, `JsValue`, `PageError`, `Connection`; the option structs; `NodeWebSocketTransport`, `PipeTransport`; `TimeoutError`, `ProtocolError`, `TargetCloseError`, `ConnectionClosedError`, `ThrownValue`.
 - `cdp::testing`: `FakeBrowser`, `FakePage`, `FakeCDPSession`, `FakeTransport`, `fake_frame`.
 
 **Tests:** 20 passed, 0 failed (`scripts/x test -p cdp`).
 - 6 sessions of real puppeteer against real Chrome, replayed with identical commands, order, events, results and error text.
-- `defaultArgs` and 21 launch cases checked against puppeteer's own output.
+- `defaultArgs` and 19 launch cases checked against puppeteer's own output.
 - 3 tests drive the installed Chrome headless with a temporary profile. They skip if `PATH` has no Chromium.
 
 **For users of the crate**
@@ -395,17 +394,17 @@ crates/fastify is committed as 5d53a18f, together with additive changes to `rt-h
 - `waitForNavigation` on a detached frame gives an `Error` where TS throws `undefined`.
 - The WebSocket endpoint does not follow redirects, because `ws` does not support it.
 
-**Left out, because a grep found no daemon use:** keyboard, mouse and touch classes (the daemon sends raw CDP input), element handles and locators, Firefox/BiDi, PDF, tracing, coverage, cookies, extensions, `createBrowserContext`, connecting by `browserURL` or channel, interception priorities, and launch `signal`/`dumpio`.
+**Left out, because a grep found no daemon use:** keyboard, mouse and touch classes (the daemon sends raw CDP input), element handles and locators, Firefox/BiDi, PDF, tracing, coverage, cookies, extensions, dialogs, popups, response bodies, full-page screenshots, `setContent`, `createBrowserContext`, connecting by `browserURL` or channel, interception priorities, and launch `signal`/`dumpio`.
 
 ## lockfile
 All three pieces are done and committed under `crates` (commits e269e632, fde03a93, 2f467596).
 
 **Exports**
-- `lockfile`: `lock, unlock, check`, each with a `_sync` form; `Release, LockOptions, UnlockOptions, CheckOptions, Retries, RetryOptions, timeouts, OnCompromised, LockFs, NodeFs, Callback, testing::tick`. This also adds `rt::process::signal_listener_count`.
-- `rt::bcrypt`: `gen_salt, hash, compare`, each with a `_sync` form; `Salt, get_rounds, get_salt, truncates, encode_base64, decode_base64, mock_gen_salt_sync`.
+- `lockfile`: `lock, unlock, check`; `Release, LockOptions, UnlockOptions, CheckOptions, Retries, RetryOptions, timeouts, OnCompromised, LockFs, NodeFs, Callback, testing::tick`. This also adds `rt::process::signal_listener_count`.
+- `rt::bcrypt`: `gen_salt_sync, hash_sync, compare, compare_sync, Salt, mock_gen_salt_sync`.
 - `web-push-js`: `generate_vapid_keys, set_vapid_details, clear_vapid_details, set_gcm_api_key, encrypt, get_vapid_headers, generate_request_details, send_notification, mock_send_notification, WebPushError, SendResult, PushSubscription, PushKeys, Payload, RequestOptions, RequestDetails, VapidDetails, VapidKeys, EncryptionResult, ContentEncoding, Urgency, Proxy, ProxyOptions, supported_content_encodings`.
 
-**Tests:** all pass, judged against the npm originals: lockfile 8 passed (260 golden programs), bcrypt 4, web-push-js 5 (65 scenarios over real loopback connections, plus golden requests and encryption). Without `openssl` the send test skips itself.
+**Tests:** all pass, judged against the npm originals: lockfile 7 passed (260 golden programs), bcrypt 4, web-push-js 5 (65 scenarios over real loopback connections, plus golden requests and encryption). Without `openssl` the send test skips itself.
 
 **For users of the crates**
 - `sendNotification` failures: read `e.downcast_ref::<WebPushError>()` or `e.prop("statusCode")`. Connection errors pass through with their own `code()`.

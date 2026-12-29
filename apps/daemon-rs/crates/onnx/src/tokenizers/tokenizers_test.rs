@@ -35,9 +35,8 @@ fn small_tokenizers_match_the_package() {
             definition["model"]["vocab"] = g["vocab"].clone();
         }
         let t = Tokenizer::new(&definition, &case["config"]).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let bare = EncodeOptions { add_special_tokens: false, ..Default::default() };
         for (i, text) in corpus.iter().enumerate() {
-            let (got, want) = (t.encode_with(text, &bare).ok().map(|e| e.ids), ids(&case["bare"][i]));
+            let (got, want) = (t.encode_with(text, false).ok(), ids(&case["bare"][i]));
             if got != want {
                 wrong.push(format!("{name}: {text:?}\n  want {want:?}\n  got  {got:?}"));
             }
@@ -46,14 +45,7 @@ fn small_tokenizers_match_the_package() {
                 assert_eq!(got, texts(&case["tokens"][i]), "{name}: {text:?}");
             }
         }
-        for (key, text, pair) in [("pair", "hello world", Some("Hello ab")), ("framed", "hello [MASK] world", None)] {
-            let got = t.encode_with(text, &EncodeOptions { text_pair: pair, return_token_type_ids: true, ..Default::default() }).ok();
-            let want = &case[key];
-            assert_eq!(got.as_ref().map(|e| e.ids.clone()), ids(&want["ids"]), "{name} {key}");
-            let Some(got) = got else { continue };
-            assert_eq!(Some(got.attention_mask), ids(&want["attention_mask"]), "{name} {key}");
-            assert_eq!(got.token_type_ids, ids(&want["token_type_ids"]), "{name} {key}");
-        }
+        assert_eq!(t.encode("hello [MASK] world").ok(), ids(&case["framed"]), "{name} framed");
     }
     assert!(wrong.is_empty(), "{} differ\n{}", wrong.len(), wrong.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
 }
@@ -99,7 +91,7 @@ fn shipped_models_match_the_package() {
         let g = golden(&format!("{model}.mini.json.gz"));
         let t = Tokenizer::new(&g["tokenizer"], &g["config"]).unwrap();
         for (i, text) in texts(&g["corpus"]).into_iter().enumerate() {
-            assert_eq!(Some(t.encode(text).unwrap().ids), ids(&g["ids"][i]), "{model}: {text:?}");
+            assert_eq!(Some(t.encode(text).unwrap()), ids(&g["ids"][i]), "{model}: {text:?}");
         }
     }
 }
@@ -116,17 +108,15 @@ fn real_model_files_match_the_package() {
         let t = Tokenizer::new(&tokenizer, &config).unwrap();
         let want = golden(&format!("{model}.ids.json"));
         for (i, text) in texts(&corpus["corpus"]).into_iter().enumerate() {
-            assert_eq!(Some(t.encode(text).unwrap().ids), ids(&want[i]), "{model}: {text:?}");
+            assert_eq!(Some(t.encode(text).unwrap()), ids(&want[i]), "{model}: {text:?}");
         }
     }
 }
 
 #[test]
-fn ids_and_tokens_look_up_both_ways() {
+fn a_token_has_its_id() {
     let g = golden("multilingual-e5-small.mini.json.gz");
     let t = Tokenizer::new(&g["tokenizer"], &g["config"]).unwrap();
     assert_eq!(t.token_to_id("<pad>"), Some(1));
-    assert_eq!(t.id_to_token(1), Some("<pad>"));
     assert_eq!(t.token_to_id("no such token"), None);
-    assert_eq!(t.id_to_token(-1), None);
 }

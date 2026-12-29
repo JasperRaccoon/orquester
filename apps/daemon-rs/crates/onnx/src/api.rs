@@ -36,14 +36,6 @@ ort_api! {
     create_session_from_array = 8 (Handle, *const c_void, usize, Handle, Out<Handle>) -> Status;
     run = 9 (Handle, Handle, *const *const c_char, *const Handle, usize, *const *const c_char, usize, Out<Handle>) -> Status;
     create_session_options = 10 (Out<Handle>) -> Status;
-    set_optimized_model_file_path = 11 (Handle, *const c_char) -> Status;
-    set_session_execution_mode = 13 (Handle, c_int) -> Status;
-    enable_mem_pattern = 16 (Handle) -> Status;
-    disable_mem_pattern = 17 (Handle) -> Status;
-    enable_cpu_mem_arena = 18 (Handle) -> Status;
-    disable_cpu_mem_arena = 19 (Handle) -> Status;
-    set_session_log_id = 20 (Handle, *const c_char) -> Status;
-    set_session_log_severity_level = 22 (Handle, c_int) -> Status;
     set_session_graph_optimization_level = 23 (Handle, c_int) -> Status;
     set_intra_op_num_threads = 24 (Handle, c_int) -> Status;
     set_inter_op_num_threads = 25 (Handle, c_int) -> Status;
@@ -53,15 +45,8 @@ ort_api! {
     session_get_output_type_info = 34 (Handle, usize, Out<Handle>) -> Status;
     session_get_input_name = 36 (Handle, usize, Handle, Out<*mut c_char>) -> Status;
     session_get_output_name = 37 (Handle, usize, Handle, Out<*mut c_char>) -> Status;
-    create_run_options = 39 (Out<Handle>) -> Status;
-    run_options_set_run_log_severity_level = 41 (Handle, c_int) -> Status;
-    run_options_set_run_tag = 42 (Handle, *const c_char) -> Status;
-    create_tensor_as_ort_value = 48 (Handle, *const i64, usize, c_int, Out<Handle>) -> Status;
     create_tensor_with_data_as_ort_value = 49 (Handle, *mut c_void, usize, *const i64, usize, c_int, Out<Handle>) -> Status;
     get_tensor_mutable_data = 51 (Handle, Out<*mut c_void>) -> Status;
-    fill_string_tensor = 52 (Handle, *const *const c_char, usize) -> Status;
-    get_string_tensor_data_length = 53 (Handle, Out<usize>) -> Status;
-    get_string_tensor_content = 54 (Handle, *mut c_void, usize, *mut usize, usize) -> Status;
     cast_type_info_to_tensor_info = 55 (Handle, Out<Handle>) -> Status;
     get_onnx_type_from_type_info = 56 (Handle, Out<c_int>) -> Status;
     get_tensor_element_type = 60 (Handle, Out<c_int>) -> Status;
@@ -77,10 +62,8 @@ ort_api! {
     release_memory_info = 94 (Handle);
     release_session = 95 (Handle);
     release_value = 96 (Handle);
-    release_run_options = 97 (Handle);
     release_type_info = 98 (Handle);
     release_session_options = 100 (Handle);
-    add_session_config_entry = 130 (Handle, *const c_char, *const c_char) -> Status;
 }
 
 /// The loaded library and its one environment, both kept until the process ends, as the binding does.

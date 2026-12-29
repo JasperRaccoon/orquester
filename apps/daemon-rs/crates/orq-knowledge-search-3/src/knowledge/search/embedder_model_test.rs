@@ -103,7 +103,7 @@ async fn contextual_passages_fit_the_token_limit() {
         for (name, body) in &bodies {
             for span in chunk_body(body) {
                 let passage = embedding_passage(head, &str16::slice(body, span.start as i64, span.end as i64));
-                let tokens = tokenizer.encode(&format!("passage: {passage}")).unwrap().ids.len();
+                let tokens = tokenizer.encode(&format!("passage: {passage}")).unwrap().len();
                 assert!(tokens <= 512, "{label}, {name}: {tokens} tokens");
             }
         }

@@ -81,13 +81,13 @@ const configs = { "legacy": { unk_token: "[UNK]" }, "split invert": { remove_spa
 const definitions = Object.entries(cases).map(([name, tokenizer]) => {
   const config = configs[name] ?? {};
   const t = new Tokenizer(tokenizer, config);
-  const bare = CORPUS.map((x) => { const r = clean(attempt(() => t.encode(x, { add_special_tokens: false }))); return r.error ?? r.ids; });
+  const ids = (x, options) => { const r = clean(attempt(() => t.encode(x, options))); return r.error ?? r.ids; };
+  const bare = CORPUS.map((x) => ids(x, { add_special_tokens: false }));
   const tokens = name.startsWith("wordpiece") || /bpe|unigram/.test(name) ? CORPUS.map((x) => t.tokenize(x)) : null;
-  const pair = clean(attempt(() => t.encode("hello world", { text_pair: "Hello ab", return_token_type_ids: true })));
-  const framed = clean(attempt(() => t.encode("hello [MASK] world", { return_token_type_ids: true })));
+  const framed = ids("hello [MASK] world");
   // The shared vocabulary is written once; "@vocab" stands for it.
   if (tokenizer.model.vocab === vocab) tokenizer = { ...tokenizer, model: { ...tokenizer.model, vocab: "@vocab" } };
-  return { name, tokenizer, config, bare, tokens, pair, framed };
+  return { name, tokenizer, config, bare, tokens, framed };
 });
 
 const ok = definition({ model: wordPiece });

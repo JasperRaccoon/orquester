@@ -10,8 +10,8 @@
 //!
 //! The library is found through `rt_core::npm`, or named by `ORQUESTER_ONNXRUNTIME_LIB`; it is loaded
 //! by the first `create` and kept. Not covered, because the daemon does not use it: execution
-//! providers other than `cpu`, `externalData`, `preferredOutputLocation`, output tensors given as
-//! fetches, and profiling.
+//! providers other than `cpu`, `externalData`, `preferredOutputLocation`, fetches and run options, the
+//! other session options, string tensors, and profiling.
 mod api;
 mod session;
 mod tensor;
@@ -20,6 +20,6 @@ pub mod tokenizers;
 
 pub use api::{LIBRARY_ENV, library_path};
 pub use session::{
-    Dimension, ExecutionMode, GraphOptimizationLevel, InferenceSession, InferenceSessionHandler, ModelSource, RunOptions, SessionOptions, ValueMetadata,
+    Dimension, GraphOptimizationLevel, InferenceSession, InferenceSessionHandler, ModelSource, SessionOptions, ValueMetadata,
 };
 pub use tensor::{Tensor, TensorData};

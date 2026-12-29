@@ -1,7 +1,7 @@
 //! Port of apps/daemon/src/knowledge/search/embedder.ts
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use onnx::tokenizers::{EncodeOptions, Tokenizer};
+use onnx::tokenizers::Tokenizer;
 use onnx::{GraphOptimizationLevel, InferenceSession, SessionOptions, Tensor};
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRuntimePort, KnowledgeVectorThresholds};
 use rt::console::Logger;
@@ -74,7 +74,6 @@ pub struct OnnxEmbedderOptions {
 const INTRA_OP_THREADS: u16 = 2;
 /// Texts per inference.
 const BATCH_SIZE: usize = 16;
-const BARE: EncodeOptions<'static> = EncodeOptions { text_pair: None, add_special_tokens: false, return_token_type_ids: false };
 
 /// How the model's tokenizer frames one sequence, read from the tokenizer itself (never BERT's ids): the special tokens its post-processor
 /// puts before and after the text (XLM-R: `<s>` … `</s>`; BERT: `[CLS]` … `[SEP]`), and its padding token.
@@ -87,8 +86,8 @@ struct TokenFrame {
 /// The tokenizer's [`TokenFrame`]: a probe word encoded with and without special tokens shows what the post-processor adds on each side; the
 /// padding token is `tokenizer_config.json`'s `pad_token` (else the end token: padding is masked out anyway).
 fn token_frame_of(tokenizer: &Tokenizer, config: &Value) -> Result<TokenFrame> {
-    let framed = tokenizer.encode("a")?.ids;
-    let bare = tokenizer.encode_with("a", &BARE)?.ids;
+    let framed = tokenizer.encode("a")?;
+    let bare = tokenizer.encode_with("a", false)?;
     let at = if bare.is_empty() { None } else { framed.windows(bare.len()).position(|ids| ids == bare) };
     let Some(at) = at else { return Err(Error::new("the tokenizer's special tokens could not be told apart from the text")) };
     let before = framed[..at].to_vec();
@@ -238,7 +237,7 @@ impl OnnxSentenceEmbedder {
         let mut truncated = 0;
         let mut encoded = Vec::with_capacity(texts.len());
         for (index, text) in texts.iter().enumerate() {
-            let bare = loaded.tokenizer.encode_with(&format!("{prefix}{text}"), &BARE)?.ids;
+            let bare = loaded.tokenizer.encode_with(&format!("{prefix}{text}"), false)?;
             let (ids, cut) = frame_ids(&loaded.frame, &bare, self.max_tokens);
             truncated += usize::from(cut);
             encoded.push((ids, index));

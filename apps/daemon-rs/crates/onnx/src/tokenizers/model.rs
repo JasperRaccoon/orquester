@@ -78,9 +78,6 @@ impl Model {
         self.tokens_to_ids.insert(token.clone(), id);
         self.ids_to_tokens.insert(id, token);
     }
-    pub fn id_to_token(&self, id: i64) -> Option<&str> {
-        self.ids_to_tokens.get(&id).map(|t| &**t)
-    }
 
     fn vocab_of(fields: &Map<String, Value>) -> Result<&Map<String, Value>> {
         fields.get("vocab").and_then(Value::as_object).ok_or_else(|| Error::type_error("Cannot convert undefined or null to object"))

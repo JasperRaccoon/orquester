@@ -24,7 +24,7 @@ const node = (op, inputs, outputs, attributes = {}) => message(inputs.map((i) =>
 const int64s = (name, dims, data) => message(dims.map((d) => int(1, d)), int(2, 7), bytes(8, name), bytes(9, Buffer.from(BigInt64Array.from(data, BigInt).buffer)));
 const model = (graph) => message(int(1, 8), bytes(2, "oracle"), bytes(7, message(graph.nodes.map((n) => bytes(1, n)), bytes(2, "g"), (graph.constants ?? []).map((c) => bytes(5, c)), graph.inputs.map((i) => bytes(11, i)), graph.outputs.map((o) => bytes(12, o)))), bytes(8, message(bytes(1, ""), int(2, 17))));
 
-const TYPES = { float32: 1, uint8: 2, int8: 3, uint16: 4, int16: 5, int32: 6, int64: 7, string: 8, bool: 9, float16: 10, float64: 11, uint32: 12, uint64: 13 };
+const TYPES = { float32: 1, uint8: 2, int8: 3, uint16: 4, int16: 5, int32: 6, int64: 7, bool: 9, float16: 10, float64: 11, uint32: 12, uint64: 13 };
 // Node 24 has Float16Array, whose length the binding reads as 0, so there a float16 input fails.
 const ran = Object.entries(TYPES).filter(([t]) => t !== "float16");
 const models = {
@@ -44,13 +44,14 @@ const models = {
   sequence: model({ nodes: [node("SequenceConstruct", ["x", "x"], ["s"])], inputs: [value("x", tensorType(1, [2]))], outputs: [value("s", bytes(4, bytes(1, tensorType(1, [2]))))] }),
   reshape: model({ nodes: [node("Reshape", ["x", "to"], ["y"])], inputs: [value("x", tensorType(1, [2, "n"])), value("to", tensorType(7, [1]))], outputs: [value("y", tensorType(1, ["m"]))] }),
   bfloat: model({ nodes: [node("Identity", ["x"], ["y"])], inputs: [value("x", tensorType(16, [1]))], outputs: [value("y", tensorType(16, [1]))] }),
+  strings: model({ nodes: [node("Identity", ["x"], ["y"])], inputs: [value("x", tensorType(8, ["n"]))], outputs: [value("y", tensorType(8, ["n"]))] }),
   scalar: model({ nodes: [node("Neg", ["x"], ["y"])], inputs: [value("x", tensorType(1, []))], outputs: [value("y", tensorType(1, []))] }),
   unknownOp: model({ nodes: [node("Nope", ["x"], ["y"])], inputs: [value("x", tensorType(1, [1]))], outputs: [value("y", tensorType(1, [1]))] }),
   garbage: Buffer.from("not a model"),
   empty: Buffer.alloc(0)
 };
 const ARRAYS = { float32: Float32Array, uint8: Uint8Array, int8: Int8Array, uint16: Uint16Array, int16: Int16Array, int32: Int32Array, int64: BigInt64Array, bool: Uint8Array, float16: Uint16Array, float64: Float64Array, uint32: Uint32Array, uint64: BigUint64Array };
-const tensor = ([type, data, dims]) => new ort.Tensor(type, type === "string" ? data : ARRAYS[type].from(data, /64$/.test(type) && type !== "float64" ? BigInt : undefined), dims);
+const tensor = ([type, data, dims]) => new ort.Tensor(type, ARRAYS[type].from(data, /64$/.test(type) && type !== "float64" ? BigInt : undefined), dims);
 // float16 as bits; 64-bit integers as strings.
 const dump = (t) => [t.type, Array.from(t.type === "float16" ? new Uint16Array(t.data.buffer, t.data.byteOffset, t.data.length) : t.data, (x) => (typeof x === "bigint" ? String(x) : x)), t.dims];
 const failure = (e) => `${e.name}: ${e.message}`;
@@ -58,27 +59,23 @@ const failure = (e) => `${e.name}: ${e.message}`;
 const ids = ["int64", [1, 2, 3, 4, 5, "9223372036854775807"], [2, 3]], mask = ["int64", [1, 1, 1, 1, 0, 0], [2, 3]];
 const everything = {
   float32: ["float32", [0, -0.5, 3.4028234663852886e38], [3]], uint8: ["uint8", [0, 7, 255], [3]], int8: ["int8", [-128, 0, 127], [3]], uint16: ["uint16", [0, 1, 65535], [3]], int16: ["int16", [-32768, 0, 32767], [3]],
-  int32: ["int32", [-2147483648, 0, 2147483647], [3]], int64: ["int64", ["-9223372036854775808", 0, "9223372036854775807"], [3]], string: ["string", ["", "héllo 🚀", "日本"], [3]], bool: ["bool", [1, 0, 1], [3]],
+  int32: ["int32", [-2147483648, 0, 2147483647], [3]], int64: ["int64", ["-9223372036854775808", 0, "9223372036854775807"], [3]], bool: ["bool", [1, 0, 1], [3]],
   float64: ["float64", [5e-324, 0.1, -1e300], [3]], uint32: ["uint32", [0, 1, 4294967295], [3]], uint64: ["uint64", [0, 1, "18446744073709551615"], [3]]
 };
 const none = Object.fromEntries(Object.keys(everything).map((t) => [t, [t, [], [0]]]));
 const runs = [
   ["embed", { input_ids: ids, attention_mask: mask }],
   ["embed", { attention_mask: mask, input_ids: ids, token_type_ids: mask }],
-  ["embed", { input_ids: ids, attention_mask: mask }, ["negated"]],
-  ["embed", { input_ids: ids, attention_mask: mask }, ["negated", "last_hidden_state"], { tag: "t", logSeverityLevel: 4 }],
-  ["embed", { input_ids: ids, attention_mask: mask }, []],
-  ["embed", { input_ids: ids, attention_mask: mask }, ["nope"]],
   ["embed", { input_ids: ids }],
   ["embed", {}],
   ["embed", { input_ids: ["int64", [], [0, 3]], attention_mask: ["int64", [], [0, 3]] }],
   ["embed", { input_ids: ["int64", [1, 2], [2]], attention_mask: mask }],
   ["embed", { input_ids: ["int32", [1, 2], [1, 2]], attention_mask: mask }],
-  ["embed", { input_ids: ids, attention_mask: ["int64", [1], [1, 1]] }, undefined, { logSeverityLevel: 4 }],
+  ["embed", { input_ids: ids, attention_mask: ["int64", [1], [1, 1]] }],
   ["types", everything], ["types", none],
   ["sequence", { x: ["float32", [1, 2], [2]] }],
   ["reshape", { x: ["float32", [1, 2, 3, 4], [2, 2]], to: ["int64", [4], [1]] }],
-  ["reshape", { x: ["float32", [1, 2, 3, 4], [2, 2]], to: ["int64", [3], [1]] }, undefined, { logSeverityLevel: 4 }],
+  ["reshape", { x: ["float32", [1, 2, 3, 4], [2, 2]], to: ["int64", [3], [1]] }],
   ["reshape", { x: ["float32", [1, 2, 3], [3, 1]], to: ["int64", [3], [1]] }],
   ["scalar", { x: ["float32", [2.5], []] }]
 ];
@@ -91,11 +88,11 @@ for (const [name, source] of Object.entries(models)) {
   } catch (e) { loaded[name] = { error: failure(e) }; }
 }
 const results = [];
-for (const [name, feeds, fetches, runOptions] of runs) {
+for (const [name, feeds] of runs) {
   const given = Object.fromEntries(Object.entries(feeds).map(([k, v]) => [k, tensor(v)]));
-  const entry = { model: name, feeds: Object.entries(feeds), fetches, options: runOptions };
+  const entry = { model: name, feeds: Object.entries(feeds) };
   try {
-    const result = await sessions[name].run(given, ...(fetches ? [fetches, runOptions] : runOptions ? [runOptions] : []));
+    const result = await sessions[name].run(given);
     results.push({ ...entry, result: Object.entries(result).map(([k, v]) => [k, dump(v)]) });
   } catch (e) { results.push({ ...entry, error: failure(e) }); }
 }
@@ -107,14 +104,11 @@ const errors = {
   missingFile: await create({}, "/nonexistent/model.onnx"),
   providers: await create({ executionProviders: ["nope", "neither"] }),
   someProviders: await create({ executionProviders: ["nope", "cpu"] }),
-  severity: await create({ extra: { a: { b: "1" } } }),
-  extraEmptyKey: await create({ extra: { "": "1" } }),
-  extraSpinning: await create({ extra: { session: { intra_op: { allow_spinning: "maybe" } } } }),
   runAfterRelease: await attempt(() => released.run({ x: tensor(["float32", [1], []]) })),
   releaseTwice: await attempt(() => released.release())
 };
 const constructed = [
-  ["int64", [1, 2], [3]], ["float32", [1], [-1]], ["nope", [1], [1]], ["float32", [], [0, 5]], ["string", ["a"], [2]], ["float32", [1, 2], []], ["float32", [1], [1, 1, 1]]
+  ["int64", [1, 2], [3]], ["float32", [1], [-1]], ["nope", [1], [1]], ["float32", [], [0, 5]], ["float32", [1, 2], []], ["float32", [1], [1, 1, 1]]
 ].map((c) => { try { return [c, dump(c[0] === "nope" ? new ort.Tensor("nope", new Uint8Array(1), [1]) : tensor(c))]; } catch (e) { return [c, failure(e)]; } });
 const wrongArrays = Object.fromEntries(Object.keys(TYPES).map((t) => { try { new ort.Tensor(t, t === "float32" ? new Uint8Array(1) : new Float32Array(1), [1]); return [t, null]; } catch (e) { return [t, failure(e)]; } }));
 writeFileSync(join(here, "../golden/session.json"), JSON.stringify({ models: Object.fromEntries(Object.entries(models).map(([k, v]) => [k, v.toString("hex")])), loaded, runs: results, errors, constructed, wrongArrays }));
