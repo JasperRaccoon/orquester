@@ -1,6 +1,4 @@
-// Catalog family module `workflows`
-// (Workflows). Automated workflows through the
-// MCP.
+// Catalog family module `workflows`: automated workflows through the MCP.
 //
 // Every tool is an in-process client of the daemon's workflow routes (`workflowRoutes`), through DaemonApi only. The
 // waits ride the bus (`workflowRun.*` on the "workflows" channel) with a periodic re-read as the safety net, never a
@@ -12,7 +10,7 @@
 // (`./workflow-preview.ts`), so any member other than the caller's own project makes the card ungrantable. The card's
 // preview is complete and pins the workflow revision and the shown prompt bodies: `run` re-verifies
 // them (`PREVIEW_STALE`). `set_workflow_secret` takes no value from a chat caller: the user types it into the card.
-// External callers are full trust (no card); their behaviour is the pre-catalog tools' except where changed it.
+// External callers are full trust (no card).
 
 import { z } from "zod";
 import { WORKFLOW_SECRET_MAX_VALUE_BYTES, WORKFLOW_SECRET_NAME_PATTERN } from "@orquester/config";
@@ -77,7 +75,7 @@ import {
 } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { ToolError } from "../errors.ts";
-import { clipText, fitJsonBytes, jsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes, wholeUtf8Length } from "../result.ts";
+import { clipText, fitJsonBytes, fitRows, jsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes, wholeUtf8Length } from "../result.ts";
 import {
   agentLabel,
   connectionsOf,
@@ -897,27 +895,10 @@ function indexedCreateError(error: ToolError, nodeCount: number): ToolError {
   return new ToolError(error.code, `${where}: ${withoutEntryPrefix(error.message)}`, { ...detail, entry: where });
 }
 
-/**
- * Name the op a refused patch failed on. The daemon's body may carry it (`opIndex`); else, when the refusal is about
- * one op (no whole-workflow problems), the ops are replayed locally on the revision the caller named — the same
- * `applyWorkflowPatch` the daemon runs — to find it. A replay that applies cleanly names nothing.
- */
-async function indexedPatchError(api: DaemonApi, workflowId: string, revision: number, ops: WorkflowPatchOp[], error: ToolError): Promise<ToolError> {
-  const detail: Record<string, unknown> = isRecord(error.detail) ? { ...error.detail } : {};
-  let index = typeof detail.opIndex === "number" ? detail.opIndex : undefined;
-  const oneOp = !Array.isArray(detail.problems) || (detail.problems as unknown[]).length === 0;
-  if (index === undefined && oneOp && !["REVISION_CONFLICT", "WORKFLOW_NOT_FOUND", "WORKFLOWS_UNAVAILABLE", "INTERNAL", "HOST_UNAVAILABLE"].includes(error.code)) {
-    try {
-      const res = await api.request("GET", workflowRoutes.workflow(workflowId));
-      const current = res.status < 400 ? (res.body as GetWorkflowResponse).workflow : null;
-      if (current && current.revision === revision) {
-        let n = 0;
-        applyWorkflowPatch(current, ops, { mintId: () => `replay-${(n += 1)}`, now: new Date() });
-      }
-    } catch (replay) {
-      if (replay instanceof WorkflowPatchError) index = replay.opIndex;
-    }
-  }
+/** Name the op a refused patch failed on, when the daemon's body carries it (`opIndex`). */
+function indexedPatchError(ops: WorkflowPatchOp[], error: ToolError): ToolError {
+  const detail = isRecord(error.detail) ? error.detail : {};
+  const index = typeof detail.opIndex === "number" ? detail.opIndex : undefined;
   if (index === undefined || index < 0 || index >= ops.length) return error;
   const base = withoutEntryPrefix(error.message);
   const already = new RegExp(`\\bops?\\s*\\[?#?${index}\\b`, "i").test(base);
@@ -930,8 +911,8 @@ async function indexedPatchError(api: DaemonApi, workflowId: string, revision: n
 // ---------------------------------------------------------------------------
 
 /** One block type, as listed: the daemon's info with the fields an author reads. */
-function blockTypeView(t: WorkflowBlockTypeInfo, withSchema: boolean): Record<string, unknown> {
-  return { type: t.type, category: t.category, title: t.title, description: t.description, handles: t.handles, output: t.output, example: t.example, ...(withSchema ? { configSchema: t.configSchema } : {}) };
+function blockTypeView(t: WorkflowBlockTypeInfo): Record<string, unknown> {
+  return { type: t.type, category: t.category, title: t.title, description: t.description, handles: t.handles, output: t.output, example: t.example, configSchema: t.configSchema };
 }
 
 const listBlockTypes = defineTool({
@@ -951,11 +932,11 @@ const listBlockTypes = defineTool({
       const one = types.find((t) => t.type === args.type);
       if (!one) throw new ToolError("NOT_FOUND", `The daemon lists no block type "${clipText(args.type, MAX_ECHO_CHARS)}" (types: ${types.map((t) => t.type).join(", ")}).`);
       // Its contract (arguments, result, limits…) too: the full listing carries every contract in the
-      // authoring guide already. An older daemon sends none.
+      // authoring guide already. A note's guide is empty.
       const guide = Array.isArray(one.guide) && one.guide.length > 0 ? { guide: one.guide } : {};
-      return { types: [{ ...blockTypeView(one, true), ...guide }], expressionGuide: body.expressionGuide };
+      return { types: [{ ...blockTypeView(one), ...guide }], expressionGuide: body.expressionGuide };
     }
-    const result: Record<string, unknown> = { types: types.map((t) => blockTypeView(t, true)), expressionGuide: body.expressionGuide, authoringGuide: WORKFLOW_AUTHORING_GUIDE };
+    const result: Record<string, unknown> = { types: types.map((t) => blockTypeView(t)), expressionGuide: body.expressionGuide, authoringGuide: WORKFLOW_AUTHORING_GUIDE };
     // Over budget: drop config schemas, largest first — the examples and the guides stay.
     const omitted: string[] = [];
     const bySize = types.map((t, i) => ({ i, size: resultBytes(t.configSchema ?? null) })).sort((a, b) => b.size - a.size);
@@ -1241,7 +1222,7 @@ const updateWorkflow = defineTool({
       // Edited between the card and this write: the user approved another revision.
       if (ctx.approval && error.code === "REVISION_CONFLICT") throw new ToolError("PREVIEW_STALE", `The workflow changed ${passedPhrase(ctx.approval.outcome)}; nothing was saved. Re-read it (get_workflow) and call again.`);
       if (ctx.approval && error.code === "CALLERS_CHANGED") throw callersStale(ctx.approval.outcome);
-      throw await indexedPatchError(api, args.workflowId, args.revision, ops, error);
+      throw indexedPatchError(ops, error);
     }
     return writeResult(api, res.body as WorkflowWriteResponse, "updated");
   }
@@ -1423,19 +1404,20 @@ async function runHome(ctx: ScopeContext, runId: string, writes: boolean): Promi
 
 const stalePreview = (message: string) => new ToolError("PREVIEW_STALE", `${message} Re-read it (get_workflow) and call again.`);
 
-
-/**
- * A started run that froze another revision, or whose definition could not be read back: cancel it
- * and say truthfully what happened — including a cancel that failed.
- */
-async function refuseStartedRun(api: DaemonApi, runId: string, asked: number, ran: number | undefined, via: PassedBy | undefined): Promise<never> {
+/** Cancels a started run: what happened, truthfully (a cancel that failed included), and the refusal's detail. */
+async function cancelStarted(api: DaemonApi, runId: string): Promise<{ outcome: string; detail: Record<string, unknown> }> {
   const cancel = await api.request("POST", workflowRoutes.runCancel(runId)).catch(() => null);
   const outcome = cancel === null || cancel.status >= 500
     ? `it could NOT be cancelled (the cancel failed): cancel it with cancel_workflow_run {runId: "${runId}"}`
     : cancel.status >= 400
       ? "it had already ended"
       : "it was cancelled";
-  const detail = { runId, cancelled: cancel !== null && cancel.status < 400 };
+  return { outcome, detail: { runId, cancelled: cancel !== null && cancel.status < 400 } };
+}
+
+/** Cancels a started run that froze another revision, or whose definition could not be read back, and refuses the call. */
+async function refuseStartedRun(api: DaemonApi, runId: string, asked: number, ran: number | undefined, via: PassedBy | undefined): Promise<never> {
+  const { outcome, detail } = await cancelStarted(api, runId);
   if (ran === undefined) {
     throw new ToolError("RUN_UNVERIFIED", `Run ${runId} started, but its definition could not be checked against revision ${asked}, so ${outcome}.`, detail);
   }
@@ -1445,16 +1427,11 @@ async function refuseStartedRun(api: DaemonApi, runId: string, asked: number, ra
 
 /** A started run whose frozen sub-workflow is not the one pinned: cancelled, PREVIEW_STALE. */
 async function refuseStaleChildRun(api: DaemonApi, runId: string, child: string, via: PassedBy): Promise<never> {
-  const cancel = await api.request("POST", workflowRoutes.runCancel(runId)).catch(() => null);
-  const outcome = cancel === null || cancel.status >= 500
-    ? `it could NOT be cancelled (the cancel failed): cancel it with cancel_workflow_run {runId: "${runId}"}`
-    : cancel.status >= 400
-      ? "it had already ended"
-      : "it was cancelled";
+  const { outcome, detail } = await cancelStarted(api, runId);
   throw new ToolError(
     "PREVIEW_STALE",
     `The sub-workflow ${child} changed as run ${runId} started, ${passedPhrase(via)}; ${outcome}. Re-read it (get_workflow) and call again.`,
-    { runId, cancelled: cancel !== null && cancel.status < 400 }
+    detail
   );
 }
 
@@ -1677,16 +1654,7 @@ const getWorkflowRuns = defineTool({
       if (args.before !== undefined) query.before = args.before;
       const body = expectWorkflowOk<ListWorkflowRunsResponse>(await api.request("GET", workflowRoutes.runs(args.workflowId), { query }));
       const rows = (body.runs ?? []).map(runSummaryView);
-      const result: Record<string, unknown> = { runs: rows, before: body.before ?? null };
-      let kept = rows.length;
-      while (kept > 0 && resultBytes(result) > WORKFLOW_RESULT_BUDGET) {
-        kept -= 1;
-        result.runs = rows.slice(0, kept);
-        result.truncated = true;
-        result.omitted = rows.length - kept;
-        result.note = "Runs past the size cap were left out: ask again with a smaller limit.";
-      }
-      return result;
+      return fitRows({ runs: [], before: body.before ?? null }, "runs", rows, "Runs past the size cap were left out: ask again with a smaller limit.");
     }
     if (args.log !== undefined && args.nodeId === undefined) throw new ToolError("INVALID_ARGUMENT", "log needs nodeId (the block whose log to read).");
     // Tap the bus before the first read when waiting, so an end between the read and the wait is heard.
@@ -1877,14 +1845,7 @@ const listGates = defineTool({
       }
       return row;
     });
-    const result: Record<string, unknown> = { gates: rows };
-    let kept = rows.length;
-    while (kept > 0 && resultBytes(result) > WORKFLOW_RESULT_BUDGET) {
-      kept -= 1;
-      result.gates = rows.slice(0, kept);
-      result.truncated = true;
-      result.omitted = rows.length - kept;
-    }
+    const result = fitRows({}, "gates", rows);
     if (result.truncated) result.note = "Gates past the result size cap were left out: pass project to list fewer.";
     result.next = rows.length === 0 ? "No gate is waiting." : "decide_workflow_gate {runId, gateId, choice, comment} decides one.";
     return result;

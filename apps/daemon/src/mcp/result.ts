@@ -64,6 +64,28 @@ export function fittingRows(rows: readonly unknown[], budget: number): number {
   return kept;
 }
 
+/** `result[key]` = the longest prefix of `rows` that keeps `result` under the budget; says how many it left out. */
+export function fitRows(result: Record<string, unknown>, key: string, rows: unknown[], note?: string, budget = MAX_RESULT_BYTES - 4_000): Record<string, unknown> {
+  result[key] = rows;
+  if (resultBytes(result) <= budget) return result;
+  const place = (n: number) => {
+    result[key] = rows.slice(0, n);
+    result.truncated = true;
+    result.omitted = rows.length - n;
+    if (note !== undefined) result.note = note;
+  };
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    place(mid);
+    if (resultBytes(result) <= budget) lo = mid;
+    else hi = mid - 1;
+  }
+  place(lo);
+  return result;
+}
+
 /** The longest prefix of `text` (never splitting a character) whose JSON size fits `budget` bytes. */
 export function fitJsonBytes(text: string, budget: number): { text: string; truncated: boolean } {
   if (jsonBytes(text) <= budget) return { text, truncated: false };
