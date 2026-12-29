@@ -292,6 +292,8 @@ interface ThreadRuntime {
    * so reading it again may clear it ({@link AgentThreadStore.rereadThread}).
    */
   readFailed: boolean;
+  /** The second read under way, which every caller shares: `error` is not settled before it ends. */
+  rereading: Promise<string | null> | null;
   /**
    * The end of the log could not be read or repaired, so it may be a torn
    * fragment and `seq` may not be the last one on disk. The next append settles
@@ -555,6 +557,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         raw: null,
         error: null,
         readFailed: false,
+        rereading: null,
         unsettledTail: false,
         replayCursors: null
       };
@@ -1890,16 +1893,18 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
 
     async rereadThread(threadId: string): Promise<string | null> {
       const entry = threads.get(threadId);
-      if (entry?.readFailed !== true) {
+      if (entry === undefined || (!entry.readFailed && entry.rereading === null)) {
         return entry?.error ?? null;
       }
-      return enqueue(threadId, async () => {
-        // Deleted, or read again by an earlier caller, while this waited.
-        if (threads.get(threadId) === entry && loaded.has(threadId) && entry.readFailed) {
+      return (entry.rereading ??= enqueue(threadId, async () => {
+        // Deleted while this waited, or not loaded yet: the load reads the files itself.
+        if (threads.get(threadId) === entry && loaded.has(threadId)) {
           await loadRuntime(threadId, entry);
         }
         return entry.error;
-      });
+      }).finally(() => {
+        entry.rereading = null;
+      }));
     },
 
     pendingAttachmentsDir(): string {

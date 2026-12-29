@@ -225,6 +225,25 @@ async fn corrupt_meta_marks_the_thread_error() {
     assert_eq!(reopened.read_all("bad").await.unwrap().events.len(), 1);
 }
 
+/// everyone who asks while a thread is read again gets that read's answer
+#[rt::test]
+async fn a_second_read_answers_everyone_who_asks() {
+    let root = temp_root();
+    sync::mkdir(&meta_path(&root, "t1"), MkdirOptions { recursive: true, ..Default::default() }).unwrap();
+    let store = open(&root);
+    store.load_head("t1", LoadHeadOptions::default()).await.unwrap();
+
+    let first = store.reread_thread("t1");
+    let mut answers = vec![first.clone()];
+    while !first.is_settled() {
+        answers.push(store.reread_thread("t1"));
+        rt::promise::tick().await;
+    }
+    for answer in answers {
+        assert!(answer.await.unwrap().contains("meta.json is unreadable"));
+    }
+}
+
 /// a meta.json that does not match the schema marks the thread error
 #[rt::test]
 async fn schema_mismatch_marks_the_thread_error() {

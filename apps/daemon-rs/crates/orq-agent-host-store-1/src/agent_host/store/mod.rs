@@ -442,6 +442,8 @@ struct ThreadRuntime {
     /// `error` says that a file could not be READ, not that its content is bad, so reading it again may clear it
     /// ([`AgentThreadStore::reread_thread`]).
     read_failed: Cell<bool>,
+    /// The second read under way, which every caller shares: `error` is not settled before it ends.
+    rereading: RefCell<Option<Promise<Option<String>>>>,
     /// The end of the log could not be read or repaired, so it may be a torn fragment and `seq` may not be the last one on disk. The next
     /// append settles both first, or fails without writing: a batch glued onto a fragment, or one that re-uses a sequence, is where
     /// `read_all` stops forever.
@@ -462,6 +464,7 @@ impl ThreadRuntime {
             raw: RefCell::default(),
             error: RefCell::default(),
             read_failed: Cell::new(false),
+            rereading: RefCell::default(),
             unsettled_tail: Cell::new(false),
             replay_cursors: RefCell::default(),
         }
@@ -1779,23 +1782,26 @@ impl AgentThreadStore for FileThreadStore {
         self.0.threads.borrow().get(thread_id)?.error.borrow().clone()
     }
     fn reread_thread(&self, thread_id: &str) -> Promise<Option<String>> {
-        let entry = self.0.threads.borrow().get(thread_id).cloned();
-        let Some(entry) = entry.filter(|entry| entry.read_failed.get()) else { return Promise::resolved(self.thread_error(thread_id)) };
-        run!(self, |files, thread_id| {
-            let read = enqueue_on(&entry.queue, {
-                let entry = entry.clone();
-                async move {
-                    // Deleted, or read again by an earlier caller, while this waited.
-                    let current = files.threads.borrow().get(&thread_id).is_some_and(|current| Rc::ptr_eq(current, &entry));
-                    let loaded = files.loaded.borrow().contains(&thread_id);
-                    if current && loaded && entry.read_failed.get() {
-                        files.load_runtime(&thread_id, &entry).await;
-                    }
-                }
-            });
-            read.await;
-            entry.error.borrow().clone()
-        })
+        let Some(entry) = self.0.threads.borrow().get(thread_id).cloned() else { return Promise::resolved(None) };
+        if let Some(rereading) = &*entry.rereading.borrow() {
+            return rereading.clone();
+        }
+        if !entry.read_failed.get() {
+            return Promise::resolved(entry.error.borrow().clone());
+        }
+        let (files, thread_id, reread) = (self.0.clone(), thread_id.to_owned(), entry.clone());
+        let read = enqueue_on(&entry.queue, async move {
+            // Deleted while this waited, or not loaded yet: the load reads the files itself.
+            let current = files.threads.borrow().get(&thread_id).is_some_and(|current| Rc::ptr_eq(current, &reread));
+            let loaded = files.loaded.borrow().contains(&thread_id);
+            if current && loaded {
+                files.load_runtime(&thread_id, &reread).await;
+            }
+            reread.rereading.take();
+            reread.error.borrow().clone()
+        });
+        *entry.rereading.borrow_mut() = Some(read.clone());
+        read
     }
     fn pending_attachments_dir(&self) -> Option<String> {
         Some(self.0.pending_dir.clone())

@@ -316,6 +316,24 @@ test("a thread whose meta.json is corrupt is marked error and still readable", a
   assert.equal(bad.events.length, 1);
 });
 
+test("everyone who asks while a thread is read again gets that read's answer", async (t) => {
+  const rootDir = await tempRoot();
+  await fs.mkdir(metaPath(rootDir, "t1"), { recursive: true });
+  const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => store.close());
+  await store.loadHead("t1");
+
+  let ended = false;
+  const answers = [store.rereadThread("t1").finally(() => { ended = true; })];
+  while (!ended) {
+    answers.push(store.rereadThread("t1"));
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  for (const answer of await Promise.all(answers)) {
+    assert.match(answer ?? "", /meta\.json is unreadable/);
+  }
+});
+
 test("a meta.json that does not match the schema marks the thread error", async (t) => {
   const rootDir = await tempRoot();
   await fs.mkdir(threadDir(rootDir, "t1"), { recursive: true });
