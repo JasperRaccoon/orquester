@@ -1283,7 +1283,7 @@ impl LineageService {
         let this = self.clone();
         let attempt = rt::spawn(async move {
             before.await;
-            match atomic_write_file(&this.opts.outbox_file, &snapshot, None).await {
+            match atomic_write_file(&this.opts.outbox_file, &snapshot).await {
                 Ok(()) => true,
                 Err(error) => {
                     this.warn(&format!("[lineage] could not write the merge outbox {error:?}"));

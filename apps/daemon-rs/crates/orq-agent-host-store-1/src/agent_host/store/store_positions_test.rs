@@ -171,7 +171,6 @@ async fn failed_rollback_rereads_the_counters() {
     let on_disk = lines_on_disk(&events_path);
     assert_eq!(on_disk.len(), 2, "the failed batch stayed on disk: nothing could roll it back");
     assert_eq!(store.last_seq("t1").await.unwrap(), 2, "the counter is what the last line on disk says");
-    assert_eq!(store.log_length("t1").await.unwrap(), size_of(&events_path));
 
     let next = append(&store, "t1", vec![say("t1", "m2", "🎉")]).await;
     assert_eq!(next.seq, 3, "neither re-minted nor skipped");
@@ -221,6 +220,50 @@ async fn uncut_fragment_is_cut_before_the_next_append() {
     let all = store.read_all("t1").await.unwrap();
     assert_eq!(message_ids(&all.events), ["thread.created", "m3"]);
     assert!(!all.truncated, "the log reads cleanly to its end");
+}
+
+/// a log that cannot be read for a while never restarts the sequence, on load or after a failed append
+#[rt::test]
+async fn unreadable_log_never_restarts_the_sequence() {
+    if is_root() {
+        return; // Root ignores file modes.
+    }
+    let root = temp_root();
+    let events_path = events_path_of(&root, "t1");
+    append(&open(&root), "t1", vec![created("t1"), say("t1", "m1", "one")]).await;
+
+    sync::chmod(&events_path, 0o000).unwrap();
+    let store = open(&root);
+    store.last_seq("t1").await.unwrap();
+    assert!(store.thread_error("t1").unwrap().contains("events.ndjson could not be read"));
+    let refused = store.append(appending("t1", vec![say("t1", "m2", "refused")])).await.unwrap_err();
+    assert!(matches!(refused.code(), Some("EACCES" | "EPERM")), "{refused}");
+    sync::chmod(&events_path, 0o600).unwrap();
+    assert_eq!(append(&store, "t1", vec![say("t1", "m3", "two")]).await.seq, 3);
+
+    let log = events_path.clone();
+    let faults = fail_file_calls(move |call, _| {
+        (call == "fsync").then(|| {
+            sync::chmod(&log, 0o000).unwrap();
+            eio("fsync failed")
+        })
+    });
+    assert_fails(store.append(appending("t1", vec![say("t1", "m4", "landed anyway")])).await, "EIO");
+    drop(faults);
+    sync::chmod(&events_path, 0o600).unwrap();
+    assert_eq!(append(&store, "t1", vec![say("t1", "m5", "three")]).await.seq, 5);
+
+    let all = store.read_all("t1").await.unwrap();
+    assert_eq!(message_ids(&all.events), ["thread.created", "m1", "m3", "m4", "m5"]);
+    assert!(!all.truncated);
+}
+
+/// a last line longer than half a megabyte still seeds the sequence on load
+#[rt::test]
+async fn long_last_line_still_seeds_the_sequence() {
+    let root = temp_root();
+    append(&open(&root), "t1", vec![created("t1"), say("t1", "m1", &"x".repeat(600 * 1024))]).await;
+    assert_eq!(open(&root).last_seq("t1").await.unwrap(), 2);
 }
 
 // --- readEventsFrom ---
@@ -455,17 +498,16 @@ async fn empty_range_is_empty_and_unusable_one_refused() {
     }
 }
 
-// --- lastSeq / logLength ---
+// --- lastSeq ---
 
-/// lastSeq and logLength answer from the log's last line and length, not a full read
+/// lastSeq answers from the log's last line, not a full read
 #[rt::test]
-async fn last_seq_and_log_length_need_no_full_read() {
+async fn last_seq_needs_no_full_read() {
     let root = temp_root();
     let store = open(&root);
     let events = vec![created("t1"), say("t1", "m1", "ñ"), say("t1", "m2", "🎉"), say("t1", "m3", "z")];
     let appended = append(&store, "t1", events).await;
     assert_eq!(store.last_seq("t1").await.unwrap(), appended.seq);
-    assert_eq!(store.log_length("t1").await.unwrap(), appended.log_bytes);
     store.drain().await.unwrap();
 
     // Corrupt seq 2 in place: a full read stops at seq 1, the last line is fine.
@@ -474,11 +516,9 @@ async fn last_seq_and_log_length_need_no_full_read() {
 
     let reopened = open(&root);
     assert_eq!(reopened.last_seq("t1").await.unwrap(), 4);
-    assert_eq!(reopened.log_length("t1").await.unwrap(), size_of(&events_path));
     assert_eq!(reopened.read_all("t1").await.unwrap().seq, 1, "precondition: a full read stops early");
 
     assert_eq!(reopened.last_seq("t9").await.unwrap(), 0);
-    assert_eq!(reopened.log_length("t9").await.unwrap(), 0);
 }
 
 // --- a torn trailing fragment on load ---
@@ -508,7 +548,7 @@ async fn torn_fragment_is_cut_on_load() {
     let from_top = reopened.read_events_from("t1", cursor(0, 0)).await.unwrap();
     assert!(!from_top.mismatch && !from_top.truncated);
     assert_eq!(from_top.events, all.events);
-    assert_eq!(reopened.log_length("t1").await.unwrap(), size_of(&events_path));
+    assert_eq!(appended.log_bytes, size_of(&events_path));
     let on_disk: Vec<i64> = lines_on_disk(&events_path).iter().map(|line| line.seq).collect();
     assert_eq!(on_disk, [1, 2, 3], "every line on disk decodes");
 }
@@ -520,7 +560,6 @@ async fn log_of_one_fragment_is_cut_to_empty() {
     let events_path = root.write("threads/t1/events.ndjson", format!(r#"{{"seq":1,"eventId":"e1","text":"{}"#, "x".repeat(200_000)));
     let store = open(&root);
     assert_eq!(store.last_seq("t1").await.unwrap(), 0);
-    assert_eq!(store.log_length("t1").await.unwrap(), 0);
     assert_eq!(size_of(&events_path), 0);
 
     let appended = append(&store, "t1", vec![created("t1")]).await;
@@ -542,9 +581,8 @@ async fn complete_undecodable_line_is_left_alone() {
     let before = sync::read_file(&events_path).unwrap();
 
     let reopened = open(&root);
-    assert_eq!(reopened.log_length("t1").await.unwrap(), before.len() as i64);
-    assert_eq!(sync::read_file(&events_path).unwrap(), before, "not a byte changed");
     let all = reopened.read_all("t1").await.unwrap();
+    assert_eq!(sync::read_file(&events_path).unwrap(), before, "not a byte changed");
     assert!(all.truncated);
     assert_eq!(message_ids(&all.events), ["thread.created", "m1"]);
 }

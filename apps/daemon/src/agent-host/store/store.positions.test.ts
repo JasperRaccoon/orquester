@@ -281,7 +281,6 @@ test(
     const onDisk = await linesOnDisk(eventsPath);
     assert.equal(onDisk.length, 2, "the failed batch stayed on disk: nothing could roll it back");
     assert.equal(await store.lastSeq("t1"), 2, "the counter is what the last line on disk says");
-    assert.equal(await store.logLength("t1"), await sizeOf(eventsPath));
 
     const next = await store.append({ threadId: "t1", events: [say("t1", "m2", "🎉")] });
     assert.equal(next.seq, 3, "neither re-minted nor skipped");
@@ -345,6 +344,58 @@ test(
     assert.equal(all.truncated, false, "the log reads cleanly to its end");
   }
 );
+
+test(
+  "a log that cannot be read for a while never restarts the sequence, on load or after a failed append",
+  { skip: process.getuid?.() === 0 ? "root ignores file modes" : false },
+  async (t) => {
+    const rootDir = await tempRoot();
+    const eventsPath = eventsPathOf(rootDir, "t1");
+    const writer = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+    t.after(() => writer.close());
+    await writer.append({ threadId: "t1", events: [created(), say("t1", "m1", "one")] });
+
+    await fs.chmod(eventsPath, 0o000);
+    const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+    t.after(() => store.close());
+    await store.lastSeq("t1");
+    assert.match(store.threadError("t1") ?? "", /events\.ndjson could not be read/);
+    await assert.rejects(store.append({ threadId: "t1", events: [say("t1", "m2", "refused")] }), /EACCES|EPERM/);
+    await fs.chmod(eventsPath, 0o600);
+    assert.equal((await store.append({ threadId: "t1", events: [say("t1", "m3", "two")] })).seq, 3);
+
+    const probe = await fs.open(path.join(rootDir, "probe"), "w");
+    const fileHandleProto = Object.getPrototypeOf(probe) as { sync: () => Promise<void> };
+    await probe.close();
+    const realSync = fileHandleProto.sync;
+    fileHandleProto.sync = async () => {
+      await fs.chmod(eventsPath, 0o000);
+      throw Object.assign(new Error("EIO: fsync failed"), { code: "EIO" });
+    };
+    try {
+      await assert.rejects(store.append({ threadId: "t1", events: [say("t1", "m4", "landed anyway")] }), /EIO/);
+    } finally {
+      fileHandleProto.sync = realSync;
+      await fs.chmod(eventsPath, 0o600);
+    }
+    assert.equal((await store.append({ threadId: "t1", events: [say("t1", "m5", "three")] })).seq, 5);
+
+    const all = await store.readAll("t1");
+    assert.deepEqual(messageIds(all.events), ["thread.created", "m1", "m3", "m4", "m5"]);
+    assert.equal(all.truncated, false);
+  }
+);
+
+test("a last line longer than half a megabyte still seeds the sequence on load", async (t) => {
+  const rootDir = await tempRoot();
+  const writer = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => writer.close());
+  await writer.append({ threadId: "t1", events: [created(), say("t1", "m1", "x".repeat(600 * 1024))] });
+
+  const reopened = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
+  t.after(() => reopened.close());
+  assert.equal(await reopened.lastSeq("t1"), 2);
+});
 
 // --- readEventsFrom ----------------------------------------------------------
 
@@ -677,9 +728,9 @@ test("an empty range is empty; an unusable one is refused before any read", asyn
   }
 });
 
-// --- lastSeq / logLength -------------------------------------------------------
+// --- lastSeq -------------------------------------------------------------------
 
-test("lastSeq and logLength answer from the log's last line and length, not a full read", async (t) => {
+test("lastSeq answers from the log's last line, not a full read", async (t) => {
   const rootDir = await tempRoot();
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());
@@ -688,7 +739,6 @@ test("lastSeq and logLength answer from the log's last line and length, not a fu
     events: [created(), say("t1", "m1", "ñ"), say("t1", "m2", "🎉"), say("t1", "m3", "z")]
   });
   assert.equal(await store.lastSeq("t1"), appended.seq);
-  assert.equal(await store.logLength("t1"), appended.logBytes);
   await store.drain();
 
   // Corrupt seq 2 in place: a full read stops at seq 1, the last line is fine.
@@ -701,11 +751,9 @@ test("lastSeq and logLength answer from the log's last line and length, not a fu
   const reopened = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => reopened.close());
   assert.equal(await reopened.lastSeq("t1"), 4);
-  assert.equal(await reopened.logLength("t1"), await sizeOf(eventsPath));
   assert.equal((await reopened.readAll("t1")).seq, 1, "precondition: a full read stops early");
 
   assert.equal(await reopened.lastSeq("t9"), 0);
-  assert.equal(await reopened.logLength("t9"), 0);
 });
 
 // --- a torn trailing fragment on load -------------------------------------------
@@ -736,7 +784,7 @@ test("a torn trailing fragment is cut on load, so the next append gets a line of
   assert.equal(fromTop.mismatch, false);
   assert.equal(fromTop.truncated, false);
   assert.deepEqual(fromTop.events, all.events);
-  assert.equal(await reopened.logLength("t1"), await sizeOf(eventsPath));
+  assert.equal(appended.logBytes, await sizeOf(eventsPath));
   assert.deepEqual(
     (await linesOnDisk(eventsPath)).map((line) => line.seq),
     [1, 2, 3],
@@ -753,7 +801,6 @@ test("a log that is nothing but a fragment is cut to empty", async (t) => {
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => store.close());
   assert.equal(await store.lastSeq("t1"), 0);
-  assert.equal(await store.logLength("t1"), 0);
   assert.equal(await sizeOf(eventsPath), 0);
 
   const appended = await store.append({ threadId: "t1", events: [created()] });
@@ -776,9 +823,8 @@ test("a complete line that does not decode is left alone — only a fragment is 
 
   const reopened = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   t.after(() => reopened.close());
-  assert.equal(await reopened.logLength("t1"), before.length);
-  assert.deepEqual(await fs.readFile(eventsPath), before, "not a byte changed");
   const all = await reopened.readAll("t1");
+  assert.deepEqual(await fs.readFile(eventsPath), before, "not a byte changed");
   assert.equal(all.truncated, true);
   assert.deepEqual(messageIds(all.events), ["thread.created", "m1"]);
 });

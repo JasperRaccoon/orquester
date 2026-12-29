@@ -7,21 +7,22 @@
 use rt::fs::{self, FileHandle, MkdirOptions, RmOptions};
 use rt::{Result, buffer, path};
 
+/// How much of a log's end is read at a time.
 const WINDOW_BYTES: i64 = 64 * 1024;
 
-/// Rewrite a file atomically, creating its directory first. `mode` is `0o600` by default.
-pub async fn atomic_write_file(file_path: &str, contents: &str, mode: Option<u32>) -> Result<()> {
+/// Rewrite a file atomically, creating its directory first.
+pub async fn atomic_write_file(file_path: &str, contents: &str) -> Result<()> {
     fs::mkdir(&path::dirname(file_path), MkdirOptions::RECURSIVE).await?;
-    replace_file(file_path, contents, mode).await
+    replace_file(file_path, contents).await
 }
 
 /// Rewrite a file atomically in a directory that exists: write a sibling temp, fsync, rename over. Whatever fails, the temp
-/// is removed. `mode` is `0o600` by default.
-pub async fn replace_file(file_path: &str, contents: &str, mode: Option<u32>) -> Result<()> {
+/// is removed.
+pub async fn replace_file(file_path: &str, contents: &str) -> Result<()> {
     // `pid + Date.now()` collides for two writes in the same millisecond: the second `rename` then fails with ENOENT.
     let name = format!(".{}.{}.{}.tmp", path::basename(file_path), rt::process::pid(), rt::crypto::random_uuid());
     let tmp = path::join(&[&path::dirname(file_path), &name]);
-    let handle = fs::open_with_mode(&tmp, "w", i64::from(mode.unwrap_or(0o600))).await?;
+    let handle = fs::open_with_mode(&tmp, "w", 0o600).await?;
     let replaced = async {
         let written = async {
             handle.write_file(contents).await?;
@@ -175,32 +176,31 @@ async fn find_tail(handle: &FileHandle) -> Result<Tail> {
     Ok(Tail::Torn { complete: 0 })
 }
 
-/// Read the last complete line of a file without reading the whole thing. `None` for an empty file, a file of one torn
-/// line, or a read error.
-pub async fn read_last_complete_line(file_path: &str) -> Option<String> {
-    let handle = fs::open(file_path, "r").await.ok()?;
+/// Read the last complete line of a file without reading the whole thing. `None` means the file holds none (missing, empty,
+/// or one torn line); a file that cannot be read is an error.
+pub async fn read_last_complete_line(file_path: &str) -> Result<Option<String>> {
+    let Some(handle) = absent_as_none(fs::open(file_path, "r").await)? else { return Ok(None) };
     let line = last_complete_line(&handle).await;
-    let _ = handle.close().await;
-    line.ok().flatten()
+    handle.close().await?;
+    line
 }
 
 async fn last_complete_line(handle: &FileHandle) -> Result<Option<String>> {
     let size = handle.stat().await?.size;
-    if size == 0 {
-        return Ok(None);
-    }
-    // Walk backwards, a wider window at a time, until a complete line is in hand.
-    for attempt in 1..=8 {
-        let start = (size - WINDOW_BYTES * attempt).max(0);
-        let text = buffer::into_utf8(handle.read_up_to((size - start) as usize, Some(start)).await?);
+    // A window twice as wide each time, until a complete line is in hand or the whole file is: a line may be longer than any
+    // fixed window.
+    let mut length = WINDOW_BYTES;
+    loop {
+        let start = (size - length).max(0);
+        let text = buffer::into_utf8(read_from(handle, size - start, start).await?);
         let lines = split_complete_lines(&text);
-        // With start > 0 the window's first line may itself be a fragment, but its LAST complete line is whole when there is
-        // another before it: it is terminated inside the window.
+        // With start > 0 the window's first line may itself be a fragment, but a line with another before it is whole: it
+        // began and ended inside the window.
         if start == 0 || lines.len() > 1 {
             return Ok(lines.last().map(|line| (*line).to_owned()));
         }
+        length *= 2;
     }
-    Ok(None)
 }
 
 #[cfg(test)]

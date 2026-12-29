@@ -173,7 +173,7 @@ async fn render_config(home: String, section: GrokPreparedSection, input: GrokPr
     let plugins_disabled = names.into_iter().filter(|name| !own.contains(name.as_str())).collect();
 
     let text = render_grok_profile_config_toml(&GrokProfileConfigInput { carried_over, mcp_servers, skills_ignore, plugins_disabled })?;
-    replace_file(&join(&[&home, "config.toml"]), &text, None)
+    replace_file(&join(&[&home, "config.toml"]), &text)
         .await
         .map_err(|error| not_loaded("its Grok config could not be written.", Some(error)))
 }

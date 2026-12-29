@@ -2423,7 +2423,7 @@ impl ReplyRouter {
         let this = self.clone();
         let attempt = rt::spawn(async move {
             before.await;
-            match atomic_write_file(&this.opts.outbox_file, &snapshot, None).await {
+            match atomic_write_file(&this.opts.outbox_file, &snapshot).await {
                 Ok(()) => true,
                 Err(error) => {
                     this.warn(&format!("[replies] could not write the reply outbox {error:?}"));

@@ -90,7 +90,7 @@ pub async fn read_leftover_work(path: &str) -> Vec<LeftoverLaunch> {
 /// [`replace_file`], doing nothing once the thread's directory is gone. `atomic_write_file` would create it again: a record
 /// landing after a closed tab's deletion would raise a ghost thread the store's `list_threads` lists at the next boot.
 async fn write_into_existing_dir(path: &str, contents: &str) -> Result<()> {
-    match replace_file(path, contents, None).await {
+    match replace_file(path, contents).await {
         Err(error) if error.code() == Some("ENOENT") => Ok(()),
         written => written,
     }

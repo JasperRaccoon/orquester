@@ -97,13 +97,13 @@ pub async fn write_host_registry(path: &str, registry: &HostRegistryFile) -> rt:
     if !pending.is_empty() {
         file.insert("pendingAdoptions".into(), pending.into());
     }
-    atomic_write_file(path, &format!("{}\n", json::stringify_pretty(&file, 2)), None).await
+    atomic_write_file(path, &format!("{}\n", json::stringify_pretty(&file, 2))).await
 }
 
 /// The `{ "threadIds": string[] }` file a host boots with, naming every thread another live host owns. Sorted,
 /// without duplicates. Atomic and 0600, like the token beside it.
 pub async fn write_foreign_threads(path: &str, thread_ids: impl IntoIterator<Item = String>) -> rt::Result<()> {
-    atomic_write_file(path, &format!("{}\n", json::stringify(&serde_json::json!({ "threadIds": sorted_set(thread_ids) }))), None).await
+    atomic_write_file(path, &format!("{}\n", json::stringify(&serde_json::json!({ "threadIds": sorted_set(thread_ids) })))).await
 }
 
 /// The highest generation any registry record names, parsed or not: a generation a newer daemon recorded is never handed out

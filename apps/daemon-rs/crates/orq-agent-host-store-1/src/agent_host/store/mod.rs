@@ -40,6 +40,7 @@ use self::head::apply_event_to_head;
 use self::replay_cursors::{REPLAY_CURSOR_IDLE_MS, ReplayCursorRing};
 use self::tool_output::{ItemWrite, join_tool_output};
 use self::tool_output_cache::{ToolOutputCache, ToolOutputCacheOptions, create_tool_output_cache};
+use crate::agent_host::orchestration::ownership::is_thread_id;
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_1::agent_host::services::{
     AppendInput, AppendResult, AttachmentFilter, AttachmentPutInput, Clock, CopyPagesOptions, DeleteThreadRefsInput, EventByteRange,
@@ -97,8 +98,8 @@ pub struct ThreadStoreOptions {
     /// Called by `delete_thread` before it removes the directory, so a thread can never be deleted and leave its checkpoint refs behind.
     /// The store deliberately owns no git; the `cwd` the service needs is read off the thread's head.
     pub delete_thread_refs: Option<DeleteThreadRefs>,
-    /// TS's `logger.warn(message, detail)`: where the store says what it could not make right, today only an append whose rollback failed too.
-    /// Silent by default (tests); the host wires its own logger.
+    /// TS's `logger.warn(message, detail)`: where the store says what it could not make right: an append whose rollback failed
+    /// too, a receipt that could not be written. Silent by default (tests); the host wires its own logger.
     pub warn: Option<Rc<dyn Fn(&str, Value)>>,
     /// `None`: every thread, always.
     pub sweep_scope: Option<SweepScope>,
@@ -198,7 +199,7 @@ fn is_fork_copyable_attachment_id(attachment_id: &str) -> bool {
 /// A thread id may name a directory the store creates, reads and recursively deletes, so it is shape-checked here rather than trusted from the
 /// caller: one wrong caller would turn a `DELETE` into an arbitrary recursive delete.
 fn is_safe_thread_id(thread_id: &str) -> bool {
-    rt::re!(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$").test(thread_id) && !thread_id.contains("..")
+    is_thread_id(thread_id) && !thread_id.contains("..")
 }
 
 fn assert_safe_thread_id(thread_id: &str) -> Result<()> {
@@ -457,9 +458,10 @@ struct ThreadRuntime {
     raw: RefCell<Option<Rc<RawFrameLog>>>,
     /// Set when this thread's own directory failed to parse.
     error: RefCell<Option<String>>,
-    /// The log may still end in a torn fragment the store could not cut. The next append cuts it first, or fails without writing: a batch
-    /// glued onto a fragment is one malformed line `read_all` stops at forever.
-    torn_tail: Cell<bool>,
+    /// The end of the log could not be read or repaired, so it may be a torn fragment and `seq` may not be the last one on disk. The next
+    /// append settles both first, or fails without writing: a batch glued onto a fragment, or one that re-uses a sequence, is where
+    /// `read_all` stops forever.
+    unsettled_tail: Cell<bool>,
     /// Where the thread's newest lines start, from this process's own appends. `None` until the first append, and again once the thread has
     /// been idle `REPLAY_CURSOR_IDLE_MS`. Cleared whenever the log's length is re-read from disk.
     replay_cursors: RefCell<Option<ReplayCursorRing>>,
@@ -475,7 +477,7 @@ impl ThreadRuntime {
             queue: RefCell::new(Promise::resolved(())),
             raw: RefCell::default(),
             error: RefCell::default(),
-            torn_tail: Cell::new(false),
+            unsettled_tail: Cell::new(false),
             replay_cursors: RefCell::default(),
         }
     }
@@ -486,6 +488,13 @@ impl ThreadRuntime {
     fn set_first_error(&self, error: impl FnOnce() -> String) {
         self.error.borrow_mut().get_or_insert_with(error);
     }
+}
+
+/// Where a log ends ([`Files::read_log_end`]).
+struct LogEnd {
+    seq: i64,
+    /// Its last complete line does not decode.
+    corrupt: bool,
 }
 
 /// `receipts.json` in memory: the ring, and its index by command id.
@@ -705,32 +714,40 @@ impl Files {
     }
 
     async fn write_receipt(&self, receipt: CommandReceipt) -> Result<()> {
+        // In memory first: a retry is answered from here even when the file cannot be read or written, and the next write carries the receipt
+        // to disk.
+        self.hold_receipt(receipt).await?;
         if self.options.shared_receipts.as_ref().is_some_and(|shared| shared()) {
             let merge_and_write = async {
                 self.merge_receipts_from_disk().await?;
-                self.write_receipt_now(receipt).await
+                self.write_receipts_file().await
             };
             return self.with_receipts_lock(merge_and_write).await;
         }
-        self.write_receipt_now(receipt).await
+        self.write_receipts_file().await
     }
 
-    async fn write_receipt_now(&self, receipt: CommandReceipt) -> Result<()> {
+    async fn hold_receipt(&self, receipt: CommandReceipt) -> Result<()> {
         self.load_receipts().await?;
+        let mut receipts = self.receipts.borrow_mut();
+        let ring = receipts.ring.get_or_insert_default();
+        if let Some(existing) = ring.iter().position(|entry| entry.command_id == receipt.command_id) {
+            ring.remove(existing);
+        }
+        ring.push(receipt.clone());
+        receipts.evict();
+        receipts.index.insert(receipt.command_id.clone(), receipt);
+        Ok(())
+    }
+
+    async fn write_receipts_file(&self) -> Result<()> {
         // Compact, not pretty-printed: this file is rewritten once per command and the indentation roughly doubled the bytes fsynced each time.
         let contents = {
-            let mut receipts = self.receipts.borrow_mut();
-            let ring = receipts.ring.get_or_insert_default();
-            if let Some(existing) = ring.iter().position(|entry| entry.command_id == receipt.command_id) {
-                ring.remove(existing);
-            }
-            ring.push(receipt.clone());
-            receipts.evict();
-            receipts.index.insert(receipt.command_id.clone(), receipt);
+            let receipts = self.receipts.borrow();
             let receipts = receipts.ring.as_deref().unwrap_or_default();
             format!("{}\n", json::stringify(&ReceiptsFile { version: 1, receipts }))
         };
-        atomic_write_file(&self.receipts_path(), &contents, None).await
+        atomic_write_file(&self.receipts_path(), &contents).await
     }
 
     // per-thread runtime
@@ -762,27 +779,35 @@ impl Files {
         Ok(answer)
     }
 
-    async fn load_runtime(&self, thread_id: &str, entry: &ThreadRuntime) {
-        match read_file_or_null(&self.meta_path(thread_id)).await {
-            Ok(None) => {}
-            Ok(Some(raw)) => {
-                let head = match json::parse(&raw) {
-                    Ok(decoded) => {
-                        let head = decode_head(&decoded);
-                        if head.is_none() {
-                            entry.set_first_error(|| "meta.json does not match the thread head schema".to_owned());
-                        }
-                        head
-                    }
-                    Err(error) => {
-                        entry.set_error(format!("meta.json is not JSON: {}", error.message()));
-                        None
-                    }
-                };
-                *entry.head.borrow_mut() = head;
+    /// Read `meta.json` into the entry and answer the head it holds. A missing or unreadable file answers `None` and leaves the entry's head; one
+    /// that holds no head clears it. A failure marks THIS thread `error`; it never propagates.
+    async fn read_head_into(&self, thread_id: &str, entry: &ThreadRuntime) -> Option<ThreadHead> {
+        let raw = match read_file_or_null(&self.meta_path(thread_id)).await {
+            Ok(raw) => raw?,
+            Err(error) => {
+                entry.set_error(format!("meta.json is unreadable: {}", error.message()));
+                return None;
             }
-            Err(error) => entry.set_error(format!("meta.json is unreadable: {}", error.message())),
-        }
+        };
+        let head = match json::parse(&raw) {
+            Ok(decoded) => {
+                let head = decode_head(&decoded);
+                if head.is_none() {
+                    entry.set_error("meta.json does not match the thread head schema".to_owned());
+                }
+                head
+            }
+            Err(error) => {
+                entry.set_error(format!("meta.json is not JSON: {}", error.message()));
+                None
+            }
+        };
+        entry.head.borrow_mut().clone_from(&head);
+        head
+    }
+
+    async fn load_runtime(&self, thread_id: &str, entry: &ThreadRuntime) {
+        self.read_head_into(thread_id, entry).await;
 
         // A torn trailing fragment is a batch that never completed: `append` writes a whole batch and fsyncs before it answers, so nobody was
         // told about it. Cut it BEFORE anything appends: the next batch would otherwise be written onto it, one glued, malformed line that
@@ -794,23 +819,22 @@ impl Files {
             Err(error) => {
                 entry.set_first_error(|| format!("events.ndjson could not be read or repaired: {}", error.message()));
                 entry.log_bytes.set(file_size_or_zero(&events_path).await.unwrap_or(0));
-                entry.torn_tail.set(true);
+                entry.unsettled_tail.set(true);
             }
         }
 
         // The log is authoritative for the sequence, even when `meta.json` is stale or gone: reading the last complete line is what makes boot
         // cheap.
-        if let Some(last_line) = read_last_complete_line(&events_path).await {
-            if let Some(event) = decode_line(&last_line) {
-                entry.seq.set(event.seq);
-            } else {
-                match self.seq_past_corrupt_line(thread_id).await {
-                    Ok(seq) => {
-                        entry.seq.set(seq);
-                        entry.set_first_error(|| "events.ndjson has a line that does not decode".to_owned());
-                    }
-                    Err(error) => entry.set_first_error(|| format!("events.ndjson is unreadable: {}", error.message())),
+        match self.read_log_end(thread_id).await {
+            Ok(end) => {
+                entry.seq.set(end.seq);
+                if end.corrupt {
+                    entry.set_first_error(|| "events.ndjson has a line that does not decode".to_owned());
                 }
+            }
+            Err(error) => {
+                entry.unsettled_tail.set(true);
+                entry.set_first_error(|| format!("events.ndjson is unreadable: {}", error.message()));
             }
         }
 
@@ -824,17 +848,23 @@ impl Files {
         self.loaded.borrow_mut().insert(thread_id.to_owned());
     }
 
-    /// The sequence of a log whose last line is genuinely corrupt (an unknown TYPE decodes fine): a full scan, and then the highest sequence the
-    /// file mentions rather than the scan's. The scan stops AT the bad line, so trusting it would let the next append re-use a sequence that is
-    /// already on disk.
-    async fn seq_past_corrupt_line(&self, thread_id: &str) -> Result<i64> {
+    /// The sequence the log ends at, from its last complete line; an error when the log cannot be read. A `corrupt` last line (an unknown TYPE
+    /// decodes fine) costs a full scan, and then the highest sequence the file mentions rather than the scan's: the scan stops AT the bad line,
+    /// so trusting it would let the next append re-use a sequence that is already on disk.
+    async fn read_log_end(&self, thread_id: &str) -> Result<LogEnd> {
+        let Some(last_line) = read_last_complete_line(&self.events_path(thread_id)).await? else {
+            return Ok(LogEnd { seq: 0, corrupt: false });
+        };
+        if let Some(event) = decode_line(&last_line) {
+            return Ok(LogEnd { seq: event.seq, corrupt: false });
+        }
         let tail = self.read_log(thread_id).await?;
-        Ok(tail.seq.max(self.highest_seq_on_disk(thread_id).await?))
+        Ok(LogEnd { seq: tail.seq.max(self.highest_seq_on_disk(thread_id).await?), corrupt: true })
     }
 
     /// Re-seed a loaded entry's `seq` and `log_bytes` from the file, exactly as [`Self::load_runtime`] seeds them, after a write the store could
-    /// not undo. The torn-tail cut is attempted again, the length is what the file says, and the sequence is the last complete line's, with the
-    /// load's own corrupt-last-line fallback. Never fails: this runs inside a failure path that is about to report its own error.
+    /// not undo. The torn-tail cut is attempted again, the length is what the file says, and the sequence is the last complete line's, as
+    /// [`Self::read_log_end`] answers it. Never fails: this runs inside a failure path that is about to report its own error.
     async fn resync_from_disk(&self, thread_id: &str, entry: &ThreadRuntime) {
         let events_path = self.events_path(thread_id);
         // Positions recorded before a write nobody can account for are not trusted.
@@ -844,24 +874,20 @@ impl Files {
         match truncate_torn_tail(&events_path).await {
             Ok(size) => {
                 entry.log_bytes.set(size);
-                entry.torn_tail.set(false);
+                entry.unsettled_tail.set(false);
             }
             Err(_) => {
                 if let Ok(size) = file_size_or_zero(&events_path).await {
                     entry.log_bytes.set(size);
                 }
-                entry.torn_tail.set(true);
+                entry.unsettled_tail.set(true);
             }
         }
-        let Some(last_line) = read_last_complete_line(&events_path).await else {
-            entry.seq.set(0);
-            return;
-        };
-        if let Some(event) = decode_line(&last_line) {
-            entry.seq.set(event.seq);
-        } else if let Ok(seq) = self.seq_past_corrupt_line(thread_id).await {
-            // Unreadable: keep the advanced counter; above anything on disk is the one place a sequence can never collide.
-            entry.seq.set(seq);
+        match self.read_log_end(thread_id).await {
+            Ok(end) => entry.seq.set(end.seq),
+            // Unreadable: keep the advanced counter (above anything on disk is the one place a sequence can never collide) until the next append
+            // can read it.
+            Err(_) => entry.unsettled_tail.set(true),
         }
     }
 
@@ -974,7 +1000,7 @@ impl Files {
     }
 
     async fn write_head(&self, head: &ThreadHead) -> Result<()> {
-        atomic_write_file(&self.meta_path(&head.id), &format!("{}\n", json::stringify_pretty(head, 2)), None).await
+        atomic_write_file(&self.meta_path(&head.id), &format!("{}\n", json::stringify_pretty(head, 2))).await
     }
 
     // provider session binding
@@ -1001,7 +1027,7 @@ impl Files {
 
     async fn write_binding(&self, binding: &ProviderSessionBinding) -> Result<()> {
         let contents = format!("{}\n", json::stringify_pretty(&BindingFile { version: 1, binding }, 2));
-        atomic_write_file(&self.thread_path(&binding.thread_id, BINDING_FILE_NAME), &contents, None).await
+        atomic_write_file(&self.thread_path(&binding.thread_id, BINDING_FILE_NAME), &contents).await
     }
 
     // attachments
@@ -1135,11 +1161,12 @@ impl Files {
     async fn append(self: &Rc<Self>, input: AppendInput) -> Result<AppendResult> {
         let AppendInput { thread_id, events, receipt } = input;
         let entry = self.ensure_loaded(&thread_id)?.await;
-        if entry.torn_tail.get() && !events.is_empty() {
-            // A fragment nobody could cut is still at the end of the log. Cut it before a byte is written, or fail here, having minted nothing
-            // and written nothing, so the caller sees an ordinary failed append.
+        if entry.unsettled_tail.get() && !events.is_empty() {
+            // Cut a fragment and read where the sequence stands before a byte is written, or fail here, having minted nothing and written
+            // nothing, so the caller sees an ordinary failed append.
             entry.log_bytes.set(truncate_torn_tail(&self.events_path(&thread_id)).await?);
-            entry.torn_tail.set(false);
+            entry.seq.set(self.read_log_end(&thread_id).await?.seq);
+            entry.unsettled_tail.set(false);
         }
         let seq_before = entry.seq.get();
 
@@ -1198,7 +1225,17 @@ impl Files {
         // STRICTLY after the events: a receipt must never exist for events that did not land.
         if let Some(receipt) = receipt {
             let (files, receipt) = (self.clone(), receipt.with_seq(entry.seq.get()));
-            self.enqueue_receipt(async move { files.write_receipt(receipt).await }).await?;
+            let command_id = receipt.command_id.clone();
+            // The events are in the log, so the append happened: failing it here would leave them unfolded and unpublished. The receipt stands in
+            // memory, and only a restart before the next write forgets it.
+            if let Err(error) = self.enqueue_receipt(async move { files.write_receipt(receipt).await }).await
+                && let Some(warn) = &self.options.warn
+            {
+                warn(
+                    "agent-host: an append's receipt could not be written",
+                    json!({ "threadId": thread_id, "commandId": command_id, "error": error.message() }),
+                );
+            }
         }
 
         {
@@ -1316,7 +1353,7 @@ impl Files {
             if entry.log_bytes.get() == 0 || seq > entry.seq.get() || log_bytes > entry.log_bytes.get() {
                 return Ok(());
             }
-            atomic_write_file(&files.state_path(&id), &contents, None).await
+            atomic_write_file(&files.state_path(&id), &contents).await
         })
     }
 
@@ -1331,27 +1368,7 @@ impl Files {
         if self.loaded.borrow().contains(thread_id) {
             return Ok(entry.head.borrow().clone());
         }
-        let raw = match read_file_or_null(&self.meta_path(thread_id)).await {
-            Ok(Some(raw)) => raw,
-            Ok(None) => return Ok(None),
-            Err(error) => {
-                entry.set_error(format!("meta.json is unreadable: {}", error.message()));
-                return Ok(None);
-            }
-        };
-        let decoded = match json::parse(&raw) {
-            Ok(decoded) => decoded,
-            Err(error) => {
-                entry.set_error(format!("meta.json is not JSON: {}", error.message()));
-                return Ok(None);
-            }
-        };
-        let head = decode_head(&decoded);
-        match &head {
-            Some(head) => *entry.head.borrow_mut() = Some(head.clone()),
-            None => entry.set_error("meta.json does not match the thread head schema".to_owned()),
-        }
-        Ok(head)
+        Ok(self.read_head_into(thread_id, &entry).await)
     }
 
     async fn save_head(self: &Rc<Self>, head: ThreadHead) -> Result<()> {
@@ -1555,11 +1572,9 @@ impl Files {
         // One writer per thread: two writers rotating the same file race.
         let mut raw = entry.raw.borrow_mut();
         let raw = raw.get_or_insert_with(|| {
-            let clock = self.clock.clone();
             RawFrameLog::new(RawLogOptions {
                 file_path: self.thread_path(thread_id, "raw.ndjson"),
                 home_dirs: self.options.home_dirs.clone(),
-                now: Some(Rc::new(move || clock_ms(&*clock))),
             })
         });
         raw.write(frame);
@@ -1692,9 +1707,6 @@ impl ThreadStore for FileThreadStore {
     }
     fn last_seq(&self, thread_id: &str) -> Promise<Result<i64>> {
         run!(self, |files, thread_id| Ok(files.ensure_loaded(&thread_id)?.await.seq.get()))
-    }
-    fn log_length(&self, thread_id: &str) -> Promise<Result<i64>> {
-        run!(self, |files, thread_id| Ok(files.ensure_loaded(&thread_id)?.await.log_bytes.get()))
     }
     fn load_fold_snapshot(&self, thread_id: &str) -> Promise<Result<Option<FoldSnapshotFile>>> {
         run!(self, |files, thread_id| Ok(files.load_fold_snapshot(&thread_id).await))

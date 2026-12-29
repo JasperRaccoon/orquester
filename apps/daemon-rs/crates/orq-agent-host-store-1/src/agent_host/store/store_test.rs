@@ -13,11 +13,12 @@ use orq_agent_host_1::agent_host::services::{
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AttachmentRef, CommandReceipt, CommandReceiptError, CommandReceiptStatus, ContinueAfterRestart, ThreadItem, fold_thread,
 };
-use rt::fs::{FileTime, sync};
+use rt::fs::{FileTime, MkdirOptions, RmOptions, sync};
 use rt::json::{self, Value};
 use rt::testing::{TempDir, fail_file_calls, temp_dir};
 use rt::{Error, path, time};
 use serde_json::json;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 type Store = Rc<dyn AgentThreadStore>;
@@ -437,6 +438,33 @@ async fn receipt_replays_the_events_sequence() {
     let reopened = open(&root);
     assert_eq!(receipt_seq(&reopened, "cmd-1").await, Some(result.seq));
     assert_eq!(receipt_seq(&reopened, "never-seen").await, None);
+}
+
+/// an append whose receipt cannot be written still succeeds, and the next write carries the receipt
+#[rt::test]
+async fn unwritable_receipt_does_not_fail_the_append() {
+    let root = temp_root();
+    let warnings = Rc::new(RefCell::new(Vec::new()));
+    let warned = warnings.clone();
+    let warn: Rc<dyn Fn(&str, Value)> = Rc::new(move |text, _| warned.borrow_mut().push(text.to_owned()));
+    let store = create_thread_store(ThreadStoreOptions { warn: Some(warn), ..options(&root) });
+    let accepted = |command_id: &str| Some(AppendReceipt { command_id: command_id.to_owned(), ..append_receipt() });
+    assert_eq!(receipt_seq(&store, "cmd-1").await, None);
+    // A directory in the file's place: no rename over it succeeds.
+    sync::mkdir(&receipts_path_of(&root), MkdirOptions::default()).unwrap();
+
+    let input = AppendInput { thread_id: "t1".to_owned(), events: vec![created("t1")], receipt: accepted("cmd-1") };
+    assert_eq!(seqs(&store.append(input).await.unwrap().events), [1]);
+    assert_eq!(head_of(&store, "t1").await.seq, 1);
+    assert_eq!(receipt_seq(&store, "cmd-1").await, Some(1));
+    assert_eq!(*warnings.borrow(), ["agent-host: an append's receipt could not be written"]);
+
+    sync::rm(&receipts_path_of(&root), RmOptions::RECURSIVE_FORCE).unwrap();
+    let input = AppendInput { thread_id: "t1".to_owned(), events: vec![message("m1")], receipt: accepted("cmd-2") };
+    store.append(input).await.unwrap();
+    let reopened = open(&root);
+    assert_eq!(receipt_seq(&reopened, "cmd-1").await, Some(1));
+    assert_eq!(receipt_seq(&reopened, "cmd-2").await, Some(2));
 }
 
 /// a rejected receipt is persisted too, so a retry replays the rejection

@@ -91,6 +91,7 @@ import type {
   ThreadStore,
   ThreadTail
 } from "../services.ts";
+import { THREAD_ID_PATTERN } from "../orchestration/ownership.ts";
 import {
   PARTIAL_UPLOAD_MAX_AGE_MS,
   PENDING_ATTACHMENT_MAX_AGE_MS,
@@ -201,10 +202,8 @@ const isForkCopyableAttachmentId = (attachmentId: string): boolean =>
  * `DELETE` into an arbitrary recursive delete. `store/attachments.ts` does the
  * same for attachment ids.
  */
-const SAFE_THREAD_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
 function isSafeThreadId(threadId: string): boolean {
-  return SAFE_THREAD_ID.test(threadId) && !threadId.includes("..");
+  return THREAD_ID_PATTERN.test(threadId) && !threadId.includes("..");
 }
 
 function assertSafeThreadId(threadId: string): void {
@@ -239,9 +238,9 @@ export interface ThreadStoreOptions {
    */
   deleteThreadRefs?: (input: { threadId: string; cwd: string }) => Promise<void>;
   /**
-   * Where the store says what it could not make right: today only an append
-   * whose rollback failed too. Silent by default (tests); the host wires its
-   * own logger.
+   * Where the store says what it could not make right: an append whose rollback
+   * failed too, a receipt that could not be written. Silent by default (tests);
+   * the host wires its own logger.
    */
   logger?: { warn(message: string, detail?: unknown): void };
   /**
@@ -294,12 +293,12 @@ interface ThreadRuntime {
   /** Set when this thread's own directory failed to parse. */
   error: string | null;
   /**
-   * The log may still end in a torn fragment the store could not cut — a load
-   * whose repair failed, or an append whose rollback failed. The next append
-   * cuts it first, or fails without writing: a batch glued onto a fragment is
-   * one malformed line `readAll` stops at forever.
+   * The end of the log could not be read or repaired, so it may be a torn
+   * fragment and `seq` may not be the last one on disk. The next append settles
+   * both first, or fails without writing: a batch glued onto a fragment, or one
+   * that re-uses a sequence, is where `readAll` stops forever.
    */
-  tornTail: boolean;
+  unsettledTail: boolean;
   /**
    * Where the thread's newest lines start (`replay-cursors.ts`), from this process's own appends:
    * what lets a reconnect's {@link ThreadStore.readTail} read from line `after + 1` instead of the
@@ -332,7 +331,7 @@ export interface AgentThreadStore extends ThreadStore {
    * tool-output cache's item cursor says where that write is, so an activity
    * costs the log's tail and one read of its own line; a message (a body only
    * its deltas folded rebuild) and a line that no longer checks out are read
-   * from the whole log, as before the cursor.
+   * from the whole log.
    */
   readItem(threadId: string, itemId: string): Promise<ThreadItem | null>;
   /**
@@ -342,7 +341,7 @@ export interface AgentThreadStore extends ThreadStore {
    * call. From the log, for the reason `readItem` reads it: the chunks a
    * "load full output" asks for are exactly the rows retention drops. One
    * whole read of the log per call: the route's answer when no window is
-   * asked for, as it was before windows.
+   * asked for.
    */
   readToolOutput(threadId: string, itemId: string): Promise<ThreadItemOutputResponse | null>;
   /**
@@ -496,17 +495,20 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
   }
 
   async function writeReceipt(receipt: CommandReceipt): Promise<void> {
+    // In memory first: a retry is answered from here even when the file cannot
+    // be read or written, and the next write carries the receipt to disk.
+    await holdReceipt(receipt);
     if (options.sharedReceipts?.() === true) {
       await withReceiptsLock(async () => {
         await mergeReceiptsFromDisk();
-        await writeReceiptNow(receipt);
+        await writeReceiptsFile();
       });
       return;
     }
-    await writeReceiptNow(receipt);
+    await writeReceiptsFile();
   }
 
-  async function writeReceiptNow(receipt: CommandReceipt): Promise<void> {
+  async function holdReceipt(receipt: CommandReceipt): Promise<void> {
     const ring = await loadReceipts();
     const existing = ring.findIndex((entry) => entry.commandId === receipt.commandId);
     if (existing !== -1) {
@@ -519,10 +521,16 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
       }
     }
     receiptIndex.set(receipt.commandId, receipt);
+  }
+
+  async function writeReceiptsFile(): Promise<void> {
     // Compact, not pretty-printed: this file is rewritten once per command and
     // the indentation roughly doubled the bytes fsynced each time. It is a
     // de-duplication cache, never something a human reads in place.
-    await atomicWriteFile(receiptsPath(rootDir), `${JSON.stringify({ version: 1, receipts: ring })}\n`);
+    await atomicWriteFile(
+      receiptsPath(rootDir),
+      `${JSON.stringify({ version: 1, receipts: await loadReceipts() })}\n`
+    );
   }
 
   // --- per-thread runtime --------------------------------------------------
@@ -540,7 +548,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         queue: Promise.resolve(),
         raw: null,
         error: null,
-        tornTail: false,
+        unsettledTail: false,
         replayCursors: null
       };
       threads.set(threadId, entry);
@@ -550,14 +558,9 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
 
   const loaded = new Set<string>();
   /**
-   * In-flight first loads, keyed by thread. Inserted **synchronously** before
-   * the first await, which is the whole point: `ensureLoaded` used to mark a
-   * thread loaded and only then read the log, so a caller arriving in that
-   * window got `seq: 0` and the next append stamped 1 over sequences already
-   * on disk — and `readLog` then treats the duplicate as corruption and
-   * truncates that thread permanently. Every caller now awaits the same
-   * promise, so the seed happens exactly once and nobody sees a half-seeded
-   * runtime.
+   * In-flight first loads, keyed by thread, inserted synchronously before the
+   * first await: every caller awaits the same promise, so nobody sees a
+   * half-seeded runtime (a `seq` of 0 would mint sequences already on disk).
    */
   const loading = new Map<string, Promise<ThreadRuntime>>();
 
@@ -581,25 +584,40 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     return promise;
   }
 
-  async function loadRuntime(threadId: string, entry: ThreadRuntime): Promise<ThreadRuntime> {
+  /**
+   * Read `meta.json` into the entry and answer the head it holds. A missing or
+   * unreadable file answers null and leaves `entry.head`; one that holds no head
+   * clears it. A failure marks THIS thread `error`; it never propagates.
+   */
+  async function readHeadInto(threadId: string, entry: ThreadRuntime): Promise<ThreadHead | null> {
+    let raw: string | null;
     try {
-      const headRaw = await readFileOrNull(threadMetaPath(rootDir, threadId));
-      if (headRaw !== null) {
-        let decoded: unknown = null;
-        try {
-          decoded = JSON.parse(headRaw);
-        } catch (error) {
-          entry.error = `meta.json is not JSON: ${(error as Error).message}`;
-        }
-        const head = decoded === null ? null : parseAgentThreadHead(decoded);
-        if (head === null && entry.error === null) {
-          entry.error = "meta.json does not match the thread head schema";
-        }
-        entry.head = head as ThreadHead | null;
-      }
+      raw = await readFileOrNull(threadMetaPath(rootDir, threadId));
     } catch (error) {
       entry.error = `meta.json is unreadable: ${(error as Error).message}`;
+      return null;
     }
+    if (raw === null) {
+      return null;
+    }
+    entry.head = null;
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(raw);
+    } catch (error) {
+      entry.error = `meta.json is not JSON: ${(error as Error).message}`;
+      return null;
+    }
+    const head = parseAgentThreadHead(decoded) as ThreadHead | null;
+    if (head === null) {
+      entry.error = "meta.json does not match the thread head schema";
+    }
+    entry.head = head;
+    return head;
+  }
+
+  async function loadRuntime(threadId: string, entry: ThreadRuntime): Promise<ThreadRuntime> {
+    await readHeadInto(threadId, entry);
 
     // A torn trailing fragment is a batch that never completed: `append`
     // writes a whole batch and fsyncs before it answers, so nobody was told
@@ -616,29 +634,19 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     } catch (error) {
       entry.error ??= `events.ndjson could not be read or repaired: ${(error as Error).message}`;
       entry.logBytes = await fileSizeOrZero(eventsPath).catch(() => 0);
-      entry.tornTail = true;
+      entry.unsettledTail = true;
     }
 
     // The log is authoritative for the sequence, even when `meta.json` is
     // stale or gone: reading the last complete line is what makes boot cheap.
     try {
-      const lastLine = await readLastCompleteLine(eventsPath);
-      if (lastLine !== null) {
-        const parsed = decodeLine(lastLine);
-        if (parsed !== null) {
-          entry.seq = parsed.seq;
-        } else {
-          // The last line is genuinely corrupt (an unknown TYPE decodes fine).
-          // Fall back to a full scan, and then take the highest sequence the
-          // file mentions rather than the scan's: the scan stops AT the bad
-          // line, so trusting it would let the next append re-use a sequence
-          // that is already on disk.
-          const tail = await readLog(threadId);
-          entry.seq = Math.max(tail.seq, await highestSeqOnDisk(threadId));
-          entry.error ??= "events.ndjson has a line that does not decode";
-        }
+      const end = await readLogEnd(threadId);
+      entry.seq = end.seq;
+      if (end.corrupt) {
+        entry.error ??= "events.ndjson has a line that does not decode";
       }
     } catch (error) {
+      entry.unsettledTail = true;
       entry.error ??= `events.ndjson is unreadable: ${(error as Error).message}`;
     }
 
@@ -653,12 +661,32 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
   }
 
   /**
+   * The sequence the log ends at, from its last complete line; throws when the
+   * log cannot be read. A `corrupt` last line (an unknown TYPE decodes fine)
+   * costs a full scan, and then the highest sequence the file mentions rather
+   * than the scan's: the scan stops AT the bad line, so trusting it would let
+   * the next append re-use a sequence that is already on disk.
+   */
+  async function readLogEnd(threadId: string): Promise<{ seq: number; corrupt: boolean }> {
+    const lastLine = await readLastCompleteLine(threadEventsPath(rootDir, threadId));
+    if (lastLine === null) {
+      return { seq: 0, corrupt: false };
+    }
+    const parsed = decodeLine(lastLine);
+    if (parsed !== null) {
+      return { seq: parsed.seq, corrupt: false };
+    }
+    const tail = await readLog(threadId);
+    return { seq: Math.max(tail.seq, await highestSeqOnDisk(threadId)), corrupt: true };
+  }
+
+  /**
    * Re-seed a loaded entry's `seq` and `logBytes` from the file, exactly as
    * {@link loadRuntime} seeds them, after a write the store could not undo.
    * The torn-tail cut is attempted again (a fragment the next batch would be
-   * glued onto), the length is what the file says, and the sequence is the
-   * last complete line's — with the load's own corrupt-last-line fallback.
-   * Never throws: this runs inside a failure path that is about to rethrow.
+   * glued onto), the length is what the file says, and the sequence is what
+   * {@link readLogEnd} answers. Never throws: this runs inside a failure path
+   * that is about to rethrow.
    */
   async function resyncFromDisk(threadId: string, entry: ThreadRuntime): Promise<void> {
     const eventsPath = threadEventsPath(rootDir, threadId);
@@ -666,27 +694,17 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     entry.replayCursors?.clear();
     try {
       entry.logBytes = await truncateTornTail(eventsPath);
-      entry.tornTail = false;
+      entry.unsettledTail = false;
     } catch {
       entry.logBytes = await fileSizeOrZero(eventsPath).catch(() => entry.logBytes);
-      entry.tornTail = true;
+      entry.unsettledTail = true;
     }
     try {
-      const lastLine = await readLastCompleteLine(eventsPath);
-      if (lastLine === null) {
-        entry.seq = 0;
-        return;
-      }
-      const parsed = decodeLine(lastLine);
-      if (parsed !== null) {
-        entry.seq = parsed.seq;
-        return;
-      }
-      const tail = await readLog(threadId);
-      entry.seq = Math.max(tail.seq, await highestSeqOnDisk(threadId));
+      entry.seq = (await readLogEnd(threadId)).seq;
     } catch {
       // Unreadable: keep the advanced counter — above anything on disk is the
-      // one place a sequence can never collide.
+      // one place a sequence can never collide — until the next append can read it.
+      entry.unsettledTail = true;
     }
   }
 
@@ -1287,12 +1305,13 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     }): Promise<AppendResult> {
       return enqueue(input.threadId, async () => {
         const entry = await ensureLoaded(input.threadId);
-        if (entry.tornTail && input.events.length > 0) {
-          // A fragment nobody could cut is still at the end of the log. Cut it
-          // before a byte is written — or throw here, having minted nothing
-          // and written nothing, so the caller sees an ordinary failed append.
+        if (entry.unsettledTail && input.events.length > 0) {
+          // Cut a fragment and read where the sequence stands before a byte is
+          // written — or throw here, having minted nothing and written nothing,
+          // so the caller sees an ordinary failed append.
           entry.logBytes = await truncateTornTail(threadEventsPath(rootDir, input.threadId));
-          entry.tornTail = false;
+          entry.seq = (await readLogEnd(input.threadId)).seq;
+          entry.unsettledTail = false;
         }
         const seqBefore = entry.seq;
         const stamped: DomainEvent[] = input.events.map(
@@ -1364,7 +1383,18 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         // that did not land.
         if (input.receipt !== undefined) {
           const receipt: CommandReceipt = { ...input.receipt, seq: entry.seq };
-          await enqueueReceipt(() => writeReceipt(receipt));
+          try {
+            await enqueueReceipt(() => writeReceipt(receipt));
+          } catch (error) {
+            // The events are in the log, so the append happened: failing it here
+            // would leave them unfolded and unpublished. The receipt stands in
+            // memory, and only a restart before the next write forgets it.
+            options.logger?.warn("agent-host: an append's receipt could not be written", {
+              threadId: input.threadId,
+              commandId: receipt.commandId,
+              error: (error as Error)?.message ?? String(error)
+            });
+          }
         }
 
         for (const event of stamped) {
@@ -1449,11 +1479,6 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     async lastSeq(threadId: string): Promise<number> {
       const entry = await ensureLoaded(threadId);
       return entry.seq;
-    },
-
-    async logLength(threadId: string): Promise<number> {
-      const entry = await ensureLoaded(threadId);
-      return entry.logBytes;
     },
 
     /**
@@ -1543,27 +1568,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         if (loaded.has(threadId)) {
           return entry.head;
         }
-        try {
-          const raw = await readFileOrNull(threadMetaPath(rootDir, threadId));
-          if (raw === null) return null;
-          let decoded: unknown;
-          try {
-            decoded = JSON.parse(raw);
-          } catch (error) {
-            entry.error = `meta.json is not JSON: ${(error as Error).message}`;
-            return null;
-          }
-          const head = parseAgentThreadHead(decoded);
-          if (head === null) {
-            entry.error = "meta.json does not match the thread head schema";
-            return null;
-          }
-          entry.head = head as ThreadHead;
-          return entry.head;
-        } catch (error) {
-          entry.error = `meta.json is unreadable: ${(error as Error).message}`;
-          return null;
-        }
+        return readHeadInto(threadId, entry);
       }
       const entry = await ensureLoaded(threadId);
       return entry.head;
@@ -1629,16 +1634,9 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
     },
 
     /**
-     * Deletes the thread directory, its attachments, its raw log **and its
-     * checkpoint refs**.
-     *
-     * The store owns no git, so the refs go through
-     * {@link ThreadStoreOptions.deleteThreadRefs} — the orchestrator wires
-     * `CheckpointService.deleteThreadRefs` into it at construction. The cwd it
-     * needs comes off the head, which is read here rather than asked of the
-     * caller. Two orderings matter: the refs go FIRST, so a failure leaves the
-     * thread whole and retryable instead of a directory-less pile of refs, and
-     * a throw from the hook aborts the delete rather than being swallowed.
+     * Deletes the directory, its attachments, its raw log and its checkpoint
+     * refs. The refs go FIRST, so a failure leaves the thread whole and
+     * retryable; a throw from the hook aborts the delete.
      */
     async deleteThread(threadId: string): Promise<void> {
       await enqueue(threadId, async () => {
@@ -1847,8 +1845,7 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
         // One writer per thread: two writers rotating the same file race.
         entry.raw = new RawFrameLog({
           filePath: threadRawPath(rootDir, threadId),
-          ...(homeDirs !== undefined ? { homeDirs } : {}),
-          now: () => clock.now().getTime()
+          ...(homeDirs !== undefined ? { homeDirs } : {})
         });
       }
       entry.raw.write(frame);
@@ -1948,9 +1945,6 @@ export function createThreadStore(options: ThreadStoreOptions): AgentThreadStore
 
     async readToolOutput(threadId: string, itemId: string): Promise<ThreadItemOutputResponse | null> {
       assertSafeThreadId(threadId);
-      // One whole read of the log — the route's answer when no window is asked
-      // for, kept on the path it had before windows: the item's newest write
-      // names the call, and every chunk of it is joined from the same events.
       return joinToolOutput((await readLog(threadId)).events, itemId);
     },
 
