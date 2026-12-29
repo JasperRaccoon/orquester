@@ -2122,7 +2122,9 @@
    "apps/daemon/src/agent-host/orchestration/runtime-seams.ts",
    "apps/daemon/src/agent-host/orchestration/turn-watchdog.ts"
   ],
-  "tests": []
+  "tests": [
+   "apps/daemon/src/agent-host/orchestration/turn-watchdog.test.ts"
+  ]
  },
  {
   "name": "orq-adapter-claude-3",
@@ -3359,7 +3361,6 @@
    "apps/daemon/src/agent-host/orchestration/resume-history.test.ts",
    "apps/daemon/src/agent-host/orchestration/retire.test.ts",
    "apps/daemon/src/agent-host/orchestration/session-binding.test.ts",
-   "apps/daemon/src/agent-host/orchestration/turn-watchdog.test.ts",
    "apps/daemon/src/agent-host/orchestration/v1-residual.test.ts",
    "apps/daemon/src/agent-host/server/http-server.test.ts",
    "apps/daemon/src/agent-host/server/mcp-apps-route.test.ts",
