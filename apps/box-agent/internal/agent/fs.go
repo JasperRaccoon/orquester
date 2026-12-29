@@ -92,10 +92,9 @@ func handleFsReaddir(_ context.Context, _ *Agent, _ *Link, raw json.RawMessage) 
 			item.Kind = kindOf(info.Mode())
 		case errors.Is(err, fs.ErrNotExist):
 			continue
-		case errors.Is(err, fs.ErrPermission):
-			item.Closed = true
 		default:
-			return nil, err
+			// One entry (a dead mount, a dir that may not be entered) never hides the others.
+			item.Closed = true
 		}
 		out = append(out, item)
 	}
