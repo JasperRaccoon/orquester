@@ -551,6 +551,7 @@ apps/daemon/src/agent-profile/infra/fs-write.ts	orq-agent-profile-infra-1	src/ag
 apps/daemon/src/agent-profile/infra/markdown-items.ts	orq-agent-profile-infra-1	src/agent_profile/infra/markdown_items.rs
 apps/daemon/src/agent-profile/infra/names.ts	orq-agent-profile-infra-1	src/agent_profile/infra/names.rs
 apps/daemon/src/agent-profile/infra/tree.ts	orq-agent-profile-infra-1	src/agent_profile/infra/tree.rs
+apps/daemon/src/agent-profile/request-fields.ts	orq-agent-profile-infra-1	src/agent_profile/request_fields.rs
 apps/daemon/src/agent-profile/testing.ts	orq-agent-profile-infra-1	src/agent_profile/testing.rs
 apps/daemon/src/agent-hooks.ts	orq-root-1	src/agent_hooks.rs
 apps/daemon/src/daemon-config.ts	orq-root-1	src/daemon_config.rs
@@ -659,6 +660,7 @@ apps/daemon/src/agent-chat/host-registry.ts	orq-agent-chat-2	src/agent_chat/host
 apps/daemon/src/agent-chat/profile-launch-route.ts	orq-agent-chat-2	src/agent_chat/profile_launch_route.rs
 apps/daemon/src/agent-chat/secret-requests.ts	orq-agent-chat-2	src/agent_chat/secret_requests.rs
 apps/daemon/src/agent-chat/supervisor.ts	orq-agent-chat-2	src/agent_chat/supervisor.rs
+apps/daemon/src/agent-chat/tool-approvals.testing.ts	orq-agent-chat-2	src/agent_chat/tool_approvals_testing.rs
 apps/daemon/src/agent-chat/tool-approvals.ts	orq-agent-chat-2	src/agent_chat/tool_approvals.rs
 apps/daemon/src/agent-chat/waits.ts	orq-agent-chat-2	src/agent_chat/waits.rs
 apps/daemon/src/agent-host/session-tools/credentials.ts	orq-agent-host-session-tools-1	src/agent_host/session_tools/credentials.rs

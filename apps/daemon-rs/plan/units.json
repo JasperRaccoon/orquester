@@ -855,6 +855,7 @@
    "apps/daemon/src/agent-profile/infra/markdown-items.ts",
    "apps/daemon/src/agent-profile/infra/names.ts",
    "apps/daemon/src/agent-profile/infra/tree.ts",
+   "apps/daemon/src/agent-profile/request-fields.ts",
    "apps/daemon/src/agent-profile/testing.ts"
   ],
   "tests": [
@@ -1153,6 +1154,7 @@
    "apps/daemon/src/agent-chat/profile-launch-route.ts",
    "apps/daemon/src/agent-chat/secret-requests.ts",
    "apps/daemon/src/agent-chat/supervisor.ts",
+   "apps/daemon/src/agent-chat/tool-approvals.testing.ts",
    "apps/daemon/src/agent-chat/tool-approvals.ts",
    "apps/daemon/src/agent-chat/waits.ts"
   ],
