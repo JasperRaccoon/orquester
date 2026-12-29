@@ -13,7 +13,7 @@
  */
 
 import { lstat, mkdir, open, realpath, unlink } from "node:fs/promises";
-import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { GPT_IMAGE_DEFAULT_PROJECT_FOLDER, type GptImageSaveTo } from "@orquester/api";
 
@@ -23,6 +23,8 @@ const SLUG_MAX_CHARS = 40;
 const SAVE_AS_MAX_LENGTH = 1024;
 /** `-v2` … `-v999`: past that the folder is not a place to keep adding to. */
 const MAX_VERSIONS = 999;
+/** The image extension a name ends in, or a lone last dot; what follows any other dot is part of the name (`release-2.0`). */
+const NAMED_EXTENSION = /(.)\.(?:avif|bmp|gif|heic|ico|jpe?g|png|svg|tiff?|webp)?$/i;
 
 /** An ASCII slug of the prompt, at most ~40 characters, cut at a word boundary; `image` when nothing is left. */
 export function promptSlug(prompt: string): string {
@@ -127,10 +129,8 @@ export async function saveIntoProject(input: {
   if (!within(realProject, realRoot)) throw NOT_ALLOWED("path is not allowed: this chat's project is outside the workspaces folder.");
   const folderTarget = input.target.endsWith("/");
   const relDir = folderTarget ? input.target.slice(0, -1) : input.target.split("/").slice(0, -1).join("/");
-  let base = folderTarget ? promptSlug(input.prompt) : input.target.split("/").at(-1)!;
   // The bytes decide the extension: `icon.jpg` for a PNG becomes `icon.png`.
-  const given = extname(base);
-  if (given) base = base.slice(0, -given.length) || promptSlug(input.prompt);
+  const base = folderTarget ? promptSlug(input.prompt) : input.target.split("/").at(-1)!.replace(NAMED_EXTENSION, "$1");
   const dir = await containedFolder(realProject, relDir);
   for (let version = 1; version <= MAX_VERSIONS; version += 1) {
     const name = version === 1 ? `${base}${input.ext}` : `${base}-v${version}${input.ext}`;

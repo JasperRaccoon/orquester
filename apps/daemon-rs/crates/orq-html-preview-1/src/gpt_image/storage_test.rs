@@ -102,6 +102,19 @@ async fn a_folder_target_is_named_from_the_prompt_and_the_images_own_extension_w
     assert!(re!(r"^[a-z0-9-]{1,40}\.png$").test(&long), "{long}");
 }
 
+/// save_as keeps what follows a dot that starts no image extension
+#[rt::test]
+async fn save_as_keeps_what_follows_a_dot_that_starts_no_image_extension() {
+    let w = workspace();
+    for (target, saved) in [
+        ("assets/release-2.0", "assets/release-2.0.png"),
+        ("assets/release-2.1", "assets/release-2.1.png"),
+        ("assets/photo.v2.JPEG", "assets/photo.v2.png"),
+    ] {
+        assert_eq!(w.save(target, "x", "x").await.unwrap().relative_path, saved);
+    }
+}
+
 /// no project, or a box chat: the image stays with the chat and the reason says why
 #[test]
 fn no_project_or_a_box_chat_keeps_the_image_with_the_chat_and_says_why() {

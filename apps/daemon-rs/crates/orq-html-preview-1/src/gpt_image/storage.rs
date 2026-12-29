@@ -12,7 +12,7 @@
 use super::errors::{GptImageError, GptImageErrorCode};
 use orq_api_5::api_pkg::{GPT_IMAGE_DEFAULT_PROJECT_FOLDER, GptImageSaveTo};
 use rt::fs::{self, MkdirOptions};
-use rt::path::{extname, is_absolute, join, relative, resolve};
+use rt::path::{is_absolute, join, relative, resolve};
 use rt::stream::Bytes;
 use rt::{Error, Result, re, str16};
 
@@ -173,15 +173,10 @@ pub async fn save_into_project(input: SaveIntoProjectInput) -> Result<SavedIntoP
     }
     let (rel_dir, name) = input.target.rsplit_once('/').unwrap_or(("", &input.target));
     let folder_target = input.target.ends_with('/');
-    let mut base = if folder_target { prompt_slug(&input.prompt) } else { name.to_owned() };
+    // The image extension a name ends in, or a lone last dot; what follows any other dot is part of the name (`release-2.0`).
+    let named_extension = re!(r"(.)\.(?:avif|bmp|gif|heic|ico|jpe?g|png|svg|tiff?|webp)?$", "i");
     // The bytes decide the extension: `icon.jpg` for a PNG becomes `icon.png`.
-    let given = extname(&base);
-    if !given.is_empty() {
-        base.truncate(base.len() - given.len());
-        if base.is_empty() {
-            base = prompt_slug(&input.prompt);
-        }
-    }
+    let base = if folder_target { prompt_slug(&input.prompt) } else { named_extension.replace(name, "$1") };
     let ext = &input.ext;
     let dir = contained_folder(&real_project, rel_dir).await?;
     for version in 1..=MAX_VERSIONS {

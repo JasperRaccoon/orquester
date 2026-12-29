@@ -76,6 +76,14 @@ test("a folder target is named from the prompt; the image's own extension wins",
   assert.ok(/^[a-z0-9-]{1,40}\.png$/.test(long.relativePath), long.relativePath);
 });
 
+test("save_as keeps what follows a dot that starts no image extension", async (t) => {
+  const { fsRoot, project } = await workspace(t);
+  const save = (target: string) => saveIntoProject({ fsRoot, projectPath: project, target, prompt: "x", bytes: Buffer.from("x"), ext: ".png" });
+  assert.equal((await save("assets/release-2.0")).relativePath, "assets/release-2.0.png");
+  assert.equal((await save("assets/release-2.1")).relativePath, "assets/release-2.1.png");
+  assert.equal((await save("assets/photo.v2.JPEG")).relativePath, "assets/photo.v2.png");
+});
+
 test("no project, or a box chat: the image stays with the chat and the reason says why", () => {
   const project = { kind: "project", folder: "assets/generated" } as const;
   assert.deepEqual(plannedSave({ setting: CHAT, projectPath: "/w/ws/app", inBox: false }), { kind: "chat" });
