@@ -487,7 +487,7 @@ impl CodexPeer {
                 Err(error) if error.is::<CodexRequestWithdrawn>() => {}
                 Err(error) => match error.downcast_ref::<CodexRequestRefusal>() {
                     Some(refusal) => peer.respond_error(&id, refusal.code, &refusal.message),
-                    None => peer.respond_error(&id, -32603, &describe_error(&error)),
+                    None => peer.respond_error(&id, -32603, error.message()),
                 },
             }
             peer.in_flight_server_requests.borrow_mut().remove(&key);
@@ -500,7 +500,7 @@ impl CodexPeer {
     fn handle_notification(&self, frame: &Value, record: &Map<String, Value>, method: &str) {
         if let Err(error) = self.handlers.on_notification(method, record.get("params")) {
             // A consumer that fails must not take the read loop down with it.
-            self.handlers.on_unknown_frame(frame, &format!("notification handler threw: {}", describe_error(&error)));
+            self.handlers.on_unknown_frame(frame, &format!("notification handler threw: {}", error.message()));
         }
     }
 
@@ -552,11 +552,6 @@ fn to_rpc_error_shape(value: &Value) -> CodexRpcErrorShape {
         message: message.unwrap_or_else(|| json::stringify(value)),
         data: value.get("data").cloned(),
     }
-}
-
-/// An error's message.
-pub fn describe_error(error: &Error) -> String {
-    error.message().to_string()
 }
 
 #[cfg(test)]

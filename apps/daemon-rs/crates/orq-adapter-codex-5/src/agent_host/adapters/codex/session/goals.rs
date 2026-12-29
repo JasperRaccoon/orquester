@@ -7,7 +7,7 @@ use orq_adapter_codex_3::agent_host::adapters::codex::goal::{
     CODEX_GOAL_COMMAND_MS, CODEX_GOAL_SETTLE_MS, GOAL_AT_BUDGET_SUMMARY, GOAL_BUDGET_REACHED_SUMMARY, NO_GOAL_SUMMARY, NO_GOAL_TO_EDIT_SUMMARY,
     agent_goal_from_codex, codex_goal_carry, codex_goal_status_summary,
 };
-use orq_adapter_codex_3::agent_host::adapters::codex::protocol::{CodexPeer, CodexRpcError, describe_error};
+use orq_adapter_codex_3::agent_host::adapters::codex::protocol::{CodexPeer, CodexRpcError};
 use orq_adapter_codex_4::agent_host::adapters::codex::normalise::{GoalUpdatedEventsOptions, goal_updated_events, presentable_error};
 use orq_agent_host_boxes_1::agent_host::adapter::{GoalCommandOptions, GoalCommandResult, HostGoalCommand};
 use orq_agent_host_support_2::agent_host::support::deadline::{
@@ -257,7 +257,7 @@ impl CodexSession {
                 self.normaliser.note_thread_settings(&selection.model, effort.as_deref());
             }
             Err(error) => {
-                let detail = json!({ "threadId": self.thread_id, "model": selection.model, "error": describe_error(&goal_command_error(error)) });
+                let detail = json!({ "threadId": self.thread_id, "model": selection.model, "error": goal_command_error(error).message() });
                 self.options.context.logger.warn("codex: could not apply the model picked with /goal", Some(detail.into()));
             }
         }
@@ -346,7 +346,7 @@ impl CodexSession {
             return;
         }
         // The new home has no goal, so the thread's is cleared, and the user is told why rather than watching it vanish.
-        self.warn("Could not carry this thread's goal over to the new account, so it was cleared.", Some(describe_error(&error).into()));
+        self.warn("Could not carry this thread's goal over to the new account, so it was cleared.", Some(error.message().into()));
         self.emit_goal(self.goals.carry_failed());
         self.release_goal_waiters(false);
     }

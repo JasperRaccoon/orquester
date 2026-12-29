@@ -6,7 +6,6 @@ use super::state::{object, parse_resume_cursor};
 use super::{CodexBoxLaunch, CodexSession};
 use indexmap::IndexSet;
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::SkillsListResponse;
-use orq_adapter_codex_3::agent_host::adapters::codex::protocol::describe_error;
 use orq_adapter_codex_4::agent_host::adapters::codex::normalise::RuntimeEventDraft;
 use orq_adapter_codex_4::agent_host::adapters::codex::session_tools::{
     CodexBridgedMcpServer, CodexSessionToolsLaunch, codex_box_mcp_overrides, codex_deny_config, codex_session_tools_config,
@@ -67,7 +66,7 @@ impl CodexSession {
 
     /// `logger.warn(message, { threadId, error })`.
     pub(super) fn log_warn(&self, message: &str, error: &Error) {
-        self.options.context.logger.warn(message, Some(json!({ "threadId": self.thread_id, "error": describe_error(error) }).into()));
+        self.options.context.logger.warn(message, Some(json!({ "threadId": self.thread_id, "error": error.message() }).into()));
     }
 
     /// boxes: `account/login/start` with `chatgptAuthTokens`: the broker's access token and the account's
@@ -169,7 +168,7 @@ impl CodexSession {
     pub(super) async fn resolve_profile_skills(&self, profile: &CodexProfileLaunch) -> Result<()> {
         let listed = self.request("skills/list", json!({ "cwds": [self.options.cwd] }), AGENT_HOST_DEADLINES.session_open_ms).await;
         let mut listed: SkillsListResponse = listed.and_then(profile_skill_list).map_err(|error| {
-            let detail = describe_error(&error);
+            let detail = error.message().to_owned();
             Error::new(format!(
                 "This chat's Agent Profile could not be applied: Codex did not list its skills ({detail}), so the agent was not started."
             ))
@@ -259,14 +258,14 @@ impl CodexSession {
                 "Could not resume this Codex conversation — a NEW, empty one was started instead. The old conversation may still be open in another tab.",
                 RuntimeErrorClass::ProviderError,
             );
-            payload.detail = Some(describe_error(&error).into());
+            payload.detail = Some(error.message().into());
             lost_conversation = Some(RuntimeEventDraft::new(RuntimeEventBody::RuntimeError(payload)));
         }
 
         let started = self.request_on(&peer, "thread/start", self.thread_params([]).into(), AGENT_HOST_DEADLINES.session_open_ms).await;
         let started = started.map_err(|error| {
             // Codex names the server whose settings it refused (`… in \`mcp_servers.<name>\``): say what Orquester sent it for, and what to look at.
-            let detail = describe_error(&error);
+            let detail = error.message().to_owned();
             if !detail.contains("mcp_servers.") {
                 return error;
             }

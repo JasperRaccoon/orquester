@@ -56,7 +56,7 @@ pub struct OpenIndexFileInput<'a> {
 /// siblings and starts over once; `None` when even that fails (the index then runs unavailable). Never fails.
 pub fn open_index_file(input: OpenIndexFileInput<'_>) -> Option<OpenedIndexFile> {
     let OpenIndexFileInput { file_path, driver, logger } = input;
-    let warn = |line: &str, error: &Error| logger.warn(line, Some(json!({ "filePath": file_path, "error": describe_error(error) }).into()));
+    let warn = |line: &str, error: &Error| logger.warn(line, Some(json!({ "filePath": file_path, "error": error.message() }).into()));
     if let Err(error) = fs::mkdir(&path::dirname(file_path), MkdirOptions { recursive: true, mode: 0o700 }) {
         warn("agent-host: thread index directory is unusable; running without an index", &error);
         return None;
@@ -170,11 +170,6 @@ fn create_schema(db: &SqliteDatabase) -> Result<()> {
 fn chmod_private(path: &str) {
     // Best effort off POSIX; the file was created 0600 anyway.
     let _ = fs::chmod(path, 0o600);
-}
-
-/// The text a log line gives an error.
-pub fn describe_error(error: &Error) -> String {
-    error.message().to_owned()
 }
 
 #[cfg(test)]

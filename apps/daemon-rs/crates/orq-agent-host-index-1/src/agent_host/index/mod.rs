@@ -27,7 +27,7 @@ pub use self::indexer::IndexCursor;
 use self::indexer::{ThreadIndexer, ThreadIndexerInput, create_thread_indexer};
 use self::queries::{ThreadIndexQueries, create_thread_index_queries};
 use self::sqlite::{
-    DEFAULT_SQLITE_DRIVER, DEFAULT_SQLITE_DRIVER_ERROR, OpenIndexFileInput, SqliteDatabase, describe_error, open_index_file, remove_index_files,
+    DEFAULT_SQLITE_DRIVER, DEFAULT_SQLITE_DRIVER_ERROR, OpenIndexFileInput, SqliteDatabase, open_index_file, remove_index_files,
 };
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_1::agent_host::services::{EventCursor, EventPosition, EventsFromResult};
@@ -364,12 +364,12 @@ pub fn create_thread_index(options: ThreadIndexOptions) -> Rc<dyn ThreadIndex> {
                 if attempt == 0 {
                     logger.warn(
                         "agent-host: thread index does not fit this build; deleting and rebuilding it",
-                        Some(json!({ "filePath": file_path, "error": describe_error(&error) }).into()),
+                        Some(json!({ "filePath": file_path, "error": error.message() }).into()),
                     );
                     if let Err(remove_error) = remove_index_files(&file_path) {
                         logger.warn(
                             "agent-host: thread index could not be deleted; running without it",
-                            Some(json!({ "error": describe_error(&remove_error) }).into()),
+                            Some(json!({ "error": remove_error.message() }).into()),
                         );
                         return create_unavailable_thread_index();
                     }
@@ -377,7 +377,7 @@ pub fn create_thread_index(options: ThreadIndexOptions) -> Rc<dyn ThreadIndex> {
                 }
                 logger.warn(
                     "agent-host: thread index could not prepare its statements; running without it",
-                    Some(json!({ "error": describe_error(&error) }).into()),
+                    Some(json!({ "error": error.message() }).into()),
                 );
                 return create_unavailable_thread_index();
             }
@@ -468,7 +468,7 @@ impl OpenIndex {
             rt::promise::tick().await;
             tail.await;
             if let Err(error) = task.await {
-                logger.warn("agent-host: thread index task failed", Some(json!({ "error": describe_error(&error) }).into()));
+                logger.warn("agent-host: thread index task failed", Some(json!({ "error": error.message() }).into()));
             }
         });
         lane.tail.replace(run.clone());
@@ -487,7 +487,7 @@ impl OpenIndex {
                 if self.failing.borrow_mut().insert(meta.thread_id.clone()) {
                     self.logger.warn(
                         "agent-host: thread index write failed",
-                        Some(json!({ "threadId": meta.thread_id, "error": describe_error(&error) }).into()),
+                        Some(json!({ "threadId": meta.thread_id, "error": error.message() }).into()),
                     );
                 }
             }
@@ -617,7 +617,7 @@ impl OpenIndex {
     }
 
     fn read_failed(&self, error: &Error) {
-        self.logger.warn("agent-host: thread index read failed", Some(json!({ "error": describe_error(error) }).into()));
+        self.logger.warn("agent-host: thread index read failed", Some(json!({ "error": error.message() }).into()));
     }
 
     fn catching_up(&self, thread_id: &str) -> bool {
@@ -726,7 +726,7 @@ impl ThreadIndex for OpenThreadIndex {
         if let Err(error) = this.indexer.reset_thread(thread_id) {
             this.logger.warn(
                 "agent-host: thread index could not delete a thread",
-                Some(json!({ "threadId": thread_id, "error": describe_error(&error) }).into()),
+                Some(json!({ "threadId": thread_id, "error": error.message() }).into()),
             );
         }
     }

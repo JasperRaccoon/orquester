@@ -5,7 +5,7 @@ use super::{CodexInterruptOptions, CodexSession};
 use async_trait::async_trait;
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::ClientNotificationMethod;
 use orq_adapter_codex_3::agent_host::adapters::codex::protocol::{
-    CodexPeer, CodexPeerHandlers, CodexPeerOptions, CodexServerRequest, CodexTransportClosedError, describe_error,
+    CodexPeer, CodexPeerHandlers, CodexPeerOptions, CodexServerRequest, CodexTransportClosedError,
 };
 use orq_adapter_codex_3::agent_host::adapters::codex::usage::CompleteTurnOptions;
 use orq_adapter_codex_4::agent_host::adapters::codex::normalise::RuntimeEventDraft;
@@ -71,7 +71,7 @@ impl CodexPeerHandlers for PeerHandlers {
     }
     fn on_malformed_line(&self, line: &str, error: &Error) {
         if let Some(session) = self.0.upgrade() {
-            session.warn(format!("codex: unparseable line ({})", describe_error(error)), Some(str16::slice(line, 0, 500).into()));
+            session.warn(format!("codex: unparseable line ({})", error.message()), Some(str16::slice(line, 0, 500).into()));
         }
     }
 }

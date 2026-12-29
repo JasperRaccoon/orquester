@@ -55,7 +55,7 @@ use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_adapter_codex_3::agent_host::adapters::codex::generated::protocol::v2::ThreadHistoryMode;
 use orq_adapter_codex_3::agent_host::adapters::codex::goal::{CodexGoalTracker, CodexGoalTrackerOptions};
-use orq_adapter_codex_3::agent_host::adapters::codex::protocol::{CodexPeer, describe_error};
+use orq_adapter_codex_3::agent_host::adapters::codex::protocol::CodexPeer;
 use orq_adapter_codex_3::agent_host::adapters::codex::usage::CodexUsageTracker;
 use orq_adapter_codex_4::agent_host::adapters::codex::image_generation::CodexImageOutcome;
 use orq_adapter_codex_4::agent_host::adapters::codex::normalise::{CodexNormaliser, CodexNormaliserOptions, RuntimeEventDraft};
@@ -283,7 +283,7 @@ impl CodexSession {
                 let logger = options.context.logger.clone();
                 let thread_id = options.thread_id.clone();
                 McpAppFrameHold::new(move |error| {
-                    logger.error("codex: a held frame failed", Some(json!({ "threadId": thread_id, "error": describe_error(&error) }).into()));
+                    logger.error("codex: a held frame failed", Some(json!({ "threadId": thread_id, "error": error.message() }).into()));
                 })
             };
             let usage = Rc::new(CodexUsageTracker::new());
