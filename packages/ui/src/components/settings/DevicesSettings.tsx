@@ -44,12 +44,13 @@ import {
 } from "@orquester/api";
 
 import { cn } from "../../lib/cn";
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { formatHourlyRate } from "../../lib/boxes/format";
 import { useBoxesEnabled, useNow, useOpenBoxesSettings } from "../../lib/boxes/hooks";
 import { loadBoxOffers, loadBoxProviders, useBoxProviders } from "../../lib/boxes/store";
 import { useDeviceHosts, useDevicesEnabled, useDevicesLoaded, useDevicesSettings, useDevicesState, useDeviceSetupJob } from "../../lib/devices/hooks";
 import { loadDevices, startDeviceSetup, updateDevicesSettings } from "../../lib/devices/store";
+import { isComposingKey } from "../../lib/ime";
 import { useSettingsMachines } from "../../lib/machines/hooks";
 import { updateMachine } from "../../lib/machines/store";
 import { useAppStore } from "../../store/app";
@@ -128,7 +129,7 @@ const NumberField: React.FC<{
       return;
     }
     setError(null);
-    if (parsed.value !== value) ctx.save(id, patch(parsed.value)).catch((err) => setError(boxesErrorText(err)));
+    if (parsed.value !== value) ctx.save(id, patch(parsed.value)).catch((err) => setError(errorText(err)));
   };
   const busy = ctx.saving === id;
   return (
@@ -150,6 +151,7 @@ const NumberField: React.FC<{
           }}
           onBlur={commit}
           onKeyDown={(event) => {
+            if (isComposingKey(event)) return;
             if (event.key === "Enter") commit();
             if (event.key === "Escape") {
               editing.current = false;
@@ -188,7 +190,7 @@ const TextField: React.FC<{
     const next = nullableText(text);
     setError(null);
     if (next === null && required) setText(value ?? "");
-    else if (next !== value) ctx.save(id, patch(next)).catch((err) => setError(boxesErrorText(err)));
+    else if (next !== value) ctx.save(id, patch(next)).catch((err) => setError(errorText(err)));
   };
   return (
     <div className="flex min-w-0 flex-col items-end gap-1">
@@ -202,7 +204,7 @@ const TextField: React.FC<{
         onChange={(event) => setText(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
-          if (event.key === "Enter") commit();
+          if (event.key === "Enter" && !isComposingKey(event)) commit();
         }}
       />
       {error && (
@@ -505,7 +507,7 @@ const AndroidSection: React.FC<{ settings: DevicesSettingsValue; host: DeviceHos
     setStarting(true);
     setError(null);
     void startDeviceSetup(api, "android", actions)
-      .catch((err) => setError(boxesErrorText(err)))
+      .catch((err) => setError(errorText(err)))
       .finally(() => setStarting(false));
   };
   const busy = starting || jobRunning;
@@ -680,7 +682,7 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
     setSettingUp(true);
     setError(null);
     void startDeviceSetup(api, "ios", [actionId], hostId)
-      .catch((err) => setError(boxesErrorText(err)))
+      .catch((err) => setError(errorText(err)))
       .finally(() => setSettingUp(false));
   };
 
@@ -708,7 +710,7 @@ const IosSection: React.FC<{ settings: DevicesSettingsValue; hosts: readonly Dev
     setError(null);
     void api
       .destroyDeviceHost(host.id)
-      .catch((err) => setError(boxesErrorText(err)))
+      .catch((err) => setError(errorText(err)))
       .finally(() => setDestroying(null));
   };
   const enabled = ios.enabled;
@@ -1107,7 +1109,7 @@ export const DevicesSettings: React.FC = () => {
   const [saving, setSaving] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    if (enabled && api && !loaded) void loadDevices(api).catch((err) => setError(boxesErrorText(err)));
+    if (enabled && api && !loaded) void loadDevices(api).catch((err) => setError(errorText(err)));
   }, [enabled, api, loaded]);
 
   const ctx = React.useMemo<SaveContext>(

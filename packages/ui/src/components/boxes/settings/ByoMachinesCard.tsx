@@ -3,9 +3,10 @@ import { Check, Laptop, Loader2, Plus, RefreshCw, SlidersHorizontal } from "luci
 import type { BoxKind, BoxSummary, ByoMachineKind, ByoPairingResponse } from "@orquester/api";
 
 import { useAppStore } from "../../../store/app";
-import { boxesErrorText } from "../../../lib/boxes/errors";
+import { errorText } from "../../../lib/error-text";
 import { useNow } from "../../../lib/boxes/hooks";
 import { addByoMachine, newByoPairing, removeByoMachine, useBoxes, useBoxesLoaded } from "../../../lib/boxes/store";
+import { isComposingKey } from "../../../lib/ime";
 import { ActivityPulse, Button, ConfirmDialog, Input, Modal, ModalCloseButton, Segmented } from "../../ui";
 import { EmptyState, FormField, Notice, RowsSkeleton, SettingsSection } from "../../settings/primitives";
 import { CopyBlock, StateBadge } from "./bits";
@@ -115,7 +116,7 @@ const MachineRow: React.FC<{
     try {
       await action();
     } catch (err) {
-      setError(boxesErrorText(err, fallback));
+      setError(errorText(err, fallback));
     } finally {
       setBusy(null);
     }
@@ -218,7 +219,7 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
     try {
       await action();
     } catch (err) {
-      setError(boxesErrorText(err, fallback));
+      setError(errorText(err, fallback));
     } finally {
       setBusy(null);
     }
@@ -260,7 +261,7 @@ const AddMachineDialog: React.FC<{ initial: ByoPairingResponse | null; onClose: 
                   aria-invalid={touched && problem ? true : undefined}
                   onChange={(e) => setName(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") create();
+                    if (e.key === "Enter" && !isComposingKey(e)) create();
                   }}
                 />
               </FormField>
