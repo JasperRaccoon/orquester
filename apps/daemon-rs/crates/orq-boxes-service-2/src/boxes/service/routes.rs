@@ -100,7 +100,7 @@ pub fn register_box_routes(app: &Fastify, service: Rc<BoxService>) {
     route!(app, service, get, box_routes::PROVIDERS, |service, _request, _reply| Ok(Payload::json(&service.settings.providers_response())));
 
     route!(app, service, get, box_routes::CONNECTION, |service, _request, _reply| {
-        Ok(Payload::json(&service.settings.load_connection_settings(Default::default()).await))
+        Ok(Payload::json(&service.settings.load_connection_settings().await))
     });
     route!(app, service, put, box_routes::CONNECTION, |service, request, reply| {
         let body = request.body_value().unwrap_or_default();

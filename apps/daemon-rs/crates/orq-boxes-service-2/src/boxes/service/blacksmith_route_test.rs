@@ -2,19 +2,20 @@
 //!
 //! macOS (Blacksmith) boxes are GitHub Actions runners outside the tailnet: they dial the public URL whenever one is known, the tailnet URL only with a
 //! federated identity; the control repo step re-runs when the connection changes.
-use super::testing::{TestService, TestServiceOptions, test_box_service};
+use super::testing::{FakeAccounts, TestService, TestServiceOptions, test_box_service};
 use super::{BlacksmithCheck, BlacksmithSetupDriver, BoxError, DeviceCacheWarmRequest, DeviceCacheWarmRun, DeviceCacheWarmStatus};
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{BlacksmithSetupStep, BlacksmithSetupStepId, BlacksmithSetupStepState, BoxConnectionMode, BoxErrorCode, BoxProviderId};
+use orq_api_5::api_pkg::{AccountSummary, BlacksmithSetupStep, BlacksmithSetupStepId, BlacksmithSetupStepState, BoxConnectionMode, BoxErrorCode, BoxProviderId, BoxReachable};
 use orq_boxes_1::boxes::contracts::ProviderCredentials;
 use orq_boxes_github_1::boxes::github::device_cache::BlacksmithOs;
 use orq_boxes_providers_2::boxes::providers::blacksmith::DeviceCacheWarmState;
 use orq_boxes_service_1::boxes::service::settings::{
-    BlacksmithAdapterSetup, BlacksmithControlRepo, BlacksmithTailnetJoin, BoxSettings, EnsureControlRepoOptions, MACOS_ROUTE_MESSAGE,
+    BlacksmithActionNeeded, BlacksmithAdapterSetup, BlacksmithControlRepo, BlacksmithTailnetJoin, BoxHostingAccounts, BoxSettings, CreateBoxRepoOptions, EnsureControlRepoOptions,
+    MACOS_ROUTE_MESSAGE, ResolvedBoxClone, StoredStep,
 };
 use orq_root_4::boxes::service::errors::BoxServiceErrorCode;
-use rt::Result;
+use rt::{Deferred, Error, Result};
 use rt::abort::AbortSignal;
 use rt::fetch::{FetchFn, FetchOverrideGuard, Response, ResponseInit, fetch_fn, override_fetch};
 use rt::testing::{TempDir, temp_dir};
@@ -29,6 +30,10 @@ type DriverCall = (String, Option<BlacksmithTailnetJoin>);
 struct FakeDriver {
     calls: RefCell<Vec<DriverCall>>,
     warms: RefCell<Vec<(ProviderCredentials, BlacksmithOs)>>,
+    /// The Blacksmith app is missing from this org.
+    without_app: Cell<Option<&'static str>>,
+    /// The next control repo run resolves the first and waits for the second.
+    gate: RefCell<Option<(Deferred<()>, Deferred<()>)>>,
 }
 #[async_trait(?Send)]
 impl BlacksmithSetupDriver for FakeDriver {
@@ -38,11 +43,19 @@ impl BlacksmithSetupDriver for FakeDriver {
     async fn check_org(&self, _token: &str, _org: &str, _signal: AbortSignal) -> Result<BlacksmithCheck> {
         Ok(Ok(None))
     }
-    async fn check_app(&self, _token: &str, _org: &str, _signal: AbortSignal) -> Result<BlacksmithCheck> {
+    async fn check_app(&self, _token: &str, org: &str, _signal: AbortSignal) -> Result<BlacksmithCheck> {
+        if self.without_app.get() == Some(org) {
+            return Ok(Err(BlacksmithActionNeeded { message: "Install the app.".into(), action_url: None }));
+        }
         Ok(Ok(None))
     }
     async fn ensure_control_repo(&self, _token: &str, org: &str, options: EnsureControlRepoOptions) -> Result<BlacksmithControlRepo> {
         self.calls.borrow_mut().push((options.daemon_url, options.tailscale));
+        let gate = self.gate.take();
+        if let Some((asked, release)) = gate {
+            asked.resolve(());
+            release.promise().await;
+        }
         Ok(BlacksmithControlRepo { repo: format!("{org}/orquester-macos-boxes"), workflow_file: "orquester-box.yml".into() })
     }
     fn adapter_credentials(&self, setup: &BlacksmithAdapterSetup) -> ProviderCredentials {
@@ -61,26 +74,50 @@ impl BlacksmithSetupDriver for FakeDriver {
     }
 }
 
+/// The fake accounts, whose list fails while `unreadable`.
+#[derive(Default)]
+struct Accounts {
+    unreadable: Cell<bool>,
+}
+#[async_trait(?Send)]
+impl BoxHostingAccounts for Accounts {
+    async fn list(&self) -> Result<Vec<AccountSummary>> {
+        if self.unreadable.get() { Err(Error::new("accounts.json is unreadable")) } else { FakeAccounts.list().await }
+    }
+    async fn token(&self, account_id: &str) -> Result<Option<String>> {
+        FakeAccounts.token(account_id).await
+    }
+    async fn resolve_clone(&self, account_id: &str, input: &str) -> Result<ResolvedBoxClone> {
+        FakeAccounts.resolve_clone(account_id, input).await
+    }
+    async fn create_repo(&self, account_id: &str, options: CreateBoxRepoOptions) -> Result<String> {
+        FakeAccounts.create_repo(account_id, options).await
+    }
+}
+
 struct Harness {
     test: TestService,
     driver: Rc<FakeDriver>,
+    accounts: Rc<Accounts>,
     _fetch: Option<FetchOverrideGuard>,
-    _root: TempDir,
+    root: TempDir,
 }
 impl Harness {
     async fn new(public_origin: Option<&'static str>, fetch: Option<FetchFn>) -> Self {
         let root = temp_dir("orq-box-blacksmith-route-");
         let driver = Rc::new(FakeDriver::default());
-        let blacksmith = driver.clone();
+        let accounts = Rc::new(Accounts::default());
+        let (blacksmith, hosting) = (driver.clone(), accounts.clone());
         let test = test_box_service(TestServiceOptions {
             overrides: Some(Box::new(move |deps| {
                 deps.public_origin = Rc::new(move || public_origin.map(str::to_owned));
                 deps.blacksmith = Some(blacksmith);
+                deps.accounts = hosting;
             })),
             ..TestServiceOptions::new(root.path())
         });
         test.service.start().await;
-        Self { test, driver, _fetch: fetch.map(override_fetch), _root: root }
+        Self { test, driver, accounts, _fetch: fetch.map(override_fetch), root }
     }
     fn settings(&self) -> &Rc<BoxSettings> {
         &self.test.service.settings
@@ -196,6 +233,83 @@ async fn a_route_error_is_re_checked_after_a_passing_check() {
     h.stop().await;
 }
 
+/// a check still running for the old org leaves its repo out of the new org's setup
+#[rt::test]
+async fn a_check_of_the_old_org_keeps_its_repo_to_itself() {
+    let h = Harness::new(Some("https://orq.example.test"), None).await;
+    let (asked, release) = (Deferred::new(), Deferred::new());
+    h.driver.gate.replace(Some((asked.clone(), release.clone())));
+    h.driver.without_app.set(Some("OrgB"));
+    let pick = |body: serde_json::Value| {
+        let settings = h.settings().clone();
+        rt::spawn(async move { settings.set_blacksmith(&body).await })
+    };
+    let first = pick(json!({ "gitAccountId": "acct", "org": "OrgA" }));
+    asked.promise().await;
+    let second = pick(json!({ "org": "OrgB" }));
+    release.resolve(());
+    first.await.unwrap();
+    second.await.unwrap();
+    let setup = h.settings().blacksmith_response();
+    assert_eq!((setup.org.as_deref(), setup.repo, h.repo_step().state), (Some("OrgB"), None, BlacksmithSetupStepState::Todo));
+    assert!(!h.settings().blacksmith_ready());
+    h.stop().await;
+}
+
+/// steps stored as running by a daemon that ended can be run again after the next start
+#[rt::test]
+async fn interrupted_steps_can_be_run_again() {
+    let h = Harness::new(Some("https://orq.example.test"), None).await;
+    for id in [BlacksmithSetupStepId::Repo, BlacksmithSetupStepId::Test] {
+        let running = StoredStep { state: BlacksmithSetupStepState::Running, message: Some("Working…".into()), action_url: None };
+        h.settings().set_blacksmith_step(id, running).await.unwrap();
+    }
+    h.stop().await;
+    let next = test_box_service(TestServiceOptions::new(h.root.path())).service;
+    next.start().await;
+    let failed: Vec<_> = next.settings.blacksmith_steps().into_iter().filter(|step| step.state == BlacksmithSetupStepState::Failed).map(|step| step.id).collect();
+    next.stop().await;
+    assert_eq!(failed, [BlacksmithSetupStepId::Repo, BlacksmithSetupStepId::Test]);
+}
+
+/// a re-check that cannot read the hosting accounts says so instead of staying running
+#[rt::test]
+async fn a_re_check_without_accounts_does_not_stay_running() {
+    let h = Harness::new(Some("https://orq.example.test"), None).await;
+    h.pick_account().await;
+    h.accounts.unreadable.set(true);
+    h.connection(json!({ "publicUrl": "https://orq.example.org" })).await;
+    h.settings().blacksmith_checks_settled().await;
+    let account = h.settings().blacksmith_steps().remove(0);
+    assert_eq!((account.state, account.message.as_deref()), (BlacksmithSetupStepState::Failed, Some("accounts.json is unreadable")));
+    assert_eq!(h.repo_step().state, BlacksmithSetupStepState::Todo);
+    h.stop().await;
+}
+
+/// a Check that ends after the route changed says nothing about the new one
+#[rt::test]
+async fn a_check_says_nothing_about_a_newer_route() {
+    let (asked, answer) = (Deferred::new(), Deferred::new());
+    let (reached, released) = (asked.clone(), answer.clone());
+    let fetch = fetch_fn(move |_, _| {
+        reached.resolve(());
+        let released = released.promise();
+        async move {
+            released.await;
+            Response::new("", ResponseInit { status: 401, ..Default::default() })
+        }
+    });
+    let h = Harness::new(Some("https://a.example.test"), Some(fetch)).await;
+    let settings = h.settings().clone();
+    let checked = rt::spawn(async move { settings.test_connection().await });
+    asked.promise().await;
+    h.connection(json!({ "publicUrl": "https://b.example.test" })).await;
+    answer.resolve(());
+    let shown = checked.await.unwrap();
+    assert_eq!((shown.public_url.as_deref(), shown.reachable, shown.reachable_message), (Some("https://b.example.test"), BoxReachable::Unknown, None));
+    h.stop().await;
+}
+
 /// nothing is re-run before an account is picked; the identity is validated
 #[rt::test]
 async fn nothing_is_re_run_before_an_account_is_picked() {
@@ -220,6 +334,23 @@ async fn nothing_is_re_run_before_an_account_is_picked() {
     h.stop().await;
 }
 
+/// of two test runs asked for at the same time, the second is refused
+#[rt::test]
+async fn of_two_test_runs_at_the_same_time_the_second_is_refused() {
+    let h = Harness::new(Some("https://orq.example.test"), None).await;
+    h.pick_account().await;
+    let service = &h.test.service;
+    let mut starts = rt::promise::all_settled([service.start_blacksmith_test(), service.start_blacksmith_test()]).await;
+    let (second, first) = (starts.pop().unwrap(), starts.pop().unwrap());
+    first.unwrap();
+    assert_eq!(second.err().expect("a refusal").message(), "A test run is already in progress.");
+    // Once it ended (here it fails: no provider can make the box), another may start.
+    service.settled().await;
+    service.start_blacksmith_test().await.unwrap();
+    service.settled().await;
+    h.stop().await;
+}
+
 /// device-cache runs go through the Blacksmith setup's credentials, with the current tailnet join
 #[rt::test]
 async fn device_cache_runs_use_the_setups_credentials() {
@@ -232,7 +363,6 @@ async fn device_cache_runs_use_the_setups_credentials() {
     h.pick_account().await;
     assert_eq!(h.repo_step().state, BlacksmithSetupStepState::Ok);
 
-    // TS also refuses `os: "windows"` (BOX_INVALID_REQUEST): `BlacksmithOs` cannot hold it.
     let run = service.dispatch_device_cache_warm(&linux).await.unwrap();
     assert_eq!((run.run_id.as_str(), run.html_url, run.runner.as_str()), ("9000000001", None, "blacksmith-8vcpu-ubuntu-2404"));
     let warms = h.driver.warms.borrow().clone();

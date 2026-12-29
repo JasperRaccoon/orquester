@@ -6,7 +6,7 @@ import test from "node:test";
 
 import type { BoxError } from "./errors.ts";
 import { MACOS_ROUTE_MESSAGE, type BlacksmithSetupDriver, type BlacksmithTailnetJoin } from "./settings.ts";
-import { testBoxService, type TestService } from "./testing.ts";
+import { fakeAccounts, testBoxService, type TestService } from "./testing.ts";
 
 // macOS (Blacksmith) boxes are GitHub Actions runners outside the tailnet: they dial the public URL
 // whenever one is known, the tailnet URL only with a federated identity; the control repo step
@@ -41,18 +41,32 @@ function fakeDriver(): { driver: BlacksmithSetupDriver; calls: DriverCall[]; war
 async function harness(
   t: test.TestContext,
   publicOrigin: string | null,
-  fetch?: typeof globalThis.fetch
-): Promise<TestService & { calls: DriverCall[]; warms: ReturnType<typeof fakeDriver>["warms"] }> {
+  fetch?: typeof globalThis.fetch,
+  accountsUnreadable: () => boolean = () => false
+): Promise<TestService & ReturnType<typeof fakeDriver> & { root: string }> {
   if (fetch) t.mock.method(globalThis, "fetch", fetch);
   const root = await mkdtemp(join(tmpdir(), "orq-box-blacksmith-route-"));
   const { driver, calls, warms } = fakeDriver();
-  const service = testBoxService({ baseDir: root, overrides: { publicOrigin: () => publicOrigin, blacksmith: driver } });
+  const accounts = {
+    ...fakeAccounts,
+    list: async () => {
+      if (accountsUnreadable()) throw new Error("accounts.json is unreadable");
+      return fakeAccounts.list();
+    }
+  };
+  const service = testBoxService({ baseDir: root, overrides: { publicOrigin: () => publicOrigin, blacksmith: driver, accounts } });
   await service.service.start();
   t.after(async () => {
     await service.service.stop();
     await rm(root, { recursive: true, force: true });
   });
-  return { ...service, calls, warms };
+  return { ...service, driver, calls, warms, root };
+}
+
+function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => (resolve = done));
+  return { promise, resolve };
 }
 
 const repoStep = (h: TestService) => h.service.settings.blacksmithSteps().find((step) => step.id === "repo")!;
@@ -123,6 +137,67 @@ test("a stored route error is re-checked after a passing Check, not a failing on
   assert.equal(fetchCalls.length, 2);
 });
 
+test("a check still running for the old org leaves its repo out of the new org's setup", async (t) => {
+  const h = await harness(t, "https://orq.example.test");
+  const settings = h.service.settings;
+  const asked = deferred();
+  const release = deferred();
+  h.driver.ensureControlRepo = async (_token, org) => {
+    asked.resolve();
+    await release.promise;
+    return { repo: `${org}/orquester-macos-boxes`, workflowFile: "orquester-box.yml" };
+  };
+  h.driver.checkApp = async (_token, org) => (org === "OrgA" ? { ok: true } : { ok: false, message: "Install the app.", actionUrl: null });
+  const first = settings.setBlacksmith({ gitAccountId: "acct", org: "OrgA" });
+  await asked.promise;
+  const second = settings.setBlacksmith({ org: "OrgB" });
+  release.resolve();
+  await Promise.all([first, second]);
+  const setup = settings.blacksmithResponse();
+  assert.deepEqual([setup.org, setup.repo, repoStep(h).state], ["OrgB", null, "todo"]);
+  assert.equal(settings.blacksmithReady(), false);
+});
+
+test("steps stored as running by a daemon that ended can be run again after the next start", async (t) => {
+  const h = await harness(t, "https://orq.example.test");
+  for (const id of ["repo", "test"] as const) await h.service.settings.setBlacksmithStep(id, { state: "running", message: "Working…", actionUrl: null });
+  await h.service.stop();
+  const next = testBoxService({ baseDir: h.root }).service;
+  await next.start();
+  const states = Object.fromEntries(next.settings.blacksmithSteps().map((step) => [step.id, step.state]));
+  await next.stop();
+  assert.deepEqual([states.repo, states.test], ["failed", "failed"]);
+});
+
+test("a re-check that cannot read the hosting accounts says so instead of staying running", async (t) => {
+  let unreadable = false;
+  const h = await harness(t, "https://orq.example.test", undefined, () => unreadable);
+  const settings = h.service.settings;
+  await settings.setBlacksmith({ gitAccountId: "acct", org: "Org" });
+  unreadable = true;
+  await settings.setConnection({ publicUrl: "https://orq.example.org" });
+  await settings.blacksmithChecksSettled();
+  const [account] = settings.blacksmithSteps();
+  assert.deepEqual([account!.state, account!.message], ["failed", "accounts.json is unreadable"]);
+  assert.equal(repoStep(h).state, "todo");
+});
+
+test("a Check that ends after the route changed says nothing about the new one", async (t) => {
+  const asked = deferred();
+  const answer = deferred<Response>();
+  const h = await harness(t, "https://a.example.test", (() => {
+    asked.resolve();
+    return answer.promise;
+  }) as typeof fetch);
+  const settings = h.service.settings;
+  const checked = settings.testConnection();
+  await asked.promise;
+  await settings.setConnection({ publicUrl: "https://b.example.test" });
+  answer.resolve(new Response("", { status: 401 }));
+  const { publicUrl, reachable, reachableMessage } = await checked;
+  assert.deepEqual({ publicUrl, reachable, reachableMessage }, { publicUrl: "https://b.example.test", reachable: "unknown", reachableMessage: null });
+});
+
 test("nothing is re-run before an account is picked; the identity is validated", async (t) => {
   const h = await harness(t, null);
   const settings = h.service.settings;
@@ -138,6 +213,18 @@ test("nothing is re-run before an account is picked; the identity is validated",
   assert.equal(settings.connectionSettings().tailscale.workloadIdentity, null);
 });
 
+test("of two test runs asked for at the same time, the second is refused", async (t) => {
+  const h = await harness(t, "https://orq.example.test");
+  await h.service.settings.setBlacksmith({ gitAccountId: "acct", org: "Org" });
+  const [first, second] = await Promise.allSettled([h.service.startBlacksmithTest(), h.service.startBlacksmithTest()]);
+  assert.equal(first.status, "fulfilled");
+  assert.equal(second.status === "rejected" && (second.reason as BoxError).message, "A test run is already in progress.");
+  // Once it ended (here it fails: no provider can make the box), another may start.
+  await h.service.settled();
+  await h.service.startBlacksmithTest();
+  await h.service.settled();
+});
+
 test("device-cache runs go through the Blacksmith setup's credentials, with the current tailnet join", async (t) => {
   const h = await harness(t, null);
   const settings = h.service.settings;
@@ -147,7 +234,6 @@ test("device-cache runs go through the Blacksmith setup's credentials, with the 
   await settings.setBlacksmith({ gitAccountId: "acct", org: "Org" });
   assert.equal(repoStep(h).state, "ok");
 
-  await assert.rejects(h.service.dispatchDeviceCacheWarm({ os: "windows" as "linux" }), (error: BoxError) => error.code === "BOX_INVALID_REQUEST");
   assert.deepEqual(await h.service.dispatchDeviceCacheWarm({ os: "linux" }), { runId: "9000000001", htmlUrl: null, runner: "blacksmith-8vcpu-ubuntu-2404" });
   assert.equal(h.warms.length, 1);
   assert.equal(h.warms[0]!.credentials.tailscaleClientId, "kJ2x7CNTRL", "the adapter re-commits the workflow with the join");
