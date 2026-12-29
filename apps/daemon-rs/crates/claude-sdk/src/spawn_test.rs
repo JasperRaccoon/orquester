@@ -33,8 +33,7 @@ async fn run(dir: &Path, case: &Value) -> Value {
     let options = Options {
         abort_controller: Some(controller.clone()),
         path_to_claude_code_executable: text("path").map(place),
-        env: Some([("PATH", "/usr/bin:/bin"), ("SCRIPT", text("script").unwrap_or_default())].map(|(k, v)| (k.into(), v.into())).into_iter().collect()),
-        executable: text("executable").map(String::from),
+        env: Some([("PATH", text("searchPath").unwrap_or("/usr/bin:/bin")), ("SCRIPT", text("script").unwrap_or_default())].map(|(k, v)| (k.into(), v.into())).into_iter().collect()),
         cwd: text("cwd").map(place),
         stderr: Some(Rc::new(move |text| heard.borrow_mut().push_str(text))),
         ..Options::default()
