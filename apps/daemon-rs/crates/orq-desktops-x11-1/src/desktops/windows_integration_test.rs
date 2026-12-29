@@ -7,18 +7,14 @@ use super::*;
 use crate::desktops::x11::connection::X11SetupError;
 use crate::desktops::x11::protocol::XAuthData;
 use crate::desktops::x11::xauth::{MIT_MAGIC_COOKIE, XauthEntry, encode_xauth_entry};
+use orq_root_2::archive::on_path;
 use rt::events::Subscription;
-use rt::fs::{MkdirOptions, WriteFileOptions, constants, sync};
+use rt::fs::{MkdirOptions, WriteFileOptions, sync};
 use rt::process::{ChildProcess, SIGKILL, SIGTERM, SpawnOptions, Stdio, spawn};
 use rt::testing::{TempDir, temp_dir};
-use rt::{Deferred, Env, path};
+use rt::{Deferred, Env};
 
 const WAIT_MS: i64 = 15_000;
-
-fn on_path(name: &str) -> bool {
-    let dirs = rt::env::get("PATH").unwrap_or_default();
-    dirs.split(path::DELIMITER).any(|dir| sync::access(&path::join(&[dir, name]), constants::X_OK).is_ok())
-}
 
 /// The value `ready()` returns once there is one, re-checked whenever `subscribe` calls back.
 async fn wait_until<T: Clone + 'static>(subscribe: impl FnOnce(Rc<dyn Fn()>) -> Vec<Subscription>, ready: impl Fn() -> Option<T> + 'static, label: &str) -> T {

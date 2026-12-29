@@ -9,19 +9,15 @@ use orq_desktops_x11_1::desktops::automation::pixels::pixels_to_rgb;
 use orq_desktops_x11_1::desktops::x11::connection::{X11ConnectOptions, x11_socket_path};
 use orq_desktops_x11_1::desktops::x11::protocol::{CURRENT_TIME, InputEvent, InputEventType, XAuthData};
 use orq_desktops_x11_1::desktops::x11::xauth::{MIT_MAGIC_COOKIE, XauthEntry, encode_xauth_entry};
-use rt::fs::{WriteFileOptions, constants, sync};
+use orq_root_2::archive::on_path;
+use rt::fs::{WriteFileOptions, sync};
 use rt::process::{ChildProcess, SIGKILL, SIGTERM, Signal, SpawnOptions, Stdio, spawn};
 use rt::testing::{TempDir, temp_dir};
-use rt::{Env, path};
+use rt::Env;
 
 const WAIT_MS: i64 = 15_000;
 const WIDTH: i64 = 1024;
 const HEIGHT: i64 = 768;
-
-fn on_path(name: &str) -> bool {
-    let dirs = rt::env::get("PATH").unwrap_or_default();
-    dirs.split(path::DELIMITER).any(|dir| sync::access(&path::join(&[dir, name]), constants::X_OK).is_ok())
-}
 
 /// The first event on `conn`, from now on, that `pick` maps to a value.
 fn next_event<T: Clone + 'static>(conn: &X11Connection, pick: impl Fn(&XEvent) -> Option<T> + 'static, label: &'static str) -> impl Future<Output = T> {
