@@ -85,7 +85,7 @@ impl CodexPeerHandlers for SeedHandlers {
         Ok(())
     }
     fn on_unknown_frame(&self, _frame: &Value, _reason: &str) {}
-    fn on_malformed_line(&self, _line: &str, _error: &Error) {}
+    fn on_malformed_line(&self, _line: &str) {}
 }
 
 /// Spawns the app-server, completes the handshake under the deadline, and stops it.

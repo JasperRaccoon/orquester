@@ -1,5 +1,5 @@
-//! What the TS suite does not hold, on a child whose streams are in memory; the session's lifecycle tests (`session.test.ts` and the others that
-//! drive the scripted mock) are in `orq-adapter-codex-7`.
+//! The session on a child whose streams are in memory, mostly what the TS suite does not hold; the lifecycle tests that drive the scripted mock
+//! (`session.test.ts` and others) are in `orq-adapter-codex-7`.
 use super::*;
 use orq_agent_host_boxes_1::agent_host::adapter::IdGen;
 use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
@@ -256,6 +256,28 @@ async fn proposed_amendment_goes_back_as_it_came() {
     }
     world.session.stop().await;
     assert!(matches!(world.events.borrow().last(), Some(RuntimeEventBody::SessionExited(_))));
+}
+
+/// a cut line and an answer nobody waits for are warned about without the secrets they hold
+#[rt::test]
+async fn unread_lines_are_warned_about_without_their_secrets() {
+    let server = Server::new(|method, _| Some(usual(method)));
+    let world = world(&server, |_| {});
+    world.session.start().await.unwrap();
+    world.events.borrow_mut().clear();
+    let answer = |key: &str| json!({ "id": 99, "result": { "config": { "mcp_servers": { "docs": { "command": "docs", "env": { "API_KEY": key } } } } } });
+    server.deliver(answer("a-secret"));
+    server.stdout.write("{\"env\":{\"API_KEY\":\"a-secr\n");
+    rt::promise::after_microtasks(20).await;
+    let warnings: Vec<_> = world.events.borrow().iter().filter_map(|event| match event {
+        RuntimeEventBody::RuntimeWarning(warning) => Some((warning.message.clone(), warning.detail.clone().unwrap())),
+        _ => None,
+    }).collect();
+    assert_eq!(warnings, [
+        ("codex: response for unknown request id 99".to_owned(), answer("[redacted]")),
+        ("codex: unparseable line".to_owned(), json!("<string len=25>")),
+    ]);
+    world.session.stop().await;
 }
 
 /// The host's definition of a box's MCP server is used even when it has a field JSON cannot hold.

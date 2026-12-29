@@ -14,6 +14,7 @@ use orq_agent_host_boxes_1::agent_host::boxes::BoxSpawnInput;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{
     ChildExitReason, ProviderChild, SpawnProviderChildOptions, describe_exit, exit_outcome, spawn_provider_child,
 };
+use orq_agent_host_support_1::agent_host::store::raw_log::scrub_frame;
 use orq_agent_host_support_1::agent_host::support::stderr::{ClassifiedStderrLine, StderrLineClass};
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
 use orq_agent_host_support_2::agent_host::support::provider_leftovers::{ProviderLeftovers, ProviderLeftoversOptions};
@@ -66,12 +67,13 @@ impl CodexPeerHandlers for PeerHandlers {
     fn on_unknown_frame(&self, frame: &Value, reason: &str) {
         // Surfaced, NEVER dropped by a catch-all. A warning never ends an active turn.
         if let Some(session) = self.0.upgrade() {
-            session.warn(format!("codex: {reason}"), Some(frame.clone()));
+            session.warn(format!("codex: {reason}"), Some(scrub_frame(frame, &session.home_dirs)));
         }
     }
-    fn on_malformed_line(&self, line: &str, error: &Error) {
+    fn on_malformed_line(&self, line: &str) {
         if let Some(session) = self.0.upgrade() {
-            session.warn(format!("codex: unparseable line ({})", error.message()), Some(line[..str16::byte_index(line, 500)].into()));
+            // Never its text: a cut frame can hold a secret under any name, such as a value of an MCP server's env.
+            session.warn("codex: unparseable line", Some(format!("<string len={}>", str16::len(line)).into()));
         }
     }
 }

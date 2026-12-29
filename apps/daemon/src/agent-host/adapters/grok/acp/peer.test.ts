@@ -84,9 +84,11 @@ test("a notification carries NO id and no extra keys", () => {
 
 test("a malformed line is surfaced and the stream keeps going", () => {
   const h = harness();
-  h.peer.handleLine("{not json");
-  assert.equal(h.warnings.length, 1);
-  assert.match(h.warnings[0].message, /unparsable/);
+  h.peer.handleLine('{"env":[{"name":"API_KEY","value":"cut');
+  // Its length only: a cut frame can hold a secret no pattern finds.
+  assert.deepEqual(h.warnings, [
+    { message: "acp: unparsable frame", detail: { error: "frame is not valid JSON", line: "<string len=38>" } }
+  ]);
   // The next line still parses: a bad frame must not tear down the session.
   let seen = false;
   h.peer.onNotification("session/update", () => {

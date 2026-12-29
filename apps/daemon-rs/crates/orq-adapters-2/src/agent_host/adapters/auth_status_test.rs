@@ -44,7 +44,7 @@ impl CodexPeerHandlers for NoHandlers {
     fn on_unknown_frame(&self, frame: &Value, reason: &str) {
         panic!("{reason}: {frame}");
     }
-    fn on_malformed_line(&self, line: &str, _error: &Error) {
+    fn on_malformed_line(&self, line: &str) {
         panic!("malformed: {line}");
     }
 }

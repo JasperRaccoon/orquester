@@ -188,14 +188,16 @@ impl AcpPeer {
         if trimmed.is_empty() {
             return;
         }
-        let parsed = json::parse(trimmed).and_then(|parsed| {
-            if parsed.is_object() { Ok(parsed) } else { Err(Error::new("frame is not a JSON-RPC object")) }
-        });
+        let parsed = match json::parse(trimmed) {
+            Ok(value) if value.is_object() => Ok(value),
+            Ok(_) => Err("frame is not a JSON-RPC object"),
+            Err(_) => Err("frame is not valid JSON"),
+        };
         let value = match parsed {
             Ok(value) => value,
-            Err(error) => {
-                let line = str16::excerpt(trimmed, 512);
-                self.warn("acp: unparsable frame", Some(&json!({ "error": error.message(), "line": line })));
+            Err(problem) => {
+                // Never its text: a cut frame can hold a secret under any name, such as a value of an MCP server's env.
+                self.warn("acp: unparsable frame", Some(&json!({ "error": problem, "line": string_length(trimmed) })));
                 return;
             }
         };
@@ -403,11 +405,15 @@ fn to_error_payload(value: &Value) -> AcpErrorPayload {
 /// contents into the host log.
 fn summarise_payload(params: Option<&Value>) -> Option<Value> {
     Some(match params? {
-        Value::String(text) => format!("<string len={}>", str16::len(text)).into(),
+        Value::String(text) => string_length(text).into(),
         Value::Array(list) => format!("<array len={}>", list.len()).into(),
         Value::Object(record) => record.iter().map(|(key, value)| (key.clone(), describe_value(value))).collect(),
         scalar => scalar.clone(),
     })
+}
+
+fn string_length(text: &str) -> String {
+    format!("<string len={}>", str16::len(text))
 }
 
 fn describe_value(value: &Value) -> String {

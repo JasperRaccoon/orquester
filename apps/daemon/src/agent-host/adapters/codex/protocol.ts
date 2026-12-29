@@ -199,7 +199,7 @@ interface CodexPeerHandlers {
    */
   onUnknownFrame(frame: unknown, reason: string): void;
   /** A line that did not parse as JSON. */
-  onMalformedLine(line: string, error: unknown): void;
+  onMalformedLine(line: string): void;
 }
 
 interface CodexPeerOptions {
@@ -348,8 +348,8 @@ export class CodexPeer {
     let frame: unknown;
     try {
       frame = parseNdjsonLine(line);
-    } catch (error) {
-      this.options.handlers.onMalformedLine(line, error);
+    } catch {
+      this.options.handlers.onMalformedLine(line);
       return;
     }
     if (frame === undefined) {

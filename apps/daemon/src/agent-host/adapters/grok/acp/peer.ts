@@ -39,7 +39,8 @@
  *    in-flight `session/prompt` getting no response and no error at all.
  */
 
-import { excerpt } from "../../../../error-text.ts";
+import { isRecord } from "@orquester/config/json";
+
 import { AGENT_HOST_DEADLINES } from "../../../support/deadline.ts";
 import {
   ACP_ERROR_CODES,
@@ -221,18 +222,16 @@ export class AcpPeer {
     if (trimmed.length === 0) {
       return;
     }
-    let frame: JsonRpcFrame;
+    let frame: unknown;
+    let problem = "frame is not a JSON-RPC object";
     try {
-      const parsed: unknown = JSON.parse(trimmed);
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("frame is not a JSON-RPC object");
-      }
-      frame = parsed as JsonRpcFrame;
-    } catch (error) {
-      this.warn("acp: unparsable frame", {
-        error: error instanceof Error ? error.message : String(error),
-        line: excerpt(trimmed, 512)
-      });
+      frame = JSON.parse(trimmed);
+    } catch {
+      problem = "frame is not valid JSON";
+    }
+    if (!isRecord(frame)) {
+      // Never its text: a cut frame can hold a secret under any name, such as a value of an MCP server's env.
+      this.warn("acp: unparsable frame", { error: problem, line: summarisePayload(trimmed) });
       return;
     }
 

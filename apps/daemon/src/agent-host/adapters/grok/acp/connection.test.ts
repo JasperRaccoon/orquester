@@ -116,3 +116,23 @@ test("a default that IS the sign-in is refused, not obeyed", async () => {
 test("no advertised methods at all means no authenticate", async () => {
   assert.equal(await sentAuthMethod(initialize({})), null);
 });
+
+test("a warning's detail is redacted like a raw frame", async () => {
+  const frame = { jsonrpc: "2.0", params: { env: [{ name: "API_KEY", value: "a-secret" }], path: "/home/me/repo" } };
+  let warned!: (detail: unknown) => void;
+  const detail = new Promise<unknown>((resolve) => { warned = resolve; });
+  const connection = AcpConnection.spawn({
+    command: process.execPath,
+    args: ["--eval", "console.log(process.env.FRAME); process.stdin.resume();"],
+    env: { FRAME: JSON.stringify(frame) },
+    cwd: process.cwd(),
+    clientInfo: { name: "redaction", version: "1" },
+    homeDirs: ["/home/me"],
+    onWarning: (_message, value) => warned(value)
+  });
+  try {
+    assert.deepEqual(await detail, { jsonrpc: "2.0", params: { env: [{ name: "API_KEY", value: "<redacted>" }], path: "~/repo" } });
+  } finally {
+    await connection.stop();
+  }
+});

@@ -54,6 +54,7 @@ pub struct AcpConnectionOptions {
     pub on_raw_frame: Option<Rc<dyn Fn(AcpFrameDirection, &Value)>>,
     /// One classified stderr line; the `drop` ones are not reported.
     pub on_stderr_line: Option<Rc<dyn Fn(&ClassifiedStderrLine)>>,
+    /// The detail is ALREADY REDACTED, as a raw frame is.
     pub on_warning: Option<Rc<dyn Fn(&str, Option<&Value>)>>,
     /// The child is gone: how it ended, and the redacted stderr tail. Called exactly once, AFTER every parked request has been failed, so a
     /// handler can settle the turn knowing nothing is still waiting.
@@ -125,12 +126,18 @@ impl AcpConnection {
         // `NdjsonWriter` exists for exactly this: a wedged agent that stops reading stdin would otherwise buffer every outbound frame, prompt
         // bodies and permission replies included, with no ceiling.
         let writer = NdjsonWriter::new(Rc::new(child.stdin.clone()));
-        let home_dirs = options.home_dirs;
+        let home_dirs: Rc<[String]> = options.home_dirs.into();
+        let warned_home_dirs = home_dirs.clone();
         let peer = AcpPeer::new(AcpPeerOptions {
             on_frame: options.on_raw_frame.map(|on_raw_frame| -> Rc<dyn Fn(AcpFrameDirection, &Value)> {
                 Rc::new(move |direction, frame| on_raw_frame(direction, &redact_acp_frame(frame, RedactAcpOptions { home_dirs: &home_dirs })))
             }),
-            on_warning: options.on_warning,
+            on_warning: options.on_warning.map(|on_warning| -> Rc<dyn Fn(&str, Option<&Value>)> {
+                Rc::new(move |message, detail| {
+                    let detail = detail.map(|detail| redact_acp_frame(detail, RedactAcpOptions { home_dirs: &warned_home_dirs }));
+                    on_warning(message, detail.as_ref());
+                })
+            }),
             agent_own_reply_ids: options.agent_own_reply_ids,
             ..AcpPeerOptions::new(move |line| {
                 writer.write_line(line);

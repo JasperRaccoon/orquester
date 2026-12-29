@@ -103,9 +103,12 @@ fn a_notification_carries_no_id_and_no_extra_keys() {
 #[test]
 fn a_malformed_line_is_surfaced_and_the_stream_keeps_going() {
     let h = Harness::new();
-    h.peer.handle_line("{not json");
+    h.peer.handle_line(r#"{"env":[{"name":"API_KEY","value":"cut"#);
     assert_eq!(h.warnings.borrow().len(), 1);
-    assert!(h.first_warning().contains("unparsable"));
+    assert_eq!(h.first_warning(), "acp: unparsable frame");
+    // Its length only: a cut frame can hold a secret no pattern finds.
+    let detail = json!({ "error": "frame is not valid JSON", "line": "<string len=38>" });
+    assert_eq!(h.warnings.borrow()[0].detail, Some(detail));
     // The next line still parses: a bad frame must not tear down the session.
     let seen = Rc::new(Cell::new(false));
     let flag = seen.clone();

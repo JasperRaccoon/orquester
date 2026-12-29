@@ -51,6 +51,7 @@ interface AcpConnectionOptions {
   /** One untranslated, ALREADY REDACTED frame, tagged with its direction. */
   onRawFrame?(direction: AcpFrameDirection, frame: unknown): void;
   onStderrLine?(line: ClassifiedStderrLine): void;
+  /** `detail` is ALREADY REDACTED, as a raw frame is. */
   onWarning?(message: string, detail?: unknown): void;
   /**
    * The child is gone. Called exactly once, AFTER every parked request has
@@ -106,7 +107,7 @@ export class AcpConnection {
         }
         options.onRawFrame(direction, redactAcpFrame(frame, { homeDirs: options.homeDirs }));
       },
-      onWarning: options.onWarning,
+      onWarning: (message, detail) => options.onWarning?.(message, redactAcpFrame(detail, { homeDirs: options.homeDirs })),
       ...(options.agentOwnReplyIds === undefined ? {} : { agentOwnReplyIds: options.agentOwnReplyIds })
     });
 

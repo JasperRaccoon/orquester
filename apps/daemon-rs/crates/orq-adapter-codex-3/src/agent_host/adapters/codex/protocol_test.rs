@@ -37,7 +37,7 @@ impl CodexPeerHandlers for Seen {
     fn on_unknown_frame(&self, _frame: &Value, reason: &str) {
         self.unknown.borrow_mut().push(reason.to_owned());
     }
-    fn on_malformed_line(&self, line: &str, _error: &Error) {
+    fn on_malformed_line(&self, line: &str) {
         self.malformed.borrow_mut().push(line.to_owned());
     }
 }

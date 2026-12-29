@@ -219,7 +219,7 @@ pub trait CodexPeerHandlers {
     /// by a catch-all.
     fn on_unknown_frame(&self, frame: &Value, reason: &str);
     /// A line that did not parse as JSON.
-    fn on_malformed_line(&self, line: &str, error: &Error);
+    fn on_malformed_line(&self, line: &str);
 }
 
 /// Which way a frame went, for [`CodexPeerOptions::on_frame`].
@@ -410,7 +410,7 @@ impl CodexPeer {
         let frame = match parse_ndjson_line(line) {
             Ok(Some(frame)) => frame,
             Ok(None) => return,
-            Err(error) => return self.handlers.on_malformed_line(line, &error),
+            Err(_) => return self.handlers.on_malformed_line(line),
         };
         self.log_frame(CodexFrameDirection::Recv, &frame);
         let Some(record) = frame.as_object() else {

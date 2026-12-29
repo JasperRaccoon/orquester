@@ -208,6 +208,8 @@ pub struct CodexSession {
     /// The excerpt must be redacted before it leaves the host: home paths collapsed to `~` as well as token masking. The redaction
     /// only collapses the dirs it is handed, so the account home and the daemon HOME are both passed, or every Codex warning leaks
     /// `/var/lib/orquester/daemon/agent-accounts/codex/<accountId>/home/...` (which also discloses the account id) into `events.ndjson`.
+    /// The account home and the daemon HOME, collapsed to `~` in what leaves the host.
+    home_dirs: Vec<String>,
     stderr: StderrCapture,
     pending_approvals: RefCell<IndexMap<String, ParkedRequest<ApprovalDecision>>>,
     pending_user_inputs: RefCell<IndexMap<String, ParkedRequest<Map<String, Value>>>>,
@@ -308,10 +310,9 @@ impl CodexSession {
                 },
                 goals: Some(goals.clone()),
             }));
-            let stderr = StderrCapture::new(ClassifyOptions {
-                home_dirs: [options.codex_home.as_ref(), options.env.get("HOME")].into_iter().flatten().filter(|dir| !dir.is_empty()).cloned().collect(),
-                ..Default::default()
-            });
+            let home_dirs: Vec<String> =
+                [options.codex_home.as_ref(), options.env.get("HOME")].into_iter().flatten().filter(|dir| !dir.is_empty()).cloned().collect();
+            let stderr = StderrCapture::new(ClassifyOptions { home_dirs: home_dirs.clone(), ..Default::default() });
             Self {
                 thread_id: options.thread_id.clone(),
                 me: me.clone(),
@@ -324,6 +325,7 @@ impl CodexSession {
                 box_mcp_overrides: RefCell::default(),
                 profile_skills_config: RefCell::default(),
                 profile_skills: RefCell::default(),
+                home_dirs,
                 stderr,
                 pending_approvals: RefCell::default(),
                 pending_user_inputs: RefCell::default(),

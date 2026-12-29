@@ -67,7 +67,7 @@ import type {
   ThreadSnapshot,
   UserInputQuestion
 } from "@orquester/api/agent-chat";
-import { SESSION_TOOLS_SERVER_NAME, headChars, isSessionToolsServerName } from "@orquester/api/agent-chat";
+import { SESSION_TOOLS_SERVER_NAME, isSessionToolsServerName } from "@orquester/api/agent-chat";
 
 import { asRecord, isRecord } from "@orquester/config/json";
 
@@ -96,6 +96,7 @@ import {
   type ProviderChild
 } from "../../support/spawn.ts";
 import { ProviderLeftovers } from "../../support/provider-leftovers.ts";
+import { scrubFrame } from "../../store/raw-log.ts";
 import { StderrCapture } from "../../support/stderr.ts";
 import { appendAttachmentPathLines, planAttachments, type AttachmentPathLine } from "../attachment-lines.ts";
 import { childItemId, notificationThreadId } from "./child-routing.ts";
@@ -412,13 +413,12 @@ export class CodexSession {
   /** A profile thread's skills as its last start listed them, minus the switched-off ones. */
   private profileSkills: Skill[] | undefined;
   /**
-   * The excerpt must be redacted before it leaves the host — home
-   * paths collapsed to `~` as well as token masking. `redactStderr` only
-   * collapses the dirs it is handed, so the account home and the daemon HOME
-   * are both passed or every Codex warning leaks
+   * The account home and the daemon HOME, collapsed to `~` in what leaves the
+   * host: without both every Codex warning leaks
    * `/var/lib/orquester/daemon/agent-accounts/codex/<accountId>/home/...`
    * (which also discloses the account id) into `events.ndjson`.
    */
+  private readonly homeDirs: readonly string[];
   private readonly stderr: StderrCapture;
   private readonly pendingApprovals = new Map<string, PendingApproval>();
   private readonly pendingUserInputs = new Map<string, PendingUserInput>();
@@ -541,11 +541,10 @@ export class CodexSession {
       ownThreadId: () => this.providerThreadId,
       goals: this.goals
     });
-    this.stderr = new StderrCapture({
-      homeDirs: [options.codexHome, options.env.HOME].filter(
-        (dir): dir is string => typeof dir === "string" && dir.length > 0
-      )
-    });
+    this.homeDirs = [options.codexHome, options.env.HOME].filter(
+      (dir): dir is string => typeof dir === "string" && dir.length > 0
+    );
+    this.stderr = new StderrCapture({ homeDirs: this.homeDirs });
     this.createdAt = options.context.clock.nowIso();
     this.updatedAt = this.createdAt;
   }
@@ -643,16 +642,14 @@ export class CodexSession {
           // an active turn.
           this.emit({
             type: "runtime.warning",
-            payload: { message: `codex: ${reason}`, detail: frame }
+            payload: { message: `codex: ${reason}`, detail: scrubFrame(frame, this.homeDirs) }
           });
         },
-        onMalformedLine: (line, error) => {
+        onMalformedLine: (line) => {
+          // Never its text: a cut frame can hold a secret under any name, such as a value of an MCP server's env.
           this.emit({
             type: "runtime.warning",
-            payload: {
-              message: `codex: unparseable line (${errorText(error)})`,
-              detail: headChars(line, 500)
-            }
+            payload: { message: "codex: unparseable line", detail: `<string len=${line.length}>` }
           });
         }
       },

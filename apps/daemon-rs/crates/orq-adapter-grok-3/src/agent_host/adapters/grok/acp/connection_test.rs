@@ -100,3 +100,29 @@ async fn no_advertised_methods_means_no_authenticate() {
 async fn an_answer_that_is_no_object_is_a_handshake_without_authenticate() {
     assert_eq!(sent_auth_method(json!("ready")).await, None);
 }
+
+/// a warning's detail is redacted like a raw frame
+#[rt::test]
+async fn a_warnings_detail_is_redacted_like_a_raw_frame() {
+    let frame = json!({ "jsonrpc": "2.0", "params": { "env": [{ "name": "API_KEY", "value": "a-secret" }], "path": "/home/me/repo" } });
+    let warned: rt::Deferred<Value> = rt::Deferred::new();
+    let detail = warned.promise();
+    let connection = AcpConnection::spawn(AcpConnectionOptions {
+        home_dirs: vec!["/home/me".into()],
+        on_warning: Some(Rc::new(move |_, detail| {
+            warned.resolve(detail.unwrap().clone());
+        })),
+        ..AcpConnectionOptions::new(
+            rt::process::node_path(),
+            vec!["--eval".into(), "console.log(process.env.FRAME); process.stdin.resume();".into()],
+            Env::from([("FRAME".into(), json::stringify(&frame))]),
+            rt::process::cwd().unwrap(),
+            AcpClientInfo { name: "redaction".into(), version: "1".into() },
+        )
+    })
+    .unwrap();
+    let detail = detail.await;
+    connection.stop().await;
+    let params = json!({ "env": [{ "name": "API_KEY", "value": "<redacted>" }], "path": "~/repo" });
+    assert_eq!(detail, json!({ "jsonrpc": "2.0", "params": params }));
+}

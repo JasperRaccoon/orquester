@@ -182,6 +182,11 @@ function scrub(
   return out;
 }
 
+/** `frame` as it may be stored: every credential masked, home dirs as `~`, its strings, fields and depth bounded. */
+export function scrubFrame(frame: unknown, homeDirs?: readonly string[]): unknown {
+  return scrub(frame, 0, { fields: RAW_LOG_MAX_FIELDS }, homeDirs);
+}
+
 /**
  * Every type name a frame could be filed under. A runtime-event envelope
  * carries its own `type` AND nests the provider frame under `raw`, so both are
@@ -234,8 +239,7 @@ export class RawFrameLog {
 
     let line: string;
     try {
-      const scrubbed = scrub(frame, 0, { fields: RAW_LOG_MAX_FIELDS }, this.options.homeDirs);
-      line = `${JSON.stringify(scrubbed) ?? "null"}\n`;
+      line = `${JSON.stringify(scrubFrame(frame, this.options.homeDirs)) ?? "null"}\n`;
     } catch {
       // A cyclic or non-serialisable frame must not take the log down.
       return;

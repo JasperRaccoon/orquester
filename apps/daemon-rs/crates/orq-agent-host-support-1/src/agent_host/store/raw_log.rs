@@ -172,6 +172,11 @@ fn mask_env_map(entry: &Value) -> Option<Value> {
     Some(masked.into())
 }
 
+/// `frame` as it may be stored: every credential masked, home dirs as `~`, its strings, fields and depth bounded.
+pub fn scrub_frame(frame: &Value, home_dirs: &[String]) -> Value {
+    Scrubber { home_dirs, fields: RAW_LOG_MAX_FIELDS }.scrub(frame, 0, false)
+}
+
 /// Whether any type name `frame` could be filed under is on the drop list. A runtime-event envelope carries its own `type` AND
 /// nests the provider frame under `raw`: an envelope around `message.part.delta` is just as transient as the bare frame.
 fn is_dropped(frame: &Value) -> bool {
@@ -219,7 +224,7 @@ impl RawFrameLog {
         if self.closed.get() || self.disabled.get() || is_dropped(frame) {
             return;
         }
-        let scrubbed = Scrubber { home_dirs: &self.options.home_dirs, fields: RAW_LOG_MAX_FIELDS }.scrub(frame, 0, false);
+        let scrubbed = scrub_frame(frame, &self.options.home_dirs);
         let pending_bytes = {
             let mut pending = self.pending.borrow_mut();
             pending.push_str(&json::stringify(&scrubbed));

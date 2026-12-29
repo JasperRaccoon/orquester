@@ -1717,6 +1717,34 @@ describe("codex session — a card nobody answered, closed by the session's own 
   });
 });
 
+/** A child that answers nothing, its streams in memory. */
+function silentChild(): ProviderChild & { stdout: PassThrough } {
+  let ended: ChildExitReason | null = null;
+  let recordExit!: (reason: ChildExitReason) => void;
+  const exited = new Promise<ChildExitReason>((resolve) => { recordExit = resolve; });
+  const [stdout, stderr] = [new PassThrough(), new PassThrough()];
+  return {
+    pid: undefined,
+    stdin: new PassThrough(),
+    stdout,
+    stderr,
+    exited,
+    hasExited: () => ended !== null,
+    exitReason: () => ended,
+    kill: async () => {
+      ended ??= { kind: "signal", code: null, signal: "SIGTERM" };
+      recordExit(ended);
+      stdout.push(null);
+      stderr.push(null);
+      return ended;
+    }
+  };
+}
+const rigOf = (child: ProviderChild): Rig =>
+  rig({ bin: "/mock/codex", turns: [] }, {
+    box: { launch: { spawn: () => child } as unknown as CodexBoxLaunch["launch"], envUnset: [], hostEnv: {} }
+  });
+
 describe("codex session — spawn and handshake failures", () => {
   it("a missing binary is an outcome, not an exception that hides the cause", async () => {
     const r = rig({ bin: "/nonexistent/codex-binary", turns: [] });
@@ -1728,28 +1756,8 @@ describe("codex session — spawn and handshake failures", () => {
   });
 
   it("a child that never answers initialize is KILLED by the deadline, not left starting forever", async (t) => {
-    let ended: ChildExitReason | null = null;
-    let recordExit!: (reason: ChildExitReason) => void;
-    const exited = new Promise<ChildExitReason>((resolve) => { recordExit = resolve; });
-    const child: ProviderChild = {
-      pid: undefined,
-      stdin: new PassThrough(),
-      stdout: new PassThrough(),
-      stderr: new PassThrough(),
-      exited,
-      hasExited: () => ended !== null,
-      exitReason: () => ended,
-      kill: async () => {
-        ended ??= { kind: "signal", code: null, signal: "SIGTERM" };
-        recordExit(ended);
-        child.stdout.push(null);
-        child.stderr.push(null);
-        return ended;
-      }
-    };
-    const r = rig({ bin: "/mock/codex", turns: [] }, {
-      box: { launch: { spawn: () => child } as unknown as CodexBoxLaunch["launch"], envUnset: [], hostEnv: {} }
-    });
+    const child = silentChild();
+    const r = rigOf(child);
     t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
     const outcome = assert.rejects(r.session.start(), /timed out after 30000ms/);
     await r.waitForSent("initialize");
@@ -2092,6 +2100,24 @@ describe("codex session — stderr is home-path redacted", () => {
     assert.ok(!message.includes("/var/lib/orquester"), `absolute host path leaked: ${message}`);
     assert.ok(!message.includes("acc-secret"), "the account id leaked with the path");
     assert.match(message, /~/);
+  });
+
+  it("a cut line and an answer nobody waits for are warned about without the secrets they hold", async () => {
+    const child = silentChild();
+    const r = rigOf(child);
+    const started = assert.rejects(r.session.start());
+    await r.waitForSent("initialize");
+    const config = { mcp_servers: { docs: { command: "docs", env: { API_KEY: "a-secret" } } } };
+    child.stdout.write(`${JSON.stringify({ id: 99, result: { config } })}\n{"env":{"API_KEY":"a-secr\n`);
+    await r.waitForWire(() => r.events.events.filter((event) => event.type === "runtime.warning").length === 2);
+    const warnings = r.events.events.filter((event) => event.type === "runtime.warning").map((event) => event.payload);
+    const scrubbed = { mcp_servers: { docs: { command: "docs", env: { API_KEY: "[redacted]" } } } };
+    assert.deepEqual(warnings, [
+      { message: "codex: response for unknown request id 99", detail: { id: 99, result: { config: scrubbed } } },
+      { message: "codex: unparseable line", detail: "<string len=25>" }
+    ]);
+    await r.stop();
+    await started;
   });
 });
 
