@@ -274,6 +274,29 @@ async fn a_bridged_http_server_is_reached_from_the_host_with_its_headers() {
     server.close().await.unwrap();
 }
 
+/// "a channel closed while its SSE server has not answered yet ends the connection to that server"
+#[rt::test]
+async fn a_channel_closed_before_its_sse_server_answers_ends_the_connection() {
+    let appdir = temp_dir("mcp-bridge-");
+    let (reached, left) = (Deferred::new(), Deferred::new());
+    let (asked, dropped) = (reached.clone(), left.clone());
+    let server = http::create_server(move |_, res| {
+        let dropped = dropped.clone();
+        res.once_close(move || _ = dropped.resolve(()));
+        asked.resolve(());
+    });
+    server.listen((0, "127.0.0.1")).await.unwrap();
+    let url = format!("http://127.0.0.1:{}/sse", server.port());
+    let target = McpBridgeTarget::Http(McpBridgeHttpTarget { transport: McpBridgeHttpTransport::Sse, url, headers: IndexMap::new() });
+    write_mcp_bridge_entry(appdir.path(), &entry("box-1", "fake", target)).await.unwrap();
+    let link = channel();
+    bridges(deps(&appdir))("box-1", &link);
+    reached.promise().await;
+    link.stream.destroy();
+    left.promise().await;
+    server.close().await.unwrap();
+}
+
 /// "a box holds at most maxChannelsPerBox open bridges: more are refused until one ends; other boxes are not affected"
 #[rt::test]
 async fn a_box_holds_at_most_max_channels_per_box_open_bridges() {

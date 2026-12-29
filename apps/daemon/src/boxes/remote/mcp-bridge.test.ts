@@ -252,6 +252,30 @@ test("a bridged HTTP server is reached from the host with its headers; the box n
   }
 });
 
+test("a channel closed while its SSE server has not answered yet ends the connection to that server", async (t) => {
+  const appdir = await mkdtemp(join(tmpdir(), "mcp-bridge-"));
+  t.after(() => rm(appdir, { recursive: true, force: true }));
+  let asked!: () => void;
+  const reached = new Promise<void>((resolve) => (asked = resolve));
+  let dropped!: () => void;
+  const left = new Promise<void>((resolve) => (dropped = resolve));
+  const http = createServer((_request, response) => {
+    response.once("close", dropped);
+    asked();
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  t.after(() => http.close());
+  const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/sse`;
+  await writeMcpBridgeEntry(appdir, entry({ target: { transport: "sse", url, headers: {} } }));
+  const capture = hubCapture();
+  registerMcpBridge(capture.hub, { appdir, baseEnv: pathOnly });
+  const link = channel();
+  capture.handler()(context("box-1"), { kind: "mcp-bridge", serverId: "server-id-aaaaaaaaaaaaaaaaaaaaaaaa" }, link.stream);
+  await reached;
+  link.stream.destroy();
+  await left;
+});
+
 test("a box holds at most maxChannelsPerBox open bridges: more are refused until one ends; other boxes are not affected", async (t) => {
   const appdir = await mkdtemp(join(tmpdir(), "mcp-bridge-"));
   t.after(() => rm(appdir, { recursive: true, force: true }));
