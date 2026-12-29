@@ -5,12 +5,7 @@
  * `packages/contracts/src/model.ts`, `packages/contracts/src/server.ts`,
  * `apps/server/src/provider/Services/ProviderAdapter.ts`.
  *
- * NOTE on `RuntimeMode`: `@orquester/api` already exports a `RuntimeMode`
- * meaning the *client platform* ("desktop-local" | …). T3's `RuntimeMode` is
- * the *permission* mode, and this design uses T3's name. Both live here: the
- * root barrel `@orquester/api` re-exports this one as **`AgentRuntimeMode`**
- * (the platform type keeps the bare name there); importing from
- * `@orquester/api/agent-chat` gives you T3's spelling.
+ * `RuntimeMode` is T3's name for the *permission* mode.
  */
 
 import type { ProviderUsageLimits } from "./runtime-events.ts";
@@ -30,7 +25,7 @@ export type AgentAdapterId = "claude" | "codex" | "opencode" | "grok" | "antigra
  */
 export type RuntimeMode = "approval-required" | "auto-accept-edits" | "auto" | "full-access";
 
-/** Alias under which the root `@orquester/api` barrel exports {@link RuntimeMode}. */
+/** {@link RuntimeMode} under a name that says whose mode it is. */
 export type AgentRuntimeMode = RuntimeMode;
 
 export const RUNTIME_MODES: readonly RuntimeMode[] = [

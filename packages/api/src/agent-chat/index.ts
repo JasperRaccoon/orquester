@@ -2,11 +2,8 @@
  * `@orquester/api/agent-chat` — every wire and domain contract of the agent
  * chat GUI.
  *
- * Import from here to get T3 Code's spelling of every name, including
- * `RuntimeMode` (the permission mode). The root `@orquester/api` barrel
- * re-exports all of this too, except that `RuntimeMode` there stays the
- * pre-existing client-platform type and the permission mode is
- * `AgentRuntimeMode`.
+ * The names are T3 Code's; `RuntimeMode` is the permission mode. The root
+ * `@orquester/api` barrel re-exports all of this.
  */
 
 export * from "./runtime-events.ts";

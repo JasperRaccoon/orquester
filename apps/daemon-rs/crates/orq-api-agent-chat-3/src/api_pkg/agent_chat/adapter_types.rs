@@ -3,8 +3,7 @@
 //! The adapter-facing contracts, from T3 Code (MIT): `packages/contracts/src/provider.ts`,
 //! `model.ts`, `server.ts` and `apps/server/src/provider/Services/ProviderAdapter.ts`.
 //!
-//! `@orquester/api` also has a `RuntimeMode` meaning the *client platform*. This one is the *permission* mode; the root
-//! barrel re-exports it as [`AgentRuntimeMode`].
+//! `RuntimeMode` is T3's name for the *permission* mode.
 //!
 //! TS only casts JSON to the types a thread's log, its head, the provider snapshot cache or a host's answer carry: those read
 //! a missing or odd field as absent (a required one as empty, `false` or `unknown`) instead of refusing the record around
@@ -130,7 +129,7 @@ impl<'de> Deserialize<'de> for RuntimeMode {
     }
 }
 
-/// Alias under which the root `@orquester/api` barrel exports [`RuntimeMode`].
+/// [`RuntimeMode`] under a name that says whose mode it is.
 pub type AgentRuntimeMode = RuntimeMode;
 
 /// Every mode, narrowest first: its index is its breadth.

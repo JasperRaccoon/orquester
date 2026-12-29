@@ -361,5 +361,5 @@ lifecycle's `leases` in `index.ts`. The refresh at every session start always la
 CURRENT version, so an old one is leased only while a session that started on it lives (the
 host leases the dir a live session started on, not only `launch.json`'s: a profile switch rewrites
 that at once while the old process runs on until its next start).
-- **UI**: everything through `sessionProfileRoutes` / `HttpOrquesterApiClient` methods
+- **UI**: everything through `sessionProfileRoutes` / `ApiClient` (`packages/ui/src/lib/api-client.ts`) methods
   (`listSessionProfiles`, `createSessionProfileItem`, …) and `/events` on `SESSION_PROFILES_CHANNEL`.

@@ -645,13 +645,6 @@ pub struct SetSessionProfileItemEnabledRequest {
     pub enabled: bool,
 }
 
-/// `DELETE sessionProfileRoutes.item(id, itemId)?revision=`
-#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct DeleteSessionProfileItemQuery {
-    pub revision: String,
-}
-
 /// Every item mutation's answer: the fresh profile, and the item it created or changed.
 #[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -859,8 +852,6 @@ pub struct ImportSessionProfileResponse {
 }
 
 /// Every Agent Profiles route. Both transports (the unix socket and the bearer-gated HTTP app).
-///
-/// Reserved for later tasks (do not reuse this path for anything else): `…/:id/prepare` (re-run preparation).
 pub mod session_profile_routes {
     use rt::uri::encode_uri_component as enc;
 

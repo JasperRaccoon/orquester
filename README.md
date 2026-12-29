@@ -170,7 +170,7 @@ flowchart LR
 | `apps/desktop` | Electron shell that runs its own daemon |
 | `apps/web` | Vite SPA — thin remote client + PWA |
 | `packages/ui` | Shared React UI (zustand, xterm.js, CodeMirror) used by both clients |
-| `packages/api` | Pure TypeScript wire contracts + reference HTTP client |
+| `packages/api` | Pure TypeScript wire contracts |
 | `packages/config` | Appdir layout, defaults, zod schemas |
 | `packages/registry` | Static catalog of launchable shells/agents/IDEs/explorers/browsers |
 

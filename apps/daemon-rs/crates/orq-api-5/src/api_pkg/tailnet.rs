@@ -11,7 +11,7 @@
 use orq_api_2::api_pkg::machines::MachineProblem;
 use serde::{Deserialize, Serialize};
 
-// Which addresses are tailnet ones: by interface or Tailscale's IPv6 range, never 100.64/10 alone.
+// Which hosts are on the tailnet: MagicDNS names and Tailscale's IPv6 range, never 100.64/10 alone.
 pub use super::tailnet_address::*;
 
 rt::string_enum! {

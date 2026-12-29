@@ -1786,7 +1786,7 @@ export class ApiClient {
     return this.send("POST", agentProfileRoutes.itemCopy(agent, id), { body: req });
   }
 
-  // Agent Profiles (`sessionProfileRoutes`, the same routes as `HttpOrquesterApiClient`'s).
+  // Agent Profiles (`sessionProfileRoutes`).
 
   listSessionProfiles(signal?: AbortSignal): Promise<SessionProfileListResponse> {
     return this.send("GET", sessionProfileRoutes.list, { signal });
