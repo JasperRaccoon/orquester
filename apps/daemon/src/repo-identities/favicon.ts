@@ -214,7 +214,8 @@ const FETCHABLE_TYPES = new Set([
  * comments, scripts and styles are skipped; unquoted and single-quoted attributes are read.
  */
 export function scanIconLinks(html: string, pageUrl: string): IconLink[] {
-  const text = html.replace(/<!--[\s\S]*?(?:-->|$)/g, " ").replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, " ");
+  // One pattern, in document order: a `<!--` inside a script opens no comment, nor a `<script` inside a comment a script.
+  const text = html.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, " ");
   let baseUrl = pageUrl;
   const baseTag = tagsNamed(text, "base").next();
   const baseHref = baseTag.done ? undefined : readAttributes(baseTag.value).get("href");
@@ -344,7 +345,7 @@ function readAttributes(source: string): Map<string, string> {
   return attributes;
 }
 
-const NAMED_ENTITIES: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
+const NAMED_ENTITIES = new Map(Object.entries({ amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " }));
 
 function decodeEntities(value: string): string {
   return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, body: string) => {
@@ -352,7 +353,7 @@ function decodeEntities(value: string): string {
       const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
       return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
     }
-    return NAMED_ENTITIES[body.toLowerCase()] ?? entity;
+    return NAMED_ENTITIES.get(body.toLowerCase()) ?? entity;
   });
 }
 

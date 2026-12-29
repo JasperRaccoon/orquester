@@ -122,11 +122,26 @@ fn scan_decodes_the_entities_of_an_href() {
         ("/&#xD83D;&#xDE00;.png", "/%F0%9F%98%80.png"),
         ("/&#xD83D;.png", "/%EF%BF%BD.png"),
         ("/&#128512;&#0;&#x110000;", "/%F0%9F%98%80&#0;&#x110000;"),
-        ("/?&constructor;", "/?function%20Object()%20{%20[native%20code]%20}"),
     ];
     for (href, expected) in cases {
         let html = format!(r#"<link rel=icon href="{href}">"#);
         assert_eq!(urls(&html, "https://example.com/"), [format!("https://example.com{expected}")], "{href}");
+    }
+}
+
+/// scanIconLinks leaves an unknown entity of an href as written
+#[test]
+fn scan_leaves_an_unknown_entity_as_written() {
+    let html = r#"<link rel=icon href="/i.png?&constructor;&unknown;">"#;
+    assert_eq!(urls(html, "https://example.com/"), ["https://example.com/i.png?&constructor;&unknown;"]);
+}
+
+/// scanIconLinks keeps the links after a script that holds <!--, and after a comment that holds <script>
+#[test]
+fn scan_keeps_the_links_after_a_script_that_holds_a_comment_start() {
+    for before in [r#"<script>var x="<!--";</script>"#, "<!-- <script> -->"] {
+        let html = format!("{before}<link rel=icon href=/i.png>");
+        assert_eq!(urls(&html, "https://example.com/"), ["https://example.com/i.png"], "{before}");
     }
 }
 

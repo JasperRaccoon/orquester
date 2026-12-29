@@ -106,6 +106,18 @@ test("scanIconLinks reads icon links tolerantly and resolves them against the pa
   ]);
 });
 
+test("scanIconLinks leaves an unknown entity of an href as written", () => {
+  const links = scanIconLinks('<link rel=icon href="/i.png?&constructor;&unknown;">', "https://example.com/");
+  assert.equal(links[0].url, "https://example.com/i.png?&constructor;&unknown;");
+});
+
+test("scanIconLinks keeps the links after a script that holds <!--, and after a comment that holds <script>", () => {
+  const link = "<link rel=icon href=/i.png>";
+  for (const before of ['<script>var x="<!--";</script>', "<!-- <script> -->"]) {
+    assert.deepEqual(scanIconLinks(before + link, "https://example.com/").map((l) => l.url), ["https://example.com/i.png"], before);
+  }
+});
+
 test("scanIconLinks honours <base href>", () => {
   const links = scanIconLinks('<base href="/static/"><link rel=icon href="i.png">', "https://example.com/a/b");
   assert.equal(links[0].url, "https://example.com/static/i.png");
@@ -363,7 +375,7 @@ test("fetchFavicon skips an oversized icon for the next candidate", async () => 
   };
   const icon = await fetchFavicon("site.test", options());
   assert.equal(icon.bytes.length, PNG.length, "the accepted icon stays within the expected byte length");
-  assert.deepEqual(icon.bytes, PNG);
+  assert.deepEqual(new Uint8Array(icon.bytes), PNG);
   assert.deepEqual(requests, ["site.test/", "site.test/huge.svg", "site.test/declared.png", "site.test/ok.png"]);
 });
 

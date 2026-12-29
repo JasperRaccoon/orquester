@@ -281,8 +281,8 @@ const FETCHABLE_TYPES: &[&str] = &[
 /// tolerant scan, not a parser: comments, scripts and styles are skipped; unquoted and single-quoted attributes are read. Linear in
 /// `html`.
 pub fn scan_icon_links(html: &str, page_url: &str) -> Vec<IconLink> {
-    let text = re!(r"<!--[\s\S]*?(?:-->|$)", "g").replace(html, " ");
-    let text = re!(r"<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)", "gi").replace(&text, " ");
+    // One pattern, in document order: a `<!--` inside a script opens no comment, nor a `<script` inside a comment a script.
+    let text = re!(r"<!--[\s\S]*?(?:-->|$)|<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)", "gi").replace(html, " ");
     let mut base_url = page_url.to_owned();
     let base_href = tags_named(&text, "base").next().and_then(|tag| read_attributes(tag).shift_remove("href"));
     // A broken <base> is ignored.
@@ -451,8 +451,6 @@ fn decode_entities(value: &str) -> String {
                 "lt" => "<",
                 "gt" => ">",
                 "nbsp" => " ",
-                // TS looks the name up in a plain object, which inherits this one.
-                "constructor" => "function Object() { [native code] }",
                 _ => entity.text(),
             };
             units.extend(named.encode_utf16());
