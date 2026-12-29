@@ -400,6 +400,10 @@ fn always<T: Clone + 'static>(value: &T) -> impl Fn() -> T + Clone + 'static {
 
 /// Build every service, reattach what outlived the last daemon and start the transports.
 pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> {
+    // Children that are Node read only the standard time from a zone file's path.
+    if let Some(zone) = rt::env::get("TZ").and_then(|tz| rt::date::zone_of_file(&tz)) {
+        rt::env::set("TZ", zone);
+    }
     // The phases' first value is the time spent before this runs.
     let phases = BootPhases::default();
     phases.0.borrow_mut().push(format!("modules {}", boot_seconds(since_process_start())));

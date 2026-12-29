@@ -1,7 +1,7 @@
 //! `Date`. A `Date` is its millisecond value, `NaN` when invalid. The local zone is `TZ`, else the host's.
 //! Shortcuts for what the daemon does most: `iso(ms)` = `new Date(ms).toISOString()`, `now_iso()`, `parse(s)`.
 /// A time zone; `Zone::find(name)` finds one, `offset_seconds(ms)` is how far ahead of UTC it is.
-pub use node_tz::Zone;
+pub use node_tz::{Zone, zone_of_file};
 use rt_core::{Error, Result, time};
 use std::fmt;
 

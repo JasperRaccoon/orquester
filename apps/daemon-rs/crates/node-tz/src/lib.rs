@@ -306,7 +306,7 @@ fn is_zone_id(tz: &str) -> bool {
 }
 
 /// The zone whose file `tz` is the path of (`:/etc/localtime`, links followed). The last answer is kept: every local time asks.
-fn zone_of_file(tz: &str) -> Option<String> {
+pub fn zone_of_file(tz: &str) -> Option<String> {
     static LAST: Mutex<Option<(String, Option<String>)>> = Mutex::new(None);
     let path = tz.strip_prefix(':').unwrap_or(tz);
     if !path.starts_with('/') {
