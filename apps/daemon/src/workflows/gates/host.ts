@@ -22,7 +22,7 @@ import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { resolve } from "node:path";
 
 import type { Clock, GateChange, GateServices, MintId, PersistedRun, WorkflowLogger, WorkflowNotifier } from "../contracts.ts";
-import { EngineStoppedError, sleepUntil } from "../run-context.ts";
+import { EngineStoppedError, rootRun, sleepUntil } from "../run-context.ts";
 import {
   actorFor,
   clipChars,
@@ -173,15 +173,7 @@ export function createGateHost(deps: GateHostDeps): GateHost {
     refreshCounts(a, persist);
   };
 
-  const rootOf = (a: GateRunAccess): GateRunAccess => {
-    let cursor = a;
-    const seen = new Set<string>([a.run.id]);
-    for (let parent = cursor.parent(); parent && !seen.has(parent.run.id); parent = cursor.parent()) {
-      seen.add(parent.run.id);
-      cursor = parent;
-    }
-    return cursor;
-  };
+  const rootOf = (a: GateRunAccess): GateRunAccess => rootRun(a, (run) => run.parent());
 
   const notifyPerson = async (runId: string, gateId: string): Promise<void> => {
     const a = deps.access(runId);

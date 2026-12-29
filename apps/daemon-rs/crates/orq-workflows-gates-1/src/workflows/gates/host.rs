@@ -23,7 +23,7 @@ use orq_workflows_2::workflows::gates::state::{
     GateRefusal, PERSON_LABEL, actor_for, clip_chars, decision_from, extras_of, normalize_comment, own_gate_counts, person_deadline,
     waiting_on_for,
 };
-use orq_workflows_2::workflows::run_context::{EngineStoppedError, sleep_until};
+use orq_workflows_2::workflows::run_context::{EngineStoppedError, root_run, sleep_until};
 use rt::abort::{AbortController, AbortSignal};
 use rt::date::Date;
 use rt::json::{Map, Value};
@@ -261,15 +261,7 @@ fn changed(a: &dyn GateRunAccess, gate: &WorkflowGateState, persist: bool) {
 }
 
 fn root_of(a: &Rc<dyn GateRunAccess>) -> Rc<dyn GateRunAccess> {
-    let mut cursor = a.clone();
-    let mut seen = HashSet::from([run_id_of(&**a)]);
-    while let Some(parent) = cursor.parent() {
-        if !seen.insert(run_id_of(&*parent)) {
-            break;
-        }
-        cursor = parent;
-    }
-    cursor
+    root_run(a, |run| run_id_of(&**run), |run| run.parent())
 }
 
 /// A gate as a list row: the run's names on it.

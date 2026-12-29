@@ -292,6 +292,17 @@ export function subWorkflowRevisionsOf(run: Pick<PersistedRun, "subWorkflows">):
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+/** The top of a run's parent chain; a cycle ends at its last new run. */
+export function rootRun<R extends { readonly run: PersistedRun }>(run: R, parentOf: (run: R) => R | null | undefined): R {
+  let root = run;
+  const seen = new Set<string>([run.run.id]);
+  for (let parent = parentOf(root); parent && !seen.has(parent.run.id); parent = parentOf(root)) {
+    seen.add(parent.run.id);
+    root = parent;
+  }
+  return root;
+}
+
 export function isFinishedBlockStatus(status: WorkflowBlockRun["status"]): boolean {
   return status === "succeeded" || status === "failed" || status === "skipped" || status === "cancelled";
 }

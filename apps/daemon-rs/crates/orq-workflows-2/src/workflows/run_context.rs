@@ -15,6 +15,7 @@ use rt::json::{self, Map, Value};
 use rt::{Deferred, ErrorClass, Promise};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 // Errors the engine answers its callers with (routes, MCP)
@@ -377,6 +378,16 @@ pub fn sub_workflow_revisions_of(run: &PersistedRun) -> Option<IndexMap<String, 
     let frozen = run.sub_workflows.iter().flatten().filter(|(id, _)| numbered(id));
     let revisions: IndexMap<_, _> = frozen.map(|(id, workflow)| (id.clone(), workflow.revision)).collect();
     (!revisions.is_empty()).then_some(revisions)
+}
+
+/// The top of a run's parent chain; a cycle ends at its last new run.
+pub fn root_run<R: ?Sized>(run: &Rc<R>, id_of: impl Fn(&Rc<R>) -> String, parent_of: impl Fn(&Rc<R>) -> Option<Rc<R>>) -> Rc<R> {
+    let mut root = run.clone();
+    let mut seen = HashSet::from([id_of(run)]);
+    while let Some(parent) = parent_of(&root).filter(|parent| seen.insert(id_of(parent))) {
+        root = parent;
+    }
+    root
 }
 
 /// Succeeded, failed, skipped or cancelled.

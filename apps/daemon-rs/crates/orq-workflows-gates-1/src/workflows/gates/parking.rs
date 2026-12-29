@@ -15,12 +15,11 @@
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::WorkflowNodeType;
 use orq_workflows_1::workflows::contracts::{Clock, PersistedRun, WaitingOn};
-use orq_workflows_2::workflows::run_context::sleep_until;
+use orq_workflows_2::workflows::run_context::{root_run, sleep_until};
 use rt::abort::{AbortController, AbortSignal};
 use rt::date::{self, Date};
 use rt::{Deferred, Promise, num};
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::rc::Rc;
 
 /// One active run, as parking sees it (the engine's `ActiveRun` implements it). Two are the same run when `Rc::ptr_eq` says so.
@@ -101,15 +100,7 @@ impl<R: ParkingRun + 'static> Parking<R> {
     }
 
     fn root_of(&self, r: &Rc<R>) -> Rc<R> {
-        let mut cursor = r.clone();
-        let mut seen = HashSet::from([id_of(r)]);
-        while let Some(parent) = self.parent_of(&cursor) {
-            if !seen.insert(id_of(&parent)) {
-                break;
-            }
-            cursor = parent;
-        }
-        cursor
+        root_run(r, id_of, |run| self.parent_of(run))
     }
 
     /// Whether the top-level runs that count toward the cap now, `root` left out, fill it.
