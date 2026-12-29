@@ -18,9 +18,9 @@ import { Marked } from "marked";
 function slugify(text: string): string {
   return text
     .replace(/<[^>]*>/g, "")
-    .replace(/&#?\w+;/g, "")
     .toLowerCase()
     .trim()
+    .replace(/&#?\w+;/g, "")
     .replace(/[^\p{L}\p{N} _-]/gu, "")
     .replace(/ /g, "-");
 }
