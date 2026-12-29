@@ -27,7 +27,7 @@ test("an absolute path inside the sandbox resolves and is normalised; names are 
   assert.deepEqual(r, { workspace: "acme", name: "api", path: join(s.api.workspacesDir, "acme", "api") });
 });
 
-test("a Windows box chat's C:\\orq\\… project path resolves as its host path; ws/project and host paths as for everyone; a host chat's C:\\… is no project", async (t) => {
+test("a Windows box chat's C:\\orq\\… or /c/orq/… project path resolves as its host path; ws/project and host paths as for everyone; a host chat's C:\\… is no project", async (t) => {
   const s = await sandbox(); t.after(() => rm(s.root, { recursive: true, force: true }));
   const project = { workspace: "acme", name: "api", path: join(s.api.workspacesDir, "acme", "api") };
   const host: ThreadCaller = {
@@ -36,7 +36,8 @@ test("a Windows box chat's C:\\orq\\… project path resolves as its host path; 
   };
   const windows: ThreadCaller = { ...host, boxPaths: boxPathMapFor("win32") };
   const boxed = hostToBoxPath(boxPathMapFor("win32"), project.path);
-  for (const input of [boxed, `c:${boxed.slice(2).replace(/\\/g, "/")}\\`, "acme/api", project.path]) {
+  const slashed = boxed.slice(2).replace(/\\/g, "/");
+  for (const input of [boxed, `c:${slashed}\\`, `/c${slashed}`, `/cygdrive/c${slashed}/`, "acme/api", project.path, `${project.path}/`]) {
     assert.deepEqual(await resolveProject(s.api, input, windows), project, input);
   }
   await assert.rejects(resolveProject(s.api, "D:\\acme\\api", windows), (e: { code: string }) => e.code === "PERMISSION_DENIED");

@@ -83,7 +83,7 @@ async fn an_absolute_path_inside_the_sandbox_resolves_and_is_normalised() {
     assert_eq!(resolve_project(&s.api, &format!("{}/", s.at("acme/api")), None).await.unwrap(), s.project());
 }
 
-/// "a Windows box chat's C:\\orq\\… project path resolves as its host path; ws/project and host paths as for everyone; a host
+/// "a Windows box chat's C:\\orq\\… or /c/orq/… project path resolves as its host path; ws/project and host paths as for everyone; a host
 /// chat's C:\\… is no project"
 #[rt::test]
 async fn a_windows_box_chats_project_path_resolves_as_its_host_path() {
@@ -92,8 +92,10 @@ async fn a_windows_box_chats_project_path_resolves_as_its_host_path() {
     let host = host_caller(&project.path);
     let windows = windows_caller(&project.path);
     let boxed = host_to_box_path(&box_path_map_for(BoxOs::Win32), &project.path).unwrap();
-    let respelled = format!("c:{}\\", str16::slice_from(&boxed, 2).replace('\\', "/"));
-    for input in [boxed.as_str(), &respelled, "acme/api", &project.path] {
+    let slashed = str16::slice_from(&boxed, 2).replace('\\', "/");
+    let drive = format!("c:{slashed}\\");
+    let (git_bash, cygwin, trailing) = (format!("/c{slashed}"), format!("/cygdrive/c{slashed}/"), format!("{}/", project.path));
+    for input in [boxed.as_str(), &drive, &git_bash, &cygwin, "acme/api", &project.path, &trailing] {
         assert_eq!(resolve_project(&s.api, input, Some(&windows)).await.unwrap(), project, "{input}");
     }
     assert_eq!(s.refusal("D:\\acme\\api", Some(&windows)).await.code, "PERMISSION_DENIED");
