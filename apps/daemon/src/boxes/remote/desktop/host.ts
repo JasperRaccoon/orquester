@@ -576,7 +576,7 @@ export function boxAudioEncoder(connection: BoxConnection | undefined, args: str
     stdout.end();
     stderr.end();
     setImmediate(() => events.emit("error", error instanceof Error ? error : new Error(String(error))));
-    return { pid: null, stdout, stderr, kill: () => false, once: onceOn(events) };
+    return { stdout, stderr, kill: () => false, once: onceOn(events) };
   }
   let exit: [number | null, NodeJS.Signals | null] | null = null;
   let drained = false;
@@ -599,9 +599,6 @@ export function boxAudioEncoder(connection: BoxConnection | undefined, args: str
   });
   proc.once("error", (error) => events.emit("error", error));
   return {
-    get pid() {
-      return proc.pid;
-    },
     stdout: proc.stdout,
     stderr: proc.stderr,
     kill: (signal) => proc.kill(signal),

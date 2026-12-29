@@ -211,6 +211,26 @@ test("an encoder that keeps failing restarts with backoff, then reports unavaila
   assert.equal(late.closed, true);
 });
 
+test("an encoder that starts without its streams (no free file descriptors) is retried like one that failed", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const children: EventEmitter[] = [];
+  const spawn = (): DesktopAudioEncoderProcess => {
+    const child = Object.assign(new EventEmitter(), { stdout: null, stderr: null, kill: () => false });
+    children.push(child);
+    return child;
+  };
+  const audio = hub(t, { ffmpegPath: null, restartBackoffMs: [5] });
+  const sink = new FakeSink();
+  audio.subscribe("d1", "/run/d1/pulse/native", sink, spawn);
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    assert.equal(children.length, attempt);
+    children.at(-1)!.emit("error", new Error("spawn ffmpeg EMFILE"));
+    t.mock.timers.tick(5);
+  }
+  assert.deepEqual(sink.states.map((state) => state.audio), ["available", "unavailable"]);
+  assert.match(sink.states[1]!.reason ?? "", /EMFILE/);
+});
+
 test("stopDesktop and shutdown kill encoders now; shutdown refuses new subscribers", async (t) => {
   const { encoders, spawn } = fakeSpawner();
   const recorder = exitRecorder();
