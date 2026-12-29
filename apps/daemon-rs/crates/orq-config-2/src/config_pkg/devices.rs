@@ -1029,4 +1029,4 @@ pub fn serialize_device_pool_state_file(file: &DevicePoolStateFile) -> Map<Strin
 
 #[cfg(test)]
 #[path = "devices_test.rs"]
-mod devices_test;
+pub(crate) mod devices_test;

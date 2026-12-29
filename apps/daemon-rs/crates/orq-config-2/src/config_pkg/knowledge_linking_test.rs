@@ -1,12 +1,7 @@
 //! Port of packages/config/src/knowledge-linking.test.ts
 use super::*;
+use crate::config_pkg::devices::devices_test::same;
 
-/// `assert.deepEqual(a, b)` on what both serialise to.
-#[track_caller]
-fn same<T: Serialize + ?Sized>(actual: &T, expected: Value) {
-    let actual = json::to_value(actual);
-    assert!(json::deep_equal(&actual, &expected), "{actual}\nis not\n{expected}");
-}
 fn parse(value: Value) -> KnowledgeLinkingStateRecord {
     parse_knowledge_linking_state(&value).unwrap()
 }
