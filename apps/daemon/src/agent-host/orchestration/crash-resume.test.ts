@@ -20,13 +20,15 @@ import {
   type HostThreadBox
 } from "../host-protocol.ts";
 import {
+  activities,
+  continuationSends,
   createScriptedAdapter,
   createTestHost,
+  headOf,
   type FakeThreadStore,
   type TestHost,
   type TestHostOptions
 } from "./testing/index.ts";
-import { isContinuationPrompt } from "./continuation-prompt.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `cr-${(commandSeq += 1)}`;
@@ -53,23 +55,10 @@ async function crashedMidTurn(): Promise<{ store: FakeThreadStore; threadId: str
 }
 
 const resumesOf = (host: TestHost, threadId: string) =>
-  host.adapter.calls.filter(
-    (call) => call.kind === "sendTurn" && call.threadId === threadId && isContinuationPrompt((call.detail as { input?: string }).input ?? "")
-  );
-
-const activitiesOf = (store: FakeThreadStore, threadId: string) =>
-  (store.logs.get(threadId) ?? []).flatMap((event: DomainEvent) =>
-    event.type === "thread.activity-appended" ? [event.payload.activity] : []
-  );
+  continuationSends(host).filter((call) => call.threadId === threadId);
 
 const crashNotes = (store: FakeThreadStore, threadId: string) =>
-  activitiesOf(store, threadId).filter((activity) => activity.summary === CRASH_RESUME_SUMMARY);
-
-function headOf(store: FakeThreadStore, threadId: string) {
-  const head = store.heads.get(threadId);
-  assert.ok(head);
-  return head;
-}
+  activities({ store }, threadId).filter((activity) => activity.summary === CRASH_RESUME_SUMMARY);
 
 describe("crash-safe resume", () => {
   it("a crash mid-turn: the next host resumes it once, and says the host stopped unexpectedly", async () => {

@@ -8,12 +8,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { DomainEvent, ThreadActivityItem } from "@orquester/api/agent-chat";
 import { PROFILE_CHANGED_ACTIVITY_KIND } from "@orquester/api/agent-chat";
 
 import type { StartSessionInput } from "../adapter.ts";
 import type { HostThreadProfile } from "../host-protocol.ts";
-import { completeTurn, createScriptedAdapter, createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
+import { activities, completeTurn, createScriptedAdapter, createTestHost, logOf, sessionSet, type TestHost } from "./testing/index.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `profile-${(commandSeq += 1)}`;
@@ -34,18 +33,8 @@ const starts = (host: TestHost, threadId = "thread-1"): StartSessionInput[] =>
     .filter((call) => call.kind === "startSession" && call.threadId === threadId)
     .map((call) => call.detail as StartSessionInput);
 
-const logOf = (host: TestHost, threadId = "thread-1"): DomainEvent[] => host.store.logs.get(threadId) ?? [];
-
-const activitiesOf = (host: TestHost, threadId = "thread-1"): ThreadActivityItem[] =>
-  logOf(host, threadId)
-    .filter(
-      (event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> =>
-        event.type === "thread.activity-appended"
-    )
-    .map((event) => event.payload.activity);
-
 const kinds = (host: TestHost, threadId = "thread-1"): string[] =>
-  activitiesOf(host, threadId).map((activity) => activity.activityKind);
+  activities(host, threadId).map((activity) => activity.activityKind);
 
 async function turn(host: TestHost, threadId = "thread-1", input = "work"): Promise<void> {
   await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input });
@@ -171,7 +160,7 @@ describe("every session start carries the profile", () => {
     const next = createTestHost({ store: first.store, launchConfigs: first.launchConfigs });
     await turn(next, threadId, "after the restart");
     assert.equal(starts(next, threadId).length, 0, "no provider child was started");
-    const failed = activitiesOf(next, threadId).filter((row) => row.activityKind === "provider.turn.start.failed");
+    const failed = activities(next, threadId).filter((row) => row.activityKind === "provider.turn.start.failed");
     assert.match(String(failed.at(-1)?.payload && (failed.at(-1)?.payload as { detail?: string }).detail), /Agent Profile/);
 
     // Naming the profile again repairs it.
@@ -226,7 +215,7 @@ describe("switching the profile mid-chat", () => {
     assert.deepEqual(meta?.payload, { profileId: "p2", profileRevision: "1" }, "no account fields");
     assert.ok(kinds(host, threadId).includes(PROFILE_CHANGED_ACTIVITY_KIND));
     assert.ok(!kinds(host, threadId).includes("session.identity-changed"), "not an account switch");
-    const row = activitiesOf(host, threadId).find((a) => a.activityKind === PROFILE_CHANGED_ACTIVITY_KIND);
+    const row = activities(host, threadId).find((a) => a.activityKind === PROFILE_CHANGED_ACTIVITY_KIND);
     assert.deepEqual(row?.payload, { profileId: "p2", previousProfileId: "p1" });
 
     await turn(host, threadId, "again");
@@ -262,7 +251,7 @@ describe("switching the profile mid-chat", () => {
     });
     assert.equal("profile" in (host.launchConfigs.entries.get(threadId) ?? {}), false);
     assert.equal(host.store.heads.get(threadId)?.profileId, undefined);
-    const row = activitiesOf(host, threadId).find((a) => a.activityKind === PROFILE_CHANGED_ACTIVITY_KIND);
+    const row = activities(host, threadId).find((a) => a.activityKind === PROFILE_CHANGED_ACTIVITY_KIND);
     const meta = logOf(host, threadId).filter((event) => event.type === "thread.meta-updated").at(-1);
     assert.deepEqual(meta?.payload, { profileId: "" }, "the log's Global is the empty string");
     assert.deepEqual(row?.payload, { profileId: null, previousProfileId: "p1" });

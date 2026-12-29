@@ -11,9 +11,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { DomainEvent, ThreadActivityItem } from "@orquester/api/agent-chat";
 
-import { createScriptedAdapter, createTestHost } from "../orchestration/testing/index.ts";
+import { activities, createScriptedAdapter, createTestHost } from "../orchestration/testing/index.ts";
 import type { ManifestAnswer } from "./forwarder.ts";
 import { createSessionToolsHost, DENIALS_UNKNOWN_MESSAGE, issueSessionToolsGrant, launchHomeKey } from "./index.ts";
 
@@ -21,12 +20,6 @@ const cmd = (() => {
   let next = 0;
   return () => `cmd-denials-${(next += 1)}`;
 })();
-
-function activities(events: readonly DomainEvent[]): ThreadActivityItem[] {
-  return events
-    .filter((event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> => event.type === "thread.activity-appended")
-    .map((event) => event.payload.activity);
-}
 
 test("a cold host with no manifest refuses the session (retryable row), then starts it with the denials", async (t) => {
   let up = false;
@@ -59,7 +52,7 @@ test("a cold host with no manifest refuses the session (retryable row), then sta
   await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "hello" });
   await host.settle();
   assert.deepEqual(launchedWith, [], "no provider session started without its denials");
-  const failure = activities(host.store.logs.get(threadId) ?? []).find((row) => row.activityKind === "provider.turn.start.failed");
+  const failure = activities(host, threadId).find((row) => row.activityKind === "provider.turn.start.failed");
   assert.ok(failure, "the refusal is a row on the thread");
   assert.equal((failure.payload as { detail?: unknown }).detail, DENIALS_UNKNOWN_MESSAGE);
 

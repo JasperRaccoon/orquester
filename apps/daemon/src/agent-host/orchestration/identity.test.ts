@@ -10,7 +10,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { completeTurn, createScriptedAdapter, createTestHost, openApproval, sessionSet, type TestHost } from "./testing/index.ts";
+import {
+  activities,
+  completeTurn,
+  createScriptedAdapter,
+  createTestHost,
+  openApproval,
+  sessionSet,
+  type TestHost
+} from "./testing/index.ts";
 import {
   identitySwitchRefusal,
   type IdentitySwitchState
@@ -23,9 +31,7 @@ const startCalls = (host: TestHost): number =>
   host.adapter.calls.filter((call) => call.kind === "startSession").length;
 
 const activityKinds = (host: TestHost, threadId = "thread-1"): string[] =>
-  (host.store.logs.get(threadId) ?? [])
-    .filter((event) => event.type === "thread.activity-appended")
-    .map((event) => (event.payload as { activity: { activityKind: string } }).activity.activityKind);
+  activities(host, threadId).map((activity) => activity.activityKind);
 
 /** A thread that ran and finished one turn, so it has a cursor and is idle. */
 async function idleThreadWithACursor(): Promise<{ host: TestHost; threadId: string }> {
@@ -278,13 +284,10 @@ describe("the daemon's timeline notice", () => {
     const first = await host.orchestrator.appendNotice(threadId, notice);
     const again = await host.orchestrator.appendNotice(threadId, notice);
     assert.equal(again.seq, first.seq);
-    const rows = (host.store.logs.get(threadId) ?? [])
-      .filter((event) => event.type === "thread.activity-appended")
-      .map((event) => (event.payload as { activity: { activityKind: string; summary: string; payload: { detail?: string } } }).activity)
-      .filter((activity) => activity.activityKind === "runtime.warning");
+    const rows = activities(host, threadId).filter((activity) => activity.activityKind === "runtime.warning");
     assert.equal(rows.length, 1);
     assert.equal(rows[0]?.summary, notice.summary);
-    assert.equal(rows[0]?.payload.detail, notice.detail);
+    assert.equal((rows[0]?.payload as { detail?: string } | undefined)?.detail, notice.detail);
     await host.stop();
   });
 });

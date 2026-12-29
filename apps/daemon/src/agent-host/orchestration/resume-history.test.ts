@@ -9,26 +9,15 @@ import { describe, it } from "node:test";
 
 import { HISTORICAL_RAW_SOURCE } from "@orquester/api/agent-chat";
 import type {
-  DomainEvent,
   RuntimeEvent,
-  ThreadActivityItem,
   ThreadSnapshot
 } from "@orquester/api/agent-chat";
 
 import { isAgentChatCommandError } from "./errors.ts";
-import { createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
+import { activities, createScriptedAdapter, createTestHost, type TestHost } from "./testing/index.ts";
 
 let seq = 0;
 const cmd = (): string => `rh-${(seq += 1)}`;
-
-function activities(host: TestHost, threadId: string): ThreadActivityItem[] {
-  return (host.store.logs.get(threadId) ?? [])
-    .filter(
-      (event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> =>
-        event.type === "thread.activity-appended"
-    )
-    .map((event) => event.payload.activity);
-}
 
 /** What an adapter's `projectHistory` is expected to produce. */
 function historyEvents(threadId: string, snapshot: ThreadSnapshot): RuntimeEvent[] {

@@ -16,19 +16,10 @@ import {
   type ThreadActivityItem
 } from "@orquester/api/agent-chat";
 
-import { createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
+import { activities, createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
 
 let seq = 0;
 const cmd = (): string => `fw-${(seq += 1)}`;
-
-function activities(host: TestHost, threadId = "thread-1"): ThreadActivityItem[] {
-  return (host.store.logs.get(threadId) ?? [])
-    .filter(
-      (event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> =>
-        event.type === "thread.activity-appended"
-    )
-    .map((event) => event.payload.activity);
-}
 
 async function pushActivity(
   host: TestHost,

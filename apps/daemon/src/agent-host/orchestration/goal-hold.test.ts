@@ -20,7 +20,6 @@ import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import type {
   AgentGoalStatus,
-  DomainEvent,
   GoalUpdatedPayload,
   RuntimeEvent,
   ThreadActivityItem
@@ -29,6 +28,7 @@ import type {
 import type { GoalCommandResult, HostGoalCommand } from "../adapter.ts";
 import { isAgentChatCommandError } from "./errors.ts";
 import {
+  activities,
   callsOf,
   clockFrom,
   completeTurn,
@@ -194,14 +194,6 @@ const goalCalls = (adapter: ScriptedAdapter): string[] =>
   adapter.calls
     .filter((call) => call.kind === "goalCommand")
     .map((call) => (call.detail as HostGoalCommand).kind);
-
-function activities(host: TestHost, threadId = "thread-1"): ThreadActivityItem[] {
-  return (host.store.logs.get(threadId) ?? [])
-    .filter((event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> =>
-      event.type === "thread.activity-appended"
-    )
-    .map((event) => event.payload.activity);
-}
 
 /** The rows a hold leaves: one `goal.status` info row per hold. */
 const heldRows = (host: TestHost, threadId = "thread-1"): ThreadActivityItem[] =>

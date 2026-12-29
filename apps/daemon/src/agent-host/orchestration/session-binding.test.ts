@@ -14,18 +14,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { DomainEvent, ThreadHead } from "@orquester/api/agent-chat";
+import type { DomainEvent } from "@orquester/api/agent-chat";
 
-import { createTestHost, type FakeThreadStore, type TestHost } from "./testing/index.ts";
+import { createTestHost, headOf, type FakeThreadStore, type TestHost } from "./testing/index.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `sb-${(commandSeq += 1)}`;
-
-const headOf = (store: FakeThreadStore, threadId: string): ThreadHead => {
-  const head = store.heads.get(threadId);
-  assert.ok(head, "the head was persisted");
-  return head;
-};
 
 /**
  * Rewrite the thread exactly as a bundle without the fold's carry-forward left

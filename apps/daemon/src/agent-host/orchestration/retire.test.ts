@@ -20,10 +20,10 @@ import type { GoalCommandResult } from "../adapter.ts";
 import { createThreadIndex } from "../index/index.ts";
 import { AGENT_HOST_DEADLINES, DeadlineExceededError } from "../support/deadline.ts";
 import { runtimeEventToActivities } from "../ingestion/activities.ts";
-import { isContinuationPrompt } from "./continuation-prompt.ts";
 import { isAgentChatCommandError } from "./errors.ts";
 import { createThreadOwnership } from "./ownership.ts";
 import {
+  continuationSends,
   createRecordingLogger,
   createScriptedAdapter,
   createTestHost,
@@ -430,11 +430,6 @@ async function crashedMidTurn(threadId: string): Promise<FakeThreadStore> {
   assert.equal(first.store.heads.get(threadId)?.session.status, "running");
   return first.store;
 }
-
-const continuationSends = (host: TestHost) =>
-  host.adapter.calls.filter(
-    (call) => call.kind === "sendTurn" && isContinuationPrompt((call.detail as { input?: string }).input ?? "")
-  );
 
 describe("nothing that is still on its way is released", () => {
   it("a continuation waiting to retry its start keeps its thread, and its retry runs here", async (t) => {

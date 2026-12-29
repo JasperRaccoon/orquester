@@ -32,14 +32,15 @@ import { createThreadIndex, type ThreadIndex } from "../index/index.ts";
 import type { AppendableDomainEvent } from "../services.ts";
 import { createThreadStore } from "../store/index.ts";
 import {
+  continuationSends,
   createRecordingLogger,
   createScriptedAdapter,
   createTestHost,
+  headOf,
   type FakeThreadStore,
   type ScriptedAdapter,
   type TestHost
 } from "./testing/index.ts";
-import { isContinuationPrompt } from "./continuation-prompt.ts";
 
 let commandSeq = 0;
 const cmd = (): string => `rc-${(commandSeq += 1)}`;
@@ -55,12 +56,6 @@ async function threadInFlight(): Promise<{ store: FakeThreadStore; threadId: str
   assert.equal(head?.session.status, "running");
   assert.equal(head?.session.activeTurnId, "turn-1");
   return { store: first.store, threadId, first };
-}
-
-function headOf(store: FakeThreadStore, threadId: string) {
-  const head = store.heads.get(threadId);
-  assert.ok(head, "the head was persisted");
-  return head;
 }
 
 /**
@@ -848,11 +843,6 @@ describe("reconcile — an intentional stop's marked turn the host's own teardow
     assert.equal(read.kind, "snapshot");
     return read.kind === "snapshot" ? read.thread.turns : [];
   };
-
-  const continuationSends = (host: TestHost) =>
-    host.adapter.calls.filter(
-      (call) => call.kind === "sendTurn" && isContinuationPrompt((call.detail as { input?: string }).input ?? "")
-    );
 
   it("continues it: the next host resumes the turn the teardown settled, and never settles it again", async () => {
     const { store, threadId } = await markedThenTornDown();

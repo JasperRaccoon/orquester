@@ -36,6 +36,7 @@ import { isAgentChatCommandError } from "./errors.ts";
 import { applyEventsChunked } from "./fold-ops.ts";
 import { createThreadIndex, createUnavailableThreadIndex, type ThreadIndex } from "../index/index.ts";
 import {
+  activities,
   callsOf,
   completeTurn,
   createRecordingLogger,
@@ -50,14 +51,6 @@ import {
 
 let commandSeq = 0;
 const cmd = (): string => `cmd-${(commandSeq += 1)}`;
-
-function activityEvents(host: TestHost, threadId = "thread-1"): ThreadActivityItem[] {
-  return (host.store.logs.get(threadId) ?? [])
-    .filter((event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> =>
-      event.type === "thread.activity-appended"
-    )
-    .map((event) => event.payload.activity);
-}
 
 function typesOf(host: TestHost, threadId = "thread-1"): string[] {
   return (host.store.logs.get(threadId) ?? []).map((event) => event.type);
@@ -254,7 +247,7 @@ describe("orchestrator — commands", () => {
       requestId: "q-async"
     });
     await host.settle();
-    const dismissal = activityEvents(host).find((row) => row.id === "async-dismiss:q-async");
+    const dismissal = activities(host).find((row) => row.id === "async-dismiss:q-async");
     assert.ok(dismissal, "the deterministic dismissal row is appended");
     assert.equal(dismissal?.tone, "info");
     assert.equal(dismissal?.activityKind, "user-input.resolved");
@@ -356,7 +349,7 @@ describe("orchestrator — approvals", () => {
     });
     await host.settle();
     assert.ok(receipt.seq > 0);
-    const failures = activityEvents(host).filter((row) => row.activityKind === "provider.approval.respond.failed");
+    const failures = activities(host).filter((row) => row.activityKind === "provider.approval.respond.failed");
     assert.equal(failures.length, 1);
     assert.equal(failures[0]?.tone, "error");
     await host.stop();
@@ -371,7 +364,7 @@ describe("orchestrator — approvals", () => {
     });
     await host.settle();
     assert.ok(result.seq > 0);
-    const failures = activityEvents(host).filter(
+    const failures = activities(host).filter(
       (row) => row.activityKind === "provider.approval.respond.failed"
     );
     assert.equal(failures.length, 1);
@@ -417,7 +410,7 @@ async function adapterResolution(
 
 /** The persisted resolutions of one request in log order. */
 function closingRows(host: TestHost, requestId: string): ThreadActivityItem[] {
-  return activityEvents(host)
+  return activities(host)
     .filter(
       (row) =>
         (row.activityKind === "approval.resolved" || row.activityKind === "user-input.resolved") &&
@@ -616,7 +609,7 @@ describe("orchestrator — a card waiting on the user is never a stall", () => {
   beforeEach(() => mock.timers.enable({ apis: ["setTimeout"] }));
   afterEach(() => mock.timers.reset());
   const cancelRows = (host: TestHost): ThreadActivityItem[] =>
-    activityEvents(host).filter((row) => row.activityKind === "runtime.error");
+    activities(host).filter((row) => row.activityKind === "runtime.error");
 
   it("a question an earlier turn raised keeps a turn the provider started from being cancelled; closed, a quiet turn is", async () => {
     const host = createTestHost();
@@ -762,14 +755,14 @@ describe("orchestrator — interrupt", () => {
     await host.orchestrator.command(threadId, "interrupt", { commandId: cmd(), turnId: host.adapter.turnIds[0], cause });
     await host.settle();
     assert.ok(host.adapter.calls.some((call) => call.kind === "interruptTurn"), "it still interrupts");
-    const marks = activityEvents(host, threadId).filter((row) => row.activityKind === "session.stop-cascaded");
+    const marks = activities(host, threadId).filter((row) => row.activityKind === "session.stop-cascaded");
     assert.equal(marks.length, 1);
     assert.equal(marks[0]!.summary, "Stopped because “Plan the release” was interrupted");
     assert.deepEqual(marks[0]!.payload, cause);
     await host.orchestrator.command(threadId, "interrupt", { commandId: cmd() });
     await host.orchestrator.command(threadId, "interrupt", { commandId: cmd(), cause: { kind: "parent-stopped", action: "nuked" } });
     await host.settle();
-    assert.equal(activityEvents(host, threadId).filter((row) => row.activityKind === "session.stop-cascaded").length, 1, "no cause, no mark");
+    assert.equal(activities(host, threadId).filter((row) => row.activityKind === "session.stop-cascaded").length, 1, "no cause, no mark");
     await host.stop();
   });
 
@@ -797,7 +790,7 @@ describe("orchestrator — interrupt", () => {
     const cancelCall = host.adapter.calls[cancelIndex];
     assert.deepEqual(cancelCall?.detail, { requestId: "req-1", decision: "cancel" });
     // …and the resolutions are on the wire as resolved rows.
-    const resolved = activityEvents(host).filter((row) =>
+    const resolved = activities(host).filter((row) =>
       row.activityKind === "approval.resolved" || row.activityKind === "user-input.resolved"
     );
     assert.equal(resolved.length, 2);
@@ -851,7 +844,7 @@ describe("orchestrator — interrupt", () => {
     const result = await host.orchestrator.command(threadId, "interrupt", { commandId: cmd() });
     await host.settle();
     assert.ok(result.seq > 0, "the command still answers with a sequence");
-    const failures = activityEvents(host).filter(
+    const failures = activities(host).filter(
       (row) => row.activityKind === "provider.turn.interrupt.failed"
     );
     assert.equal(failures.length, 1);
@@ -865,7 +858,7 @@ describe("orchestrator — interrupt", () => {
     const threadId = await host.createThread();
     await host.orchestrator.command(threadId, "interrupt", { commandId: cmd(), cascade: false });
     await host.settle();
-    assert.ok(!activityEvents(host).some((row) => row.activityKind === "provider.turn.interrupt.failed"));
+    assert.ok(!activities(host).some((row) => row.activityKind === "provider.turn.interrupt.failed"));
     await host.stop();
   });
 });
@@ -954,7 +947,7 @@ describe("orchestrator — compaction", () => {
     releaseCompact();
     await host.settle();
 
-    const rows = activityEvents(host);
+    const rows = activities(host);
     const failures = rows.filter((row) => row.activityKind === "provider.turn.start.failed");
     assert.equal(failures.length, 2, "both compaction and queued message have a visible failure");
     assert.equal(host.adapter.lastTurn?.input, "first", "the queued input was never sent");
@@ -990,7 +983,7 @@ describe("orchestrator — compaction", () => {
       await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "after the stop" });
       await host.settle();
 
-      const failures = activityEvents(host).filter((row) => row.activityKind === "provider.turn.start.failed");
+      const failures = activities(host).filter((row) => row.activityKind === "provider.turn.start.failed");
       assert.deepEqual(
         failures.map((row) => (row.payload as { detail?: unknown }).detail),
         ["Context compaction was interrupted. Send this message again to continue."]
@@ -1305,7 +1298,7 @@ describe("orchestrator — session restart policy", () => {
     await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input: "go" });
     await host.settle();
     assert.equal(opencode.calls.filter((call) => call.kind === "startSession").length, 0);
-    const rows = activityEvents(host);
+    const rows = activities(host);
     const failure = rows.find((row) => row.activityKind === "provider.turn.start.failed");
     assert.ok(failure);
     await host.stop();
@@ -1582,7 +1575,7 @@ describe("orchestrator — revert", () => {
 
     assert.equal(grok.calls.filter((call) => call.kind === "rollbackThread").length, 0);
     assert.equal(host.checkpoints.pruned.length, 0, "nothing on disk was touched");
-    const failure = activityEvents(host).find(
+    const failure = activities(host).find(
       (row) => row.activityKind === "checkpoint.revert.failed"
     );
     assert.ok(failure);
@@ -1617,7 +1610,7 @@ describe("orchestrator — revert", () => {
     ]);
     assert.deepEqual(revertedTargets(host), [1]);
     assert.equal(
-      activityEvents(host).filter((row) => row.activityKind === "checkpoint.revert.failed")
+      activities(host).filter((row) => row.activityKind === "checkpoint.revert.failed")
         .length,
       0
     );
@@ -2055,7 +2048,7 @@ describe("orchestrator — queue while the session is down", () => {
     assert.equal(messages.length, 1);
     assert.equal(messages[0]?.payload.text, "still mine");
     // The message survives; the failure is a timeline row, not a lost turn.
-    const failure = activityEvents(host).find(
+    const failure = activities(host).find(
       (row) => row.activityKind === "provider.turn.start.failed"
     );
     assert.ok(failure);
@@ -2084,10 +2077,10 @@ describe("orchestrator — moving a running command to the background (Ctrl+B)",
     assert.ok(receipt.seq > 0);
     const call = host.adapter.calls.find((entry) => entry.kind === "backgroundTasks");
     assert.deepEqual(call?.detail, { toolUseId: "toolu_01" });
-    const requested = activityEvents(host).find((row) => row.activityKind === "background.requested");
+    const requested = activities(host).find((row) => row.activityKind === "background.requested");
     assert.ok(requested, "the user's request is a timeline activity");
     assert.equal(
-      activityEvents(host).some((row) => row.activityKind === "provider.background.failed"),
+      activities(host).some((row) => row.activityKind === "provider.background.failed"),
       false
     );
     await host.stop();
@@ -2167,7 +2160,7 @@ describe("orchestrator — stopping one background task (/task/stop)", () => {
       callsOf(host, "stopTask"),
       [{ taskId: WF }]
     );
-    const requested = activityEvents(host, threadId).find((row) => row.activityKind === "task-stop.requested");
+    const requested = activities(host, threadId).find((row) => row.activityKind === "task-stop.requested");
     assert.deepEqual(requested?.payload, { targetTaskId: WF });
     await finish();
   });
@@ -2184,7 +2177,7 @@ describe("orchestrator — stopping one background task (/task/stop)", () => {
     );
     assert.equal(host.adapter.calls.some((call) => call.kind === "stopTask"), false);
     assert.equal(
-      activityEvents(host, threadId).some((row) => row.activityKind === "task-stop.requested"),
+      activities(host, threadId).some((row) => row.activityKind === "task-stop.requested"),
       false
     );
     await finish();
@@ -2205,7 +2198,7 @@ describe("orchestrator — stopping one background task (/task/stop)", () => {
     host.adapter.failNext("failStopTask", new Error("control request timed out"));
     await host.orchestrator.command(threadId, "task/stop", { commandId: cmd(), taskId: WF });
     await host.settle();
-    const failed = activityEvents(host, threadId).find((row) => row.activityKind === "provider.task.stop.failed");
+    const failed = activities(host, threadId).find((row) => row.activityKind === "provider.task.stop.failed");
     assert.ok(failed, "the failure is a timeline row");
     assert.equal(failed.tone, "error");
     assert.equal((failed.payload as { targetTaskId?: unknown }).targetTaskId, WF);
@@ -2249,7 +2242,7 @@ describe("orchestrator — answering a question", () => {
         event.type === "thread.message-sent" && event.payload.text === "Which branch?\nmain"
     );
     assert.ok(message, "the answer is a user message row");
-    const resolved = activityEvents(host).find(
+    const resolved = activities(host).find(
       (row) => row.activityKind === "user-input.resolved" && row.id === "async-answer:codex-async:t:1"
     );
     assert.ok(resolved, "the card closes through the same activity a dismissal writes");
@@ -2307,7 +2300,7 @@ describe("orchestrator — answering a question", () => {
     const open = new Set(
       (host.orchestrator.summary(threadId)?.pendingRequests ?? []).map((entry) => entry.requestId)
     );
-    const dismissed = activityEvents(host).filter(
+    const dismissed = activities(host).filter(
       (row) => row.activityKind === "user-input.resolved"
     );
     assert.deepEqual(
@@ -3967,7 +3960,7 @@ describe("orchestrator — an approval is answered once, whoever answers first",
       { requestId: "req-1", decision: "accept" },
       { requestId: "req-2", decision: "decline" }
     ]);
-    assert.equal(activityEvents(host).filter((row) => row.activityKind === "provider.approval.respond.failed").length, 0);
+    assert.equal(activities(host).filter((row) => row.activityKind === "provider.approval.respond.failed").length, 0);
     await host.stop();
   });
 

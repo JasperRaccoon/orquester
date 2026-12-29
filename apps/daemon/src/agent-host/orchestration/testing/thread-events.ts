@@ -1,6 +1,6 @@
 /**
  * What a provider does to a test thread — a session state, a turn's end, a goal, an approval — pushed through
- * the sink as ingestion delivers it, and the waits and gates the tests around it use.
+ * the sink as ingestion delivers it, the waits and gates the tests around it use, and what the store and the adapter hold after.
  */
 
 import assert from "node:assert/strict";
@@ -8,15 +8,20 @@ import { mock } from "node:test";
 
 import type {
   AdapterGoalSupport,
+  DomainEvent,
   GoalUpdatedPayload,
   RuntimeEvent,
   ThreadActivityItem,
+  ThreadHead,
   ThreadSessionState
 } from "@orquester/api/agent-chat";
 
 import { runtimeEventToActivities } from "../../ingestion/activities.ts";
 import type { AppendableDomainEvent } from "../../services.ts";
+import { isContinuationPrompt } from "../continuation-prompt.ts";
+import type { FakeThreadStore } from "./fakes.ts";
 import type { TestHost } from "./harness.ts";
+import type { ScriptedCall } from "./scripted-adapter.ts";
 
 /** Codex's capability. */
 export const HOST_GOALS: AdapterGoalSupport = {
@@ -107,6 +112,26 @@ export function openApproval(
 /** The details of the default adapter's calls of one kind, in order. */
 export const callsOf = (host: TestHost, kind: string): unknown[] =>
   host.adapter.calls.filter((call) => call.kind === kind).map((call) => call.detail);
+
+/** The turns the default adapter was sent to continue what an earlier host cut. */
+export const continuationSends = (host: TestHost): ScriptedCall[] =>
+  host.adapter.calls.filter(
+    (call) => call.kind === "sendTurn" && isContinuationPrompt((call.detail as { input?: string }).input ?? "")
+  );
+
+/** A thread's events in a host's store. */
+export const logOf = ({ store }: Pick<TestHost, "store">, threadId = "thread-1"): DomainEvent[] => store.logs.get(threadId) ?? [];
+
+/** Every activity a thread's log holds, in order. */
+export const activities = (host: Pick<TestHost, "store">, threadId = "thread-1"): ThreadActivityItem[] =>
+  logOf(host, threadId).flatMap((event) => (event.type === "thread.activity-appended" ? [event.payload.activity] : []));
+
+/** A thread's persisted head. */
+export function headOf(store: FakeThreadStore, threadId: string): ThreadHead {
+  const head = store.heads.get(threadId);
+  assert.ok(head, "the head was persisted");
+  return head;
+}
 
 /** Advance native timers and the event clock to `ms` after this call. The test enables `mock.timers`. */
 export function clockFrom(host: TestHost): (ms: number) => Promise<void> {

@@ -16,6 +16,7 @@ import { CONTINUATION_PROMPT } from "../host-protocol.ts";
 import { isContinuationPrompt } from "./continuation-prompt.ts";
 import { isHostRestartPrompt, WAKE_NOTE_SUMMARY, wakeNoteDetail, wakePrompt, withWakeTask } from "./pending-wake.ts";
 import {
+  activities,
   createScriptedAdapter,
   createTestHost,
   type FakeThreadStore,
@@ -142,11 +143,7 @@ const sendsOf = (adapter: ScriptedAdapter): string[] =>
   adapter.calls.filter((call) => call.kind === "sendTurn" && call.threadId === THREAD).map((call) => String((call.detail as { input?: unknown }).input));
 
 const notesOf = (store: FakeThreadStore) =>
-  (store.logs.get(THREAD) ?? []).flatMap((event: DomainEvent) =>
-    event.type === "thread.activity-appended" && event.payload.activity.summary === WAKE_NOTE_SUMMARY
-      ? [event.payload.activity]
-      : []
-  );
+  activities({ store }, THREAD).filter((activity) => activity.summary === WAKE_NOTE_SUMMARY);
 
 const detailOf = (activity: { payload: unknown }): string => String((activity.payload as { detail?: unknown }).detail);
 
@@ -457,10 +454,7 @@ describe("a host that stops on a pending wake: the next one hands the agent the 
     scene.adapter.close();
     await scene.consumed;
     await host.stop();
-    const notice = host.store.logs
-      .get(THREAD)!
-      .flatMap((event) => (event.type === "thread.activity-appended" ? [event.payload.activity] : []))
-      .find((activity) => /background tasks stopped with the agent host/.test(activity.summary));
+    const notice = activities(host, THREAD).find((activity) => /background tasks stopped with the agent host/.test(activity.summary));
     assert.ok(notice);
     assert.match(detailOf(notice), /pnpm dev \(background task\)/);
     assert.match(detailOf(notice), /Fix: revocable auth sessions \(agent\)/);

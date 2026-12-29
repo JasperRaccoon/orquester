@@ -12,14 +12,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
-import type { DomainEvent, ThreadActivityItem } from "@orquester/api/agent-chat";
-
 import type { StartSessionInput } from "../adapter.ts";
 import { agentHostAuthValue, daemonRoutesForHost, type HostThreadProfile, type ThreadLaunchProfileResponse } from "../host-protocol.ts";
 import { writePreparedManifest } from "../../session-profiles/manifest.ts";
 import type { LaunchProfileAnswer } from "./launch-profile.ts";
 import { createDaemonLaunchProfileClient, parseLaunchProfileResponse } from "./launch-profile.ts";
-import { completeTurn, createTestHost, type TestHost } from "./testing/index.ts";
+import { activities, completeTurn, createTestHost, logOf, type TestHost } from "./testing/index.ts";
 
 const roots: string[] = [];
 after(async () => {
@@ -34,13 +32,6 @@ const V4: HostThreadProfile = { profileId: "p1", revision: "4", preparedDir: "/p
 
 const starts = (host: TestHost, threadId: string): StartSessionInput[] =>
   host.adapter.calls.filter((call) => call.kind === "startSession" && call.threadId === threadId).map((call) => call.detail as StartSessionInput);
-
-const logOf = (host: TestHost, threadId: string): DomainEvent[] => host.store.logs.get(threadId) ?? [];
-
-const activitiesOf = (host: TestHost, threadId: string): ThreadActivityItem[] =>
-  logOf(host, threadId)
-    .filter((event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> => event.type === "thread.activity-appended")
-    .map((event) => event.payload.activity);
 
 async function turn(host: TestHost, threadId: string, input = "work"): Promise<void> {
   await host.orchestrator.command(threadId, "turn", { commandId: cmd(), input });
@@ -140,7 +131,7 @@ describe("the refresh before a profile thread's session start", () => {
     assert.deepEqual(starts(host, threadId)[0]?.profile, persisted);
     assert.ok(host.logger.entries.some((entry) => /could not refresh/.test(entry.message)), "said so in the log");
     // …and in the chat: a recent profile edit may not apply to this start.
-    const warning = activitiesOf(host, threadId).find((row) => row.activityKind === "runtime.warning");
+    const warning = activities(host, threadId).find((row) => row.activityKind === "runtime.warning");
     assert.match(warning?.summary ?? "", /could not be reached.*last launched with/);
     assert.deepEqual(warning?.payload, { profileId: "p1", reason: "profile-refresh-unavailable" });
     assert.equal(host.store.heads.get(threadId)?.profileId, "p1", "still the profile, never Global");
@@ -182,7 +173,7 @@ describe("the refresh before a profile thread's session start", () => {
     assert.equal("profile" in host.launchConfigs.entries.get(threadId)!, false);
     const meta = logOf(host, threadId).filter((event) => event.type === "thread.meta-updated");
     assert.deepEqual(meta.map((event) => (event.payload as { profileId?: string }).profileId), [""]);
-    const notice = activitiesOf(host, threadId).find((row) => row.activityKind === "runtime.warning");
+    const notice = activities(host, threadId).find((row) => row.activityKind === "runtime.warning");
     assert.equal(notice?.summary, 'Agent Profile "Video" was deleted; this chat now uses Global.');
     assert.deepEqual(
       { profileId: (notice?.payload as Record<string, unknown>).profileId, previousProfileId: (notice?.payload as Record<string, unknown>).previousProfileId },

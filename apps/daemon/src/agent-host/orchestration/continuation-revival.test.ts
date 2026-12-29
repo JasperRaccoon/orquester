@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { AdapterCapabilities, DomainEvent, RuntimeEvent } from "@orquester/api/agent-chat";
+import type { AdapterCapabilities, RuntimeEvent } from "@orquester/api/agent-chat";
 
 import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import {
@@ -21,8 +21,10 @@ import {
 import { DeadlineExceededError } from "../support/deadline.ts";
 import { isContinuationPrompt } from "./continuation-prompt.ts";
 import {
+  activities,
   createScriptedAdapter,
   createTestHost,
+  headOf,
   type FakeThreadStore,
   type ScriptedAdapter,
   type TestHost
@@ -161,17 +163,6 @@ const sendsOf = (adapter: ScriptedAdapter): string[] =>
     .filter((call) => call.kind === "sendTurn" && call.threadId === THREAD)
     .map((call) => String((call.detail as { input?: unknown }).input));
 
-const headOf = (store: FakeThreadStore) => {
-  const head = store.heads.get(THREAD);
-  assert.ok(head);
-  return head;
-};
-
-const activities = (store: FakeThreadStore) =>
-  (store.logs.get(THREAD) ?? []).flatMap((event: DomainEvent) =>
-    event.type === "thread.activity-appended" ? [event.payload.activity] : []
-  );
-
 const SUBAGENT = { taskId: "agent-1", taskType: "local_agent", title: "S34: shrink shipped player size" };
 const SHELL = { taskId: "shell-1", taskType: "local_bash", title: "Wait for F check completion" };
 
@@ -180,13 +171,13 @@ describe("a restart continues every chat that had live work", () => {
     const first = await serve(claude());
     await workingTurn(first, [SUBAGENT]);
     assert.deepEqual(await deploy(first), [THREAD]);
-    assert.deepEqual(headOf(first.host.store).continueAfterRestart?.stoppedWork, [{ name: SUBAGENT.title, kind: "subagent" }]);
+    assert.deepEqual(headOf(first.host.store, THREAD).continueAfterRestart?.stoppedWork, [{ name: SUBAGENT.title, kind: "subagent" }]);
 
     const { next, sends } = await boot(first.host.store, claude(2));
     assert.equal(sends.length, 1);
     assert.match(sends[0]!, /^Orquester restarted while you were working, so your last turn was cut short\./);
     assert.match(sends[0]!, /The restart stopped these subagents: "S34: shrink shipped player size" \(subagent\)\. Relaunch the subagents/);
-    assert.equal(headOf(next.host.store).continueAfterRestart, undefined);
+    assert.equal(headOf(next.host.store, THREAD).continueAfterRestart, undefined);
     await shutDown(next);
   });
 
@@ -195,7 +186,7 @@ describe("a restart continues every chat that had live work", () => {
     await workingTurn(first, [SUBAGENT, SHELL]);
     await turnEnds(first);
     assert.deepEqual(await deploy(first), [THREAD], "marked although no turn runs");
-    const marker = headOf(first.host.store).continueAfterRestart;
+    const marker = headOf(first.host.store, THREAD).continueAfterRestart;
     assert.equal(marker?.revival, true);
     assert.equal(marker?.turnId, "turn-1", "it names the turn that ended");
 
@@ -203,7 +194,7 @@ describe("a restart continues every chat that had live work", () => {
     assert.equal(sends.length, 1);
     assert.match(sends[0]!, /^Orquester restarted while your subagents and background commands were still running\. Continue where you left off\./);
     assert.match(sends[0]!, /"S34: shrink shipped player size" \(subagent\), "Wait for F check completion" \(background command\)/);
-    assert.equal(headOf(next.host.store).session.status, "running");
+    assert.equal(headOf(next.host.store, THREAD).session.status, "running");
     await shutDown(next);
   });
 
@@ -242,7 +233,7 @@ describe("a restart continues every chat that had live work", () => {
     await workingTurn(first, [SUBAGENT]);
     await first.host.orchestrator.command(THREAD, "interrupt", { commandId: cmd(), turnId: first.turnId() });
     await first.host.settle();
-    assert.equal(headOf(first.host.store).session.status, "running", "the provider has not settled the turn yet");
+    assert.equal(headOf(first.host.store, THREAD).session.status, "running", "the provider has not settled the turn yet");
     assert.deepEqual(await deploy(first), []);
   });
 
@@ -282,7 +273,7 @@ describe("a restart continues every chat that had live work", () => {
     ]);
     await first.host.settle();
     assert.deepEqual(await deploy(first), [THREAD]);
-    assert.equal(headOf(first.host.store).continueAfterRestart?.requestCancelled, true);
+    assert.equal(headOf(first.host.store, THREAD).continueAfterRestart?.requestCancelled, true);
     const { next, sends } = await boot(first.host.store, claude(2));
     assert.equal(sends.length, 1);
     assert.match(sends[0]!, /cancelled by the restart: ask again if the action is still needed/);
@@ -318,7 +309,7 @@ describe("work that outlives the stop is never counted as stopped (Grok's shells
     const { next, sends } = await boot(first.host.store, grok(2));
     assert.deepEqual(sends, []);
     // The timeline says it runs on, as Grok's own teardown would: never "stopped with the host".
-    const rows = activities(first.host.store);
+    const rows = activities(first.host, THREAD);
     const closer = rows
       .filter((row) => row.activityKind === "task.completed")
       .map((row) => row.payload as { taskId?: string; leftRunning?: boolean })
@@ -365,15 +356,15 @@ describe("a crash revives what it stopped too", () => {
     const first = await serve(claude());
     await workingTurn(first, [SUBAGENT]);
     await turnEnds(first);
-    assert.equal(headOf(first.host.store).backgroundWorkLive, true, "meta.json says work runs");
+    assert.equal(headOf(first.host.store, THREAD).backgroundWorkLive, true, "meta.json says work runs");
     await shutDown(first); // a crash: no marker, no teardown
 
     const { next, sends } = await boot(first.host.store, claude(2));
     assert.equal(sends.length, 1);
     assert.match(sends[0]!, /^Orquester stopped unexpectedly while your subagents were still running\./);
     assert.match(sends[0]!, /"S34: shrink shipped player size" \(subagent\)/);
-    assert.equal(activities(next.host.store).filter((row) => row.summary === CRASH_RESUME_SUMMARY).length, 1);
-    assert.equal(headOf(next.host.store).backgroundWorkLive, undefined, "the mark has done its job");
+    assert.equal(activities(next.host, THREAD).filter((row) => row.summary === CRASH_RESUME_SUMMARY).length, 1);
+    assert.equal(headOf(next.host.store, THREAD).backgroundWorkLive, undefined, "the mark has done its job");
     await shutDown(next);
   });
 
@@ -383,7 +374,7 @@ describe("a crash revives what it stopped too", () => {
     first.adapter.live.delete(SUBAGENT.taskId);
     first.emit("task.completed", { taskId: SUBAGENT.taskId, status: "completed", summary: "done" });
     await turnEnds(first);
-    assert.equal(headOf(first.host.store).backgroundWorkLive, undefined, "cleared when the last task ended");
+    assert.equal(headOf(first.host.store, THREAD).backgroundWorkLive, undefined, "cleared when the last task ended");
     await shutDown(first);
     const { next, sends } = await boot(first.host.store, claude(2));
     assert.deepEqual(sends, []);
@@ -410,7 +401,7 @@ describe("a crash revives what it stopped too", () => {
     }
     const { next, sends } = await boot(scene.host.store, claude(4));
     assert.deepEqual(sends, [], "not a third time");
-    assert.equal(headOf(next.host.store).session.lastError, CRASH_RESUME_LIMIT_MESSAGE);
+    assert.equal(headOf(next.host.store, THREAD).session.lastError, CRASH_RESUME_LIMIT_MESSAGE);
     await shutDown(next);
   });
 });
@@ -434,7 +425,7 @@ describe("the loop cap", () => {
     await deploy(scene);
     const { next, sends } = await boot(scene.host.store, claude(40));
     assert.deepEqual(sends, [], "not a fourth time");
-    assert.equal(headOf(next.host.store).session.lastError, AUTO_CONTINUE_LOOP_MESSAGE);
+    assert.equal(headOf(next.host.store, THREAD).session.lastError, AUTO_CONTINUE_LOOP_MESSAGE);
     await shutDown(next);
   });
 
@@ -452,7 +443,7 @@ describe("the loop cap", () => {
     await deploy(scene);
     const { next, sends } = await boot(scene.host.store, claude(5));
     assert.deepEqual(sends, [], "not a fourth time");
-    assert.equal(headOf(next.host.store).session.lastError, AUTO_CONTINUE_LOOP_MESSAGE);
+    assert.equal(headOf(next.host.store, THREAD).session.lastError, AUTO_CONTINUE_LOOP_MESSAGE);
     await shutDown(next);
   });
 
@@ -490,13 +481,13 @@ describe("a continuation whose start fails", () => {
     await second.host.orchestrator.reconcile();
     await second.host.settle();
     await shutDown(second);
-    const head = headOf(second.host.store);
+    const head = headOf(second.host.store, THREAD);
     assert.equal(head.session.lastError, undefined, "not settled as failed");
     assert.equal(head.continueAfterRestart?.prepared, true);
 
     const { next, sends } = await boot(second.host.store, claude(3));
     assert.equal(sends.length, 1);
-    assert.equal(headOf(next.host.store).session.status, "running");
+    assert.equal(headOf(next.host.store, THREAD).session.status, "running");
     await shutDown(next);
   });
 
@@ -510,7 +501,7 @@ describe("a continuation whose start fails", () => {
     const { next } = await boot(first.host.store, adapter);
     await next.host.orchestrator.command(THREAD, "interrupt", { commandId: cmd() });
     await next.host.settle();
-    const head = headOf(next.host.store);
+    const head = headOf(next.host.store, THREAD);
     assert.equal(head.continueAfterRestart, undefined, "nothing left for a later host to continue either");
     assert.equal(head.session.status, "stopped", "no longer reads starting");
 
@@ -530,7 +521,7 @@ describe("a continuation whose start fails", () => {
     adapter.failNext("failStartSession", new DeadlineExceededError("session-open:claude", 30_000));
     const { next, sends } = await boot(first.host.store, adapter);
     assert.deepEqual(sends, [], "the first start timed out");
-    assert.notEqual(headOf(next.host.store).session.status, "error", "not settled: it is tried again");
+    assert.notEqual(headOf(next.host.store, THREAD).session.status, "error", "not settled: it is tried again");
 
     adapter.failNext("failStartSession", new DeadlineExceededError("session-open:claude", 30_000));
     t.mock.timers.tick(30_000);
@@ -540,7 +531,7 @@ describe("a continuation whose start fails", () => {
     t.mock.timers.tick(120_000);
     await next.host.settle();
     assert.equal(sendsOf(adapter).length, 1, "the second retry got through");
-    assert.equal(headOf(next.host.store).session.status, "running");
+    assert.equal(headOf(next.host.store, THREAD).session.status, "running");
     await shutDown(next);
   });
 
@@ -558,7 +549,7 @@ describe("a continuation whose start fails", () => {
       await next.host.settle();
     }
     assert.equal(adapter.calls.filter((call) => call.kind === "startSession").length, 3);
-    assert.equal(headOf(next.host.store).session.lastError, CONTINUATION_SEND_FAILED_MESSAGE);
+    assert.equal(headOf(next.host.store, THREAD).session.lastError, CONTINUATION_SEND_FAILED_MESSAGE);
     await shutDown(next);
   });
 
@@ -570,7 +561,7 @@ describe("a continuation whose start fails", () => {
     const adapter = claude(2);
     adapter.failNext("failStartSession", new Error("You've hit your usage limit"));
     const { next } = await boot(first.host.store, adapter);
-    assert.equal(headOf(next.host.store).session.lastError, CONTINUATION_SEND_FAILED_MESSAGE);
+    assert.equal(headOf(next.host.store, THREAD).session.lastError, CONTINUATION_SEND_FAILED_MESSAGE);
     t.mock.timers.tick(150_000);
     await next.host.settle();
     assert.equal(adapter.calls.filter((call) => call.kind === "startSession").length, 1);

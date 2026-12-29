@@ -20,14 +20,14 @@ import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import type {
   AttachmentRef,
   DomainEvent,
-  RuntimeEvent,
-  ThreadActivityItem
+  RuntimeEvent
 } from "@orquester/api/agent-chat";
 
 import type { GoalCommandResult, HostGoalCommand } from "../adapter.ts";
 import { runtimeEventToActivities } from "../ingestion/activities.ts";
 import { isAgentChatCommandError } from "./errors.ts";
 import {
+  activities,
   callsOf,
   clockFrom,
   completeTurn,
@@ -35,6 +35,7 @@ import {
   createTestHost,
   gateStart,
   HOST_GOALS,
+  logOf,
   openApproval,
   PROVIDER_GOALS,
   pushGoal,
@@ -64,23 +65,11 @@ function codexHost(
   return createTestHost({ ...hostOptions, adapters: { codex } });
 }
 
-function log(host: TestHost, threadId = "thread-1"): DomainEvent[] {
-  return host.store.logs.get(threadId) ?? [];
-}
-
-function activities(host: TestHost, threadId = "thread-1"): ThreadActivityItem[] {
-  return log(host, threadId)
-    .filter((event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> =>
-      event.type === "thread.activity-appended"
-    )
-    .map((event) => event.payload.activity);
-}
-
 function userMessages(
   host: TestHost,
   threadId = "thread-1"
 ): Array<Extract<DomainEvent, { type: "thread.message-sent" }>["payload"]> {
-  return log(host, threadId)
+  return logOf(host, threadId)
     .filter((event): event is Extract<DomainEvent, { type: "thread.message-sent" }> =>
       event.type === "thread.message-sent"
     )
@@ -196,7 +185,7 @@ describe("Codex's /goal is a host command", () => {
       "the text as typed (trimmed like every turn), on no turn"
     );
     assert.ok(
-      !log(host).some((event) => event.type === "thread.turn-start-requested"),
+      !logOf(host).some((event) => event.type === "thread.turn-start-requested"),
       "the host starts no turn: any turn Codex starts is its own"
     );
     assert.deepEqual(callsOf(host, "goalCommand"), [
@@ -249,7 +238,7 @@ describe("Codex's /goal is a host command", () => {
 
     assert.equal(userMessages(host).at(-1)?.turnId, "turn-1", "the running turn names it");
     assert.equal(
-      log(host).filter((event) => event.type === "thread.turn-start-requested").length,
+      logOf(host).filter((event) => event.type === "thread.turn-start-requested").length,
       1,
       "only the real turn's row"
     );
@@ -332,7 +321,7 @@ describe("Codex's /goal is a host command", () => {
   it("a malformed goal command is refused BEFORE anything is committed", async () => {
     const host = codexHost();
     const threadId = await host.createThread({ refId: "codex" });
-    const before = log(host).length;
+    const before = logOf(host).length;
 
     const refused = async (input: string, attachments?: AttachmentRef[]) => {
       const commandId = cmd();
@@ -360,7 +349,7 @@ describe("Codex's /goal is a host command", () => {
     await refused("/goal ship it", [file]);
     await host.settle();
 
-    assert.equal(log(host).length, before, "no bubble for a command that never ran");
+    assert.equal(logOf(host).length, before, "no bubble for a command that never ran");
     assert.deepEqual(callsOf(host, "goalCommand"), []);
     assert.deepEqual(callsOf(host, "startSession"), []);
     await host.stop();
@@ -383,7 +372,7 @@ describe("Codex's /goal is a host command", () => {
       await host.settle();
       assert.equal(adapter.lastTurn?.input, "/goal edit", adapter.id);
       assert.ok(
-        log(host, threadId).some((event) => event.type === "thread.turn-start-requested"),
+        logOf(host, threadId).some((event) => event.type === "thread.turn-start-requested"),
         adapter.id
       );
     }
@@ -772,14 +761,14 @@ describe("a goal's turns, its compaction, its errors and Stop", () => {
     await new Promise((resolve) => setImmediate(resolve));
 
     const refused = async (input: string): Promise<void> => {
-      const before = log(host).length;
+      const before = logOf(host).length;
       await assert.rejects(
         () => host.orchestrator.command(threadId, "turn", { commandId: cmd(), input }),
         (error: unknown) =>
           isAgentChatCommandError(error) &&
           error.code === "INVALID_COMMAND"
       );
-      assert.equal(log(host).length, before, "no bubble for a command that did not run");
+      assert.equal(logOf(host).length, before, "no bubble for a command that did not run");
     };
     await refused("/goal pause");
 
@@ -1378,10 +1367,10 @@ describe("`continuing`, the switch, Stop at a boundary, the model, /compact", ()
     assert.equal(continuing(host, threadId), true, "the turn just settled");
     host.clock.advance(60_000 - 1);
     assert.equal(continuing(host, threadId), true);
-    const events = log(host).length;
+    const events = logOf(host).length;
     host.clock.advance(2);
     assert.equal(continuing(host, threadId), false, "a continuation that never started is not work");
-    assert.equal(log(host).length, events, "the summary is recomputed on read — no event");
+    assert.equal(logOf(host).length, events, "the summary is recomputed on read — no event");
 
     // A turn running is continuing whatever the clock says…
     await sessionSet(host, { status: "running", activeTurnId: "codex-goal-2" });

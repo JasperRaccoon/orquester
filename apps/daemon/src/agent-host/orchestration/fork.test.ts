@@ -22,7 +22,6 @@ import {
   sessionToolMarkedData,
   type DomainEvent,
   type RuntimeEvent,
-  type ThreadActivityItem,
   type ThreadItem,
   type Turn
 } from "@orquester/api/agent-chat";
@@ -43,7 +42,7 @@ import {
   withForkHandoff,
   type ForkHandoffStore
 } from "./fork.ts";
-import { createScriptedAdapter, createTestHost, sessionSet, type TestHost } from "./testing/index.ts";
+import { activities, createScriptedAdapter, createTestHost, logOf, sessionSet, type TestHost } from "./testing/index.ts";
 import type { ScriptedAdapter } from "./testing/scripted-adapter.ts";
 
 let seq = 0;
@@ -350,19 +349,6 @@ async function snapshotOf(host: TestHost, threadId: string) {
   return (read as Extract<typeof read, { kind: "snapshot" }>).thread;
 }
 
-function logOf(host: TestHost, threadId: string): DomainEvent[] {
-  return host.store.logs.get(threadId) ?? [];
-}
-
-function activitiesOf(host: TestHost, threadId: string): ThreadActivityItem[] {
-  return logOf(host, threadId)
-    .filter(
-      (event): event is Extract<DomainEvent, { type: "thread.activity-appended" }> =>
-        event.type === "thread.activity-appended"
-    )
-    .map((event) => event.payload.activity);
-}
-
 /** A completed item of a history replay ({@link replayOf}). */
 const replayedItem = (itemId: string, payload: object) => ({ eventId: `h-${itemId}`, itemId, type: "item.completed", payload });
 
@@ -544,7 +530,7 @@ describe("forkThread", () => {
     });
     await host.settle();
     assert.equal(child.head.profileId, undefined, "Global");
-    const row = activitiesOf(host, "child").find((activity) => activity.activityKind === "runtime.warning");
+    const row = activities(host, "child").find((activity) => activity.activityKind === "runtime.warning");
     assert.equal(row?.summary, notice);
     assert.deepEqual(
       { profileId: (row?.payload as Record<string, unknown>).profileId, previousProfileId: (row?.payload as Record<string, unknown>).previousProfileId },
@@ -557,7 +543,7 @@ describe("forkThread", () => {
       profileFallback: { previousProfileId: "p1", notice }
     });
     await host.settle();
-    assert.equal(activitiesOf(host, "child-2").some((activity) => activity.activityKind === "runtime.warning"), false);
+    assert.equal(activities(host, "child-2").some((activity) => activity.activityKind === "runtime.warning"), false);
     await host.stop();
   });
 
@@ -609,7 +595,7 @@ describe("forkThread", () => {
     );
     await host.settle();
     assert.equal(result.strategy, "transcript");
-    const note = activitiesOf(host, "child").find((row) => row.activityKind === "thread.forked");
+    const note = activities(host, "child").find((row) => row.activityKind === "thread.forked");
     assert.ok(note, "the child says it was forked, and how");
     assert.match(JSON.stringify(note?.payload), /no fork of its own/);
 
@@ -765,7 +751,7 @@ describe("forkThread", () => {
     );
     await host.settle();
     assert.equal(result.strategy, "transcript");
-    const note = activitiesOf(host, "child").find((row) => row.activityKind === "thread.forked");
+    const note = activities(host, "child").find((row) => row.activityKind === "thread.forked");
     assert.match(JSON.stringify(note?.payload), /compacted after that turn/);
     assert.equal(
       claude.calls.some((call) => call.kind === "startSession" && call.threadId === "child"),
@@ -826,7 +812,7 @@ describe("forkThread", () => {
     const lost = await host.orchestrator.forkThread(wordless, forkRequest("child-2", "grok", {}));
     await host.settle();
     assert.equal(lost.strategy, "unavailable");
-    const row = activitiesOf(host, "child-2").find((activity) => activity.activityKind === "thread.forked");
+    const row = activities(host, "child-2").find((activity) => activity.activityKind === "thread.forked");
     assert.match(JSON.stringify(row?.payload), /could not be carried over/);
     assert.doesNotMatch(JSON.stringify(row?.payload), /before the first message/);
     await host.stop();
@@ -1122,7 +1108,7 @@ describe("forkThread: continue in another agent", () => {
     assert.deepEqual(result.lineage.forkedFrom, { messageId: second.replyId, turnId: second.turnId });
     assert.deepEqual([result.handoff?.carried, result.handoff?.total], [4, 4]);
 
-    const row = activitiesOf(host, "child").find((activity) => activity.activityKind === "thread.forked");
+    const row = activities(host, "child").find((activity) => activity.activityKind === "thread.forked");
     assert.match(row?.summary ?? "", /^Continued from "Test thread" \(Claude · test-model\)$/);
     assert.match((row?.payload as { detail?: string } | undefined)?.detail ?? "", /handed to Codex with your first message/);
     const continuation = (row?.payload as { continuation?: Record<string, unknown> }).continuation;
@@ -1241,7 +1227,7 @@ describe("forkThread: continue in another agent", () => {
     await host.settle();
     assert.equal(result.strategy, "empty");
     assert.equal(result.handoff, undefined);
-    const row = activitiesOf(host, "child").find((activity) => activity.activityKind === "thread.forked");
+    const row = activities(host, "child").find((activity) => activity.activityKind === "thread.forked");
     assert.match((row?.payload as { detail?: string } | undefined)?.detail ?? "", /Codex starts fresh/);
     await host.stop();
   });
