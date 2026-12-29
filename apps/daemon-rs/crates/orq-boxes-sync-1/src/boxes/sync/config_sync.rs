@@ -98,7 +98,7 @@ use rt::date::Date;
 use rt::events::Subscription;
 use rt::fs::{FsWatcher, MkdirOptions, ReadStreamOptions, RmOptions, WatchOptions, create_read_stream, watch as watch_fs};
 use rt::path;
-use rt::promise::Promise;
+use rt::promise::{Promise, enqueue_on};
 use rt::stream::Bytes;
 use rt::time::{Timer, set_timeout};
 use rt::{Error, ErrorClass, Result};
@@ -607,18 +607,10 @@ impl BoxConfigSyncService {
 
     /// Run `operation` once everything queued on the box is over. It never starts before this returned.
     fn enqueue<T: Clone + 'static>(&self, runtime: &Runtime, operation: impl Future<Output = Result<T>> + 'static) -> Promise<Result<T>> {
-        let before = runtime.chain.borrow().clone();
-        let result = rt::spawn(async move {
-            before.await;
+        enqueue_on(&runtime.chain, async move {
             rt::promise::after_microtasks(1).await;
             operation.await
-        });
-        let settled = result.clone();
-        let chain = rt::spawn(async move {
-            let _ = settled.await;
-        });
-        *runtime.chain.borrow_mut() = chain;
-        result
+        })
     }
 
     /// Background work: failures are logged (by kind, never content).
