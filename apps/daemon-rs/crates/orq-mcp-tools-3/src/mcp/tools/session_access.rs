@@ -8,16 +8,16 @@ use super::{row, set};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{ApprovalPreviewSection, SessionSummary};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    ApprovalPreviewFieldRow, RUNTIME_MODES, RuntimeMode, THREAD_TOOL_REFERENCE_KEY, ThreadLineageRelation, ThreadToolRelation, UNTRUSTED_NOTICE,
-    thread_tool_reference,
+    ApprovalPreviewFieldRow, RuntimeMode, THREAD_TOOL_REFERENCE_KEY, ThreadLineageRelation, ThreadToolRelation, UNTRUSTED_NOTICE,
+    agent_adapter_label, thread_tool_reference,
 };
-use orq_config_3::config_pkg::AgentAdapterId;
 use orq_contracts_1::mcp::daemon_api_contract::DaemonApi;
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text, result_bytes};
 use orq_mcp_2::mcp::addressing::{CanonicalProject, canonical_project, resolve_project};
 use orq_mcp_4::mcp::reads::{find_session, list_sessions};
 use orq_mcp_catalog_1::mcp::catalog::contract::{ApprovalPreview, ScopeClaim, ScopeContext, ThreadCaller, ToolCaller};
+use orq_mcp_gate_1::mcp::gate::turn_policy::breadth;
 use rt::json::{Map, Value};
 use rt::{Result, date, re, str16};
 use std::cmp::Ordering;
@@ -31,23 +31,10 @@ pub fn thread_caller(caller: &ToolCaller) -> Option<&ThreadCaller> {
 
 /// The caller as a card's title names it ("An agent" for an external caller).
 pub fn agent_label(caller: &ToolCaller) -> String {
-    let Some(caller) = caller.thread() else { return "An agent".to_owned() };
-    match caller.agent_id {
-        AgentAdapterId::Claude => "Claude",
-        AgentAdapterId::Codex => "Codex",
-        AgentAdapterId::Grok => "Grok",
-        AgentAdapterId::Opencode => "OpenCode",
-        other => other.as_str(),
-    }
-    .to_owned()
+    caller.thread().map_or("An agent", |caller| agent_adapter_label(caller.agent_id.as_str())).to_owned()
 }
 
 // --- Content rights and the scope claim ---
-
-/// A permission mode's breadth; an unknown one is the narrowest (fail closed).
-fn breadth(mode: RuntimeMode) -> Option<usize> {
-    RUNTIME_MODES.iter().position(|known| *known == mode)
-}
 
 /// Whether a chat caller may read the CONTENT of a target project without a card: its own project always; another
 /// project of its workspace from `auto`; any other project (and every project when the caller has none) only in `full-access`. A
@@ -165,7 +152,7 @@ pub fn chat_frame(caller: &ToolCaller, sessions: &[SessionSummary], target: &Ses
     let after = chat_thread_ref(caller, sessions, target, None);
     // The keys and a comma each beside the data they join: the measured object's braces cover the commas.
     let mut both = before.clone();
-    super::spread(&mut both, after.clone());
+    both.extend(after.clone());
     let bytes = if both.is_empty() { 0 } else { result_bytes(&both) };
     ChatFrame { before, after, bytes }
 }

@@ -5,7 +5,7 @@
 //! `project: "all"` is never carded: below Full access it is narrowed to the projects the caller may read without one (`auto`: its
 //! workspace; below: its own project).
 use super::session_access::{canonical_projects, project_card};
-use super::{row, set, spread};
+use super::{row, set};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{RegistryKind, SessionSummary, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -17,8 +17,7 @@ use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, cap_text, clip_text, result_bytes
 use orq_mcp_2::mcp::addressing::{canonical_project, resolve_project};
 use orq_mcp_4::mcp::reads::list_sessions;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ThreadCaller, Tier, ToolResultKind, ToolSpec,
-    define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, ThreadCaller, Tier, ToolSpec, define_tool,
 };
 use rt::json::{self, Map, Value};
 use rt::{Result, str16};
@@ -88,7 +87,7 @@ fn fit_hits(query: &str, views: &[Map<String, Value>], more_matches: bool, frame
             set(&mut answer, "omittedHits", omitted);
         }
         set(&mut answer, "indexed", true);
-        spread(&mut answer, frame.after.clone());
+        answer.extend(frame.after.clone());
         answer
     };
     let mut used = 0;
@@ -237,7 +236,7 @@ async fn run_search_sessions(args: SearchArgs, ctx: CallContext) -> Result<Map<S
         set(&mut answer, "truncated", false);
         set(&mut answer, "indexed", false);
         set(&mut answer, "hint", UNAVAILABLE_HINT);
-        spread(&mut answer, frame.after);
+        answer.extend(frame.after);
         return Ok(answer);
     }
     let found = json::get_array(&body, &["hits"]).map(Vec::as_slice).unwrap_or_default();
@@ -277,7 +276,6 @@ fn search_sessions() -> AnyOrquesterTool {
         toolset: ToolsetId::Core,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, scope_search_sessions, run_search_sessions)

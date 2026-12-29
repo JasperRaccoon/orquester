@@ -4,7 +4,7 @@
 //! It answers PROVIDER requests only — the questions and tool approvals in the thread snapshot.
 //! Orquester cards (tool approvals, boundary and secret cards, an older build's toolset cards) have their own ids, are never in
 //! that snapshot, and are answered only on their card route: an id of one is not found here.
-use super::{fields, object, row, spread, tool_error};
+use super::{fields, object, row, tool_error};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{ApprovalPreviewFieldRow, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentChatCommandName, ApprovalDecision, AttachmentRef};
@@ -17,7 +17,7 @@ use orq_mcp_4::mcp::reads::{SendCommandOptions, read_thread, require_chat_sessio
 use orq_mcp_4::mcp::views::{PendingApprovalView, PendingQuestionView, QuestionView, chat_detail, pending_approval_views, pending_question_views};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, MUTATING, OrquesterTool, ScopeClaim, ScopeContext, ScopeReads, ScopeSelf, ThreadCaller, Tier,
-    ToolCaller, ToolResultKind, ToolSpec, define_tool,
+    ToolCaller, ToolSpec, define_tool,
 };
 use orq_mcp_tools_3::mcp::tools::session_access::{SessionCardMore, chat_notice, chat_thread_ref, session_among_tabs, session_card, session_claim};
 use orq_mcp_tools_3::mcp::tools::sessions::SESSION_ID_FIELD;
@@ -423,8 +423,8 @@ async fn run_respond(args: RespondArgs, ctx: CallContext) -> Result<Map<String, 
     let tabs = session_among_tabs(api, &args.session_id).await?;
     // The detail carries the target's words (its last reply, plan, requests): marked as another chat's data.
     let mut out = chat_notice(caller, &args.session_id);
-    spread(&mut out, result);
-    spread(&mut out, chat_thread_ref(caller, &tabs.sessions, &tabs.summary, None));
+    out.extend(result);
+    out.extend(chat_thread_ref(caller, &tabs.sessions, &tabs.summary, None));
     Ok(out)
 }
 
@@ -449,7 +449,6 @@ fn respond_to_request() -> AnyOrquesterTool {
         toolset: ToolsetId::ChatExtras,
         tier: Tier::Act.into(),
         annotations: MUTATING,
-        result_kind: ToolResultKind::Json,
     };
     define_tool(
         OrquesterTool::new(spec, respond_scope, run_respond)

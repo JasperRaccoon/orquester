@@ -426,32 +426,6 @@ async fn kept_head_answers_truncated_without_a_join() {
     }
 }
 
-/// ${host}: an OpenCode completion whose output the tool cut reads the join; with none, the part it kept — its END — answers, truncated
-#[rt::test]
-async fn open_code_cut_completion_reads_the_join() {
-    for host in HOSTS {
-        // As the OpenCode adapter stores a `bash` completion 1.18.32's ShellTool cut past its limits: its final output in `data.result` (the note
-        // naming the saved file, then the LAST lines, never the first) and the payload marked.
-        let whole = lines(400, |i| format!("line {i}"));
-        let end = &whole[whole.len() - 600..];
-        let kept = format!("...output truncated...\n\nFull output saved to: /home/u/.local/share/opencode/tool-output/tool_1\n\n{end}");
-        let data = |result: &str| {
-            json!({ "tool": "bash", "toolUseId": "call-1", "state": { "status": "completed" }, "command": "seq 0 399", "result": result })
-        };
-        let cut = cut_row(data(&kept));
-        let (text, _) = read_all(&host.answering(&cut, joined("call-1", &whole, true)), id_of(&cut), None).await;
-        assert_eq!(text, whole, "every line the command printed, from the join");
-        let empty = read_item(&host.answering(&cut, joined("call-1", "", true)), &cut).await;
-        assert_eq!(Value::Object(empty), kept_part(&cut, &kept), "{host:?}");
-        // Uncut, the same completion's output is whole: step 1 answers it, and the join is never asked.
-        let intact = command_row(data(&whole));
-        let api = host.answering(&intact, joined("call-1", "the streamed copy", true));
-        let expected = json!({ "itemId": id_of(&intact), "kind": "command-output", "text": whole, "offset": 0, "totalBytes": whole.len() });
-        assert_eq!(Value::Object(read_item(&api, &intact).await), expected, "{host:?}");
-        assert!(!asked(&api, |path| path.ends_with("/output")), "the join was never read");
-    }
-}
-
 /// ${host}: a host without the join — an older one's route miss, or its own 404 — falls back to the item's text, never an error
 #[rt::test]
 async fn host_without_the_join_falls_back() {

@@ -13,13 +13,6 @@ fn set(object: &mut Map<String, Value>, key: &str, value: impl Serialize) {
     object.insert(key.to_owned(), json::to_value(&value));
 }
 
-/// `{ ...target, ...source }`.
-fn spread(target: &mut Map<String, Value>, source: Map<String, Value>) {
-    for (key, value) in source {
-        target.insert(key, value);
-    }
-}
-
 /// `{ ...value }` of something that serialises to an object.
 fn object_of(value: &impl Serialize) -> Map<String, Value> {
     match json::to_value(value) {

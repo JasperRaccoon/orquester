@@ -36,10 +36,7 @@ impl Harness {
         let thread = with(&snap, json!({ "head": with(&snap["head"], here.clone()) }));
         let sessions: Value = sessions.iter().map(|session| with(session, here.clone())).collect();
         api.on(DaemonMethod::Get, "/api/sessions", reply(200, sessions))
-            .on(DaemonMethod::Get, "/api/sessions/c1/thread", reply(200, json!({ "kind": "snapshot", "thread": thread })))
-            .on(DaemonMethod::Get, "/api/registry", reply(200, registry()))
-            .on(DaemonMethod::Get, "/api/agent/providers", reply(200, providers()))
-            .on(DaemonMethod::Get, "/api/agent-accounts", reply(200, accounts()));
+            .on(DaemonMethod::Get, "/api/sessions/c1/thread", reply(200, json!({ "kind": "snapshot", "thread": thread })));
         Self { api, _dir: dir }
     }
 
@@ -71,29 +68,6 @@ impl Harness {
     fn uploaded(&self) -> Vec<String> {
         self.api.uploads.borrow().iter().map(|upload| upload.meta.name.clone()).collect()
     }
-}
-
-fn registry() -> Value {
-    json!({ "shells": [], "ides": [], "fileExplorers": [], "browsers": [], "agents": [
-        { "id": "claude", "kind": "agent", "name": "Claude Code", "bin": ["claude"], "enabled": true, "installState": "idle", "chat": { "adapter": "claude" } },
-        { "id": "grok", "kind": "agent", "name": "Grok Build", "bin": ["grok"], "enabled": false, "installState": "idle", "chat": { "adapter": "grok" } }
-    ] })
-}
-
-fn providers() -> Value {
-    let effort = json!({ "id": "effort", "label": "Effort", "type": "select", "options": [{ "id": "medium", "label": "Medium", "isDefault": true }, { "id": "high", "label": "High" }] });
-    json!({ "hostInstanceId": "h", "providers": [{
-        "id": "claude", "refIds": ["claude"], "installed": true, "version": "2", "status": "ready", "auth": { "status": "authenticated" }, "checkedAt": stamp(0), "slashCommands": [], "skills": [],
-        "capabilities": { "sessionModelSwitch": "in-session", "supportsConversationRollback": true, "showPlanModeToggle": true, "reportsContextWindow": true, "compaction": { "type": "slash-command", "command": "/compact" } },
-        "models": [{ "slug": "default", "name": "Default", "isDefault": true, "capabilities": { "optionDescriptors": [effort] } }, { "slug": "haiku", "name": "Haiku", "capabilities": null }]
-    }] })
-}
-
-fn accounts() -> Value {
-    json!({ "accounts": [
-        { "id": "acc-1", "agent": "claude", "label": "jasperclaude", "email": null, "plan": null, "needsReauth": false, "createdAt": stamp(0), "importedAt": stamp(0) },
-        { "id": "acc-2", "agent": "codex", "label": "e@x.io", "email": "e@x.io", "plan": null, "needsReauth": false, "createdAt": stamp(0), "importedAt": stamp(0) }
-    ], "defaults": { "claude": "acc-1", "codex": "acc-2", "grok": null } })
 }
 
 fn questions() -> [Value; 3] {

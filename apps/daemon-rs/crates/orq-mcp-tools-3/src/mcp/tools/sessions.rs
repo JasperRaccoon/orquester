@@ -10,7 +10,7 @@ use super::session_access::{
     SessionCardMore, by_attention, canonical_projects, chat_frame, chat_notice, chat_thread_ref, has_content_rights, project_card, session_among_tabs,
     session_card, session_claim,
 };
-use super::{object_of, row, set, spread};
+use super::{object_of, row, set};
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{RegistryKind, SYSTEM_ACCOUNT_ID, SessionActivityState, SessionSummary, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
@@ -31,7 +31,7 @@ use orq_mcp_4::mcp::views::{
 };
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPreview, Audience, CallContext, DESTRUCTIVE, MUTATING_IDEMPOTENT, OrquesterTool, PerCall, READ_ONLY, ScopeClaim, ScopeContext,
-    ScopeReads, ScopeSelf, Tier, ToolAnnotations, ToolResultKind, ToolSpec, define_tool,
+    ScopeReads, ScopeSelf, Tier, ToolAnnotations, ToolSpec, define_tool,
 };
 use orq_mcp_gate_1::mcp::gate::turn_policy::runtime_modes_up_to;
 use orq_mcp_tools_1::mcp::history::{ReadOlderHistoryOptions, read_older_history, unavailable_hint};
@@ -172,7 +172,6 @@ fn session_tool<A>(name: &str, title: &str, description: &str, toolset: ToolsetI
         toolset,
         tier: tier.into(),
         annotations,
-        result_kind: ToolResultKind::Json,
     }
 }
 
@@ -184,8 +183,8 @@ fn reading(reads: ScopeReads) -> ScopeClaim {
 /// `{ ...frame.before, ...data, ...frame.after }`.
 fn framed(before: Map<String, Value>, data: Map<String, Value>, after: Map<String, Value>) -> Map<String, Value> {
     let mut result = before;
-    spread(&mut result, data);
-    spread(&mut result, after);
+    result.extend(data);
+    result.extend(after);
     result
 }
 
@@ -305,7 +304,7 @@ async fn run_list_sessions(args: ListArgs, ctx: CallContext) -> Result<Map<Strin
     if rows.len() < sessions.len() {
         set(&mut result, "more", sessions.len() - rows.len());
     }
-    spread(&mut result, frame);
+    result.extend(frame);
     if omitted {
         set(&mut result, "hint", format!("Rows marked contentOmitted leave out the goal's text: {CONTENT_OMITTED_HINT}."));
     }
@@ -369,7 +368,7 @@ async fn run_get_session(args: SessionArgs, ctx: CallContext) -> Result<Map<Stri
     if summary.kind != RegistryKind::AgentChat {
         let mut result = Map::new();
         set(&mut result, "session", session_view(summary, &build_view_context(api).await?));
-        spread(&mut result, reference);
+        result.extend(reference);
         return Ok(result);
     }
     let readable = match ctx.caller.thread() {
@@ -425,7 +424,7 @@ async fn run_get_session(args: SessionArgs, ctx: CallContext) -> Result<Map<Stri
         set(&mut result, "contentOmitted", true);
         set(&mut result, "hint", CONTENT_OMITTED_HINT);
     }
-    spread(&mut result, reference);
+    result.extend(reference);
     Ok(result)
 }
 
@@ -496,7 +495,7 @@ struct TranscriptArgs {
     max_chars: i64,
 }
 
-/// The transcript as read_transcript has always answered it (the pre-catalog tool, moved here from `messages.rs`), within `max_chars`.
+/// The transcript within `max_chars`, before the chat frame.
 async fn read_transcript_record(api: &dyn DaemonApi, args: &TranscriptArgs, max_chars: i64) -> Result<Map<String, Value>> {
     let session_id = &args.session_id;
     require_chat_session(api, session_id).await?;
@@ -613,7 +612,7 @@ fn fit_files(files: &[CheckpointFile], budget: i64) -> FittedFiles<'_> {
     FittedFiles { files: &files[..kept], omitted: files.len() - kept }
 }
 
-/// A turn's diff within `budget` bytes of result (the pre-catalog get_turn_diff's answer at the full cap).
+/// A turn's diff within `budget` bytes of result.
 async fn turn_diff(api: &dyn DaemonApi, session_id: &str, turn: Option<f64>, ignore_whitespace: bool, budget: i64) -> Result<Map<String, Value>> {
     require_chat_session(api, session_id).await?;
     let snap = read_thread(api, session_id).await?;
@@ -741,7 +740,7 @@ async fn scope_update_session(args: UpdateArgs, ctx: ScopeContext) -> Result<Sco
         }
         // Never broader: a chat it created may run in the caller's mode or a narrower one. A caller mode the catalogue does not know
         // allows none (fail closed: `runtime_modes_up_to` is empty for it).
-        let allowed = runtime_modes_up_to(caller.runtime_mode.as_str());
+        let allowed = runtime_modes_up_to(caller.runtime_mode);
         if let Some(mode) = args.runtime_mode.filter(|mode| !allowed.contains(mode)) {
             let allowed = allowed.into_iter().map(RuntimeMode::as_str).collect::<Vec<_>>().join(", ");
             let allowed = json::non_empty(Some(&allowed)).unwrap_or("none");
@@ -905,7 +904,7 @@ async fn run_update_session(args: UpdateArgs, ctx: CallContext) -> Result<Map<St
     if !ctx.caller.is_external() {
         let sessions = list_sessions(api, None).await?;
         let target = SessionSummary { title: session.title, ..summary };
-        spread(&mut result, chat_thread_ref(&ctx.caller, &sessions, &target, None));
+        result.extend(chat_thread_ref(&ctx.caller, &sessions, &target, None));
     }
     Ok(result)
 }
@@ -1140,7 +1139,7 @@ async fn commanded(api: &dyn DaemonApi, session_id: &str, seq: i64) -> Result<Ma
     Ok(result)
 }
 
-/// The GUI's "Rewind to here" (the pre-catalog revert_session).
+/// The GUI's "Rewind to here".
 async fn rewind(ctx: &CallContext, session_id: &str, keep_turns: f64) -> Result<Map<String, Value>> {
     let api = &*ctx.api;
     let invalid = |message: String| Err(ToolError::new("INVALID_ARGUMENT", message).into());

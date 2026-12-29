@@ -1,8 +1,7 @@
 //! Port of apps/daemon/src/mcp/tools/secrets.ts
 //!
 //! Catalog family `secrets`: `request_secret`, chat-only, in the `core` group.
-//! Ported from the session toolkit `session-tools/secrets/` (adapted from T3 Code, MIT) with
-//! behaviour unchanged and the description trimmed to the target.
+//! Adapted from T3 Code, MIT.
 //!
 //! Where the value goes:
 //! - the daemon keeps the typed value in memory only, in the waiting call (`agent_chat/secret_requests.rs`, reached through
@@ -19,8 +18,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     SECRET_REQUEST_TIMEOUT_MS, SECRET_REQUEST_TOOL_NAME, SECRET_REQUEST_VALUE_KEY, SecretRequestOutcome, SecretRequestRecord,
 };
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, OrquesterTool, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolResultKind, ToolSpec, ToolsetId,
-    define_tool,
+    AnyOrquesterTool, Audience, CallContext, OrquesterTool, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolSpec, ToolsetId, define_tool,
 };
 use orq_session_tools_1::session_tools::contract::{SessionSecretRequestInput, SessionSecretRequestResult};
 use rt::json::{self, Map, Value};
@@ -89,7 +87,6 @@ fn request_secret() -> AnyOrquesterTool {
             idempotent_hint: Some(false),
             open_world_hint: Some(false),
         },
-        result_kind: ToolResultKind::Json,
     };
     // It changes nothing Orquester keeps: the card and the value live only as long as this call.
     let scope = async |_args: SecretArgs, ctx: ScopeContext| Ok(own_chat_claim(&ctx, ScopeReads::None, false));
