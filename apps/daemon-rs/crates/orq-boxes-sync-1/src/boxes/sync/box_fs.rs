@@ -40,6 +40,8 @@ pub struct BoxFile {
 pub struct BoxTree {
     pub files: IndexMap<String, BoxFile>,
     pub dirs: IndexSet<String>,
+    /// Paths the box says are there but closed to its agent: what is at or below them is not known.
+    pub closed: IndexSet<String>,
 }
 
 const READDIR_CONCURRENCY: usize = 32;
@@ -72,23 +74,33 @@ struct Listed {
     mtime_ms: f64,
 }
 
-/// The box's answer, or `None` when it says that the path is not there or closed to its agent. Any other failure (a lost link, a timeout)
-/// says nothing about the path and is returned.
-fn or_closed<T>(answer: Result<T>) -> Result<Option<T>> {
+/// What the box says about a path.
+enum BoxAnswer<T> {
+    Found(T),
+    Absent,
+    /// Its agent may not read it.
+    Closed,
+}
+
+/// The box's answer. A failure that says nothing about the path (a lost link, a timeout) is returned.
+fn or_closed<T>(answer: Result<Option<T>>) -> Result<BoxAnswer<T>> {
     match answer {
-        Ok(answer) => Ok(Some(answer)),
-        Err(error) if is_absent_error(&error) || matches!(error.code(), Some("EACCES" | "EPERM")) => Ok(None),
+        Ok(Some(answer)) => Ok(BoxAnswer::Found(answer)),
+        Ok(None) => Ok(BoxAnswer::Absent),
+        Err(error) if is_absent_error(&error) => Ok(BoxAnswer::Absent),
+        Err(error) if matches!(error.code(), Some("EACCES" | "EPERM")) => Ok(BoxAnswer::Closed),
         Err(error) => Err(error),
     }
 }
 
-/// The entries of a box dir whose name is text; none when it is gone or closed to the box's agent.
-async fn list_box_dir(connection: &dyn BoxConnection, host_path: &str, signal: Option<&AbortSignal>) -> Result<Vec<Listed>> {
+/// The entries of a box dir whose name is text (none when it is gone); `None` when it is closed to the box's agent.
+async fn list_box_dir(connection: &dyn BoxConnection, host_path: &str, signal: Option<&AbortSignal>) -> Result<Option<Vec<Listed>>> {
     let params = rt::json::to_value(&BoxPathParams { path: box_path_of(connection, host_path)? });
-    let entries = match or_closed(connection.request_value("fs.readdir", params, request_options(signal)).await)? {
-        Some(Value::Array(entries)) => entries,
-        Some(_) => return Err(Error::type_error("entries is not iterable")),
-        None => Vec::new(),
+    let entries = match or_closed(connection.request_value("fs.readdir", params, request_options(signal)).await.map(Some))? {
+        BoxAnswer::Found(Value::Array(entries)) => entries,
+        BoxAnswer::Found(_) => return Err(Error::type_error("entries is not iterable")),
+        BoxAnswer::Absent => Vec::new(),
+        BoxAnswer::Closed => return Ok(None),
     };
     let listed = |entry: &Value| {
         Some(Listed {
@@ -98,7 +110,7 @@ async fn list_box_dir(connection: &dyn BoxConnection, host_path: &str, signal: O
             mtime_ms: entry.get("mtimeMs").and_then(Value::as_f64).unwrap_or_default(),
         })
     };
-    Ok(entries.iter().filter_map(listed).collect())
+    Ok(Some(entries.iter().filter_map(listed).collect()))
 }
 
 /// Walk box dirs below each of `starts` (host paths). `accept(host_path, is_dir)` decides what is entered or reported. Box-side symlinks to
@@ -114,7 +126,14 @@ pub async fn walk_box(
     let tree = RefCell::new(BoxTree::default());
     let queue: RefCell<VecDeque<(String, usize)>> = RefCell::default();
     for start in starts {
-        let Some(info) = box_stat(connection, start, signal).await? else { continue };
+        let info = match or_closed(box_stat(connection, start, signal).await)? {
+            BoxAnswer::Found(info) => info,
+            BoxAnswer::Absent => continue,
+            BoxAnswer::Closed => {
+                tree.borrow_mut().closed.insert(start.clone());
+                continue;
+            }
+        };
         if info.kind == BoxFsKind::Dir {
             if accept(start, true) {
                 tree.borrow_mut().dirs.insert(start.clone());
@@ -129,7 +148,11 @@ pub async fn walk_box(
         let (tree, queue) = (&tree, &queue);
         async move {
             signal.map_or(Ok(()), AbortSignal::throw_if_aborted)?;
-            for entry in list_box_dir(connection, &path, signal).await? {
+            let Some(entries) = list_box_dir(connection, &path, signal).await? else {
+                tree.borrow_mut().closed.insert(path);
+                return Ok(());
+            };
+            for entry in entries {
                 if !is_safe_entry_name(&entry.name) {
                     continue;
                 }
@@ -147,15 +170,16 @@ pub async fn walk_box(
                             tree.borrow_mut().files.insert(child, file);
                         }
                     }
-                    "symlink" if accept(&child, false) => {
-                        let target = or_closed(box_stat(connection, &child, signal).await)?.flatten();
-                        if let Some(target) = target
-                            && target.kind == BoxFsKind::File
-                        {
+                    "symlink" if accept(&child, false) => match or_closed(box_stat(connection, &child, signal).await)? {
+                        BoxAnswer::Found(target) if target.kind == BoxFsKind::File => {
                             let file = BoxFile { path: child.clone(), size: target.size, mtime_ms: target.mtime_ms };
                             tree.borrow_mut().files.insert(child, file);
                         }
-                    }
+                        BoxAnswer::Closed => {
+                            tree.borrow_mut().closed.insert(child);
+                        }
+                        _ => {}
+                    },
                     _ => {}
                 }
             }
@@ -266,7 +290,7 @@ pub async fn stat_box_files(connection: &dyn BoxConnection, paths: &[String], si
     let by_dir: Vec<(String, IndexSet<String>)> = by_dir.into_iter().collect();
     for_each_limited(&by_dir, STAT_READDIR_CONCURRENCY, async |(dir, names)| {
         signal.map_or(Ok(()), AbortSignal::throw_if_aborted)?;
-        for entry in list_box_dir(connection, dir, signal).await? {
+        for entry in list_box_dir(connection, dir, signal).await?.unwrap_or_default() {
             if entry.kind != "file" || !names.contains(&entry.name) {
                 continue;
             }

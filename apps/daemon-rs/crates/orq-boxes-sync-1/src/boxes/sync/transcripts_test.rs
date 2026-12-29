@@ -455,6 +455,51 @@ async fn long_cwd_name() {
     assert_eq!(read(&real), line(2));
 }
 
+/// a short box name for a cwd over 200 characters mirrors into the host folder that already holds the session
+#[rt::test]
+async fn long_cwd_name_with_a_short_box_name() {
+    let f = fixture_with(None, |cwd| IndexMap::from([(cwd.to_owned(), "/p".to_owned())]));
+    let long = "x".repeat(190);
+    let cwd = join(&[&f.cwd, &long]);
+    let prefix = claude_project_dir_name(&cwd)[..200].to_owned();
+    let (own, other) = (format!("{prefix}-1dz4k7q"), format!("{prefix}-other"));
+    let box_dir = f.local(&[&f.home, "projects", &claude_project_dir_name(&format!("/p/{long}"))]);
+    put(&join(&[&f.shared, &own, "s1.jsonl"]), &line(1));
+    put(&join(&[&f.shared, &other, "o1.jsonl"]), &line(9));
+    put(&join(&[&box_dir, "s1.jsonl"]), &lines(&[1, 2]));
+    let request = |id: &str| TranscriptRequest { cwd: cwd.clone(), ..f.claude(Some(id)) };
+    f.pull(&request("s1")).await;
+    let mut folders = fs::readdir(&f.shared).unwrap();
+    folders.sort();
+    assert_eq!(folders, [own.clone(), other]);
+    assert_eq!(read(&join(&[&f.shared, &own, "s1.jsonl"])), lines(&[1, 2]));
+
+    // No host folder holds this one.
+    put(&join(&[&box_dir, "s2.jsonl"]), &line(3));
+    f.pull(&request("s2")).await;
+    assert_eq!(fs::readdir(&f.shared).unwrap().len(), 3);
+}
+
+/// a pull fails when a dir of the session is closed to the box's agent; the rest is mirrored
+#[rt::test]
+async fn closed_session_dir_fails_the_pull() {
+    let f = fixture();
+    let folder = claude_project_dir_name(&f.cwd);
+    let subagents = join(&[&f.home, "projects", &folder, "s1", "subagents"]);
+    put(&f.local(&[&f.home, "projects", &folder, "s1.jsonl"]), &line(1));
+    put(&f.local(&[&subagents, "agent-a.jsonl"]), &line(9));
+    let (request, denied) = (f.connection.request.borrow().clone(), subagents.clone());
+    f.connection.request.replace(Rc::new(move |method, params, options| {
+        if method == "fs.readdir" && params["path"] == *denied {
+            return Box::pin(async { Err(Error::new("permission denied").with_code("EACCES")) });
+        }
+        request(method, params, options)
+    }));
+    let error = f.sync.pull_after_turn("b1", &f.claude(Some("s1")), signal()).await.unwrap_err();
+    assert_eq!(error.message(), format!("the box's agent may not read {subagents}"));
+    assert_eq!(read(&join(&[&f.shared, &folder, "s1.jsonl"])), line(1));
+}
+
 /// Codex: rollouts of the thread mirror by tail; nothing else under the home moves
 #[rt::test]
 async fn codex_rollouts() {

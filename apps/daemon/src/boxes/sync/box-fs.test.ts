@@ -66,7 +66,7 @@ test("the read-back hasher (no hash tool in the box) hashes whole files and requ
   assert.equal(missing, null);
 });
 
-test("a box dir that is gone or closed lists nothing; a listing the link lost fails the walk", async (t) => {
+test("a box dir that is gone lists nothing and a closed one is reported; a listing the link lost fails the walk", async (t) => {
   const dir = await tempDir(t);
   await writeFile(join(dir, "f.txt"), "x");
   const { connection } = spyBox();
@@ -79,7 +79,7 @@ test("a box dir that is gone or closed lists nothing; a listing the link lost fa
 
   for (code of ["ENOENT", "EACCES"]) {
     const tree = await walkBox(connection, [dir], () => true);
-    assert.deepEqual([[...tree.dirs], tree.files.size], [[dir], 0], code);
+    assert.deepEqual([[...tree.dirs], tree.files.size, [...tree.closed]], [[dir], 0, code === "EACCES" ? [dir] : []], code);
   }
   code = "BOX_DISCONNECTED";
   await assert.rejects(walkBox(connection, [dir], () => true), { code });

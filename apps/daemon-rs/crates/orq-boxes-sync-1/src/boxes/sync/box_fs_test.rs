@@ -77,7 +77,7 @@ async fn the_read_back_hasher_hashes_whole_files_and_prefixes() {
     assert_eq!(exec_box_hasher(connection, items, None).await.unwrap(), [hello_sha256.clone(), hello_sha256, None]);
 }
 
-/// a box dir that is gone or closed lists nothing; a listing the link lost fails the walk
+/// a box dir that is gone lists nothing and a closed one is reported; a listing the link lost fails the walk
 #[rt::test]
 async fn a_listing_the_link_lost_fails_the_walk() {
     let dir = scratch();
@@ -94,10 +94,10 @@ async fn a_listing_the_link_lost_fails_the_walk() {
     }));
     let starts = [dir.path().to_owned()];
 
-    for closed in ["ENOENT", "EACCES"] {
-        code.replace(closed);
+    for (answer, closed) in [("ENOENT", IndexSet::new()), ("EACCES", starts.iter().cloned().collect())] {
+        code.replace(answer);
         let tree = walk_box(&*connection, &starts, &|_, _| true, None).await.unwrap();
-        assert_eq!((tree.dirs, tree.files.len()), (starts.iter().cloned().collect(), 0), "{closed}");
+        assert_eq!((tree.dirs, tree.files.len(), tree.closed), (starts.iter().cloned().collect(), 0, closed), "{answer}");
     }
     code.replace("BOX_DISCONNECTED");
     let error = walk_box(&*connection, &starts, &|_, _| true, None).await.unwrap_err();

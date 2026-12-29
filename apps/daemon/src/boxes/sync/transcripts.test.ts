@@ -311,6 +311,43 @@ test("a cwd name over 200 characters keeps the box's hashed folder name, away fr
   assert.equal(await readFile(real, "utf8"), LINE(2));
 });
 
+test("a short box name for a cwd over 200 characters mirrors into the host folder that already holds the session", async (t) => {
+  const f = await fixture(t, { realpaths: (cwd) => ({ [cwd]: "/p" }) });
+  const cwd = join(f.cwd, "x".repeat(190));
+  const prefix = claudeProjectDirName(cwd).slice(0, 200);
+  const boxDir = f.box.local(join(f.home, "projects", claudeProjectDirName(`/p/${"x".repeat(190)}`)));
+  await put(join(f.shared, `${prefix}-1dz4k7q`, "s1.jsonl"), LINE(1));
+  await put(join(f.shared, `${prefix}-other`, "o1.jsonl"), LINE(9));
+  await put(join(boxDir, "s1.jsonl"), LINE(1) + LINE(2));
+  const request = { agent: "claude" as const, configRoot: f.home, cwd };
+  await f.sync.pullAfterTurn("b1", { ...request, sessionRef: "s1" }, signal());
+  assert.deepEqual((await readdir(f.shared)).sort(), [`${prefix}-1dz4k7q`, `${prefix}-other`]);
+  assert.equal(await readFile(join(f.shared, `${prefix}-1dz4k7q`, "s1.jsonl"), "utf8"), LINE(1) + LINE(2));
+
+  // No host folder holds this one.
+  await put(join(boxDir, "s2.jsonl"), LINE(3));
+  await f.sync.pullAfterTurn("b1", { ...request, sessionRef: "s2" }, signal());
+  assert.equal((await readdir(f.shared)).length, 3);
+});
+
+test("a pull fails when a dir of the session is closed to the box's agent; the rest is mirrored", async (t) => {
+  const f = await fixture(t);
+  const dir = join(f.home, "projects", claudeProjectDirName(f.cwd));
+  await put(f.box.local(join(dir, "s1.jsonl")), LINE(1));
+  await put(f.box.local(join(dir, "s1", "subagents", "agent-a.jsonl")), LINE(9));
+  const request = f.box.request.bind(f.box);
+  f.box.request = (async (method: "fs.readdir", params: { path: string }) => {
+    if (method === "fs.readdir" && params.path === join(dir, "s1", "subagents")) {
+      throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+    }
+    return request(method, params);
+  }) as typeof f.box.request;
+  await assert.rejects(f.sync.pullAfterTurn("b1", { agent: "claude", configRoot: f.home, cwd: f.cwd, sessionRef: "s1" }, signal()), {
+    message: `the box's agent may not read ${join(dir, "s1", "subagents")}`
+  });
+  assert.equal(await readFile(join(f.shared, claudeProjectDirName(f.cwd), "s1.jsonl"), "utf8"), LINE(1));
+});
+
 test("Codex: rollouts of the thread mirror by tail; nothing else under the home moves", async (t) => {
   const f = await fixture(t);
   const codexHome = join(f.base, "app", "agent-accounts", "codex", "c1", "home");

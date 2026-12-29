@@ -31,6 +31,8 @@ export interface BoxFile {
 export interface BoxTree {
   files: Map<string, BoxFile>;
   dirs: Set<string>;
+  /** Paths the box says are there but closed to its agent: what is at or below them is not known. */
+  closed: Set<string>;
 }
 
 const READDIR_CONCURRENCY = 32;
@@ -49,21 +51,22 @@ export async function boxStat(connection: BoxConnection, hostPath: string, signa
 }
 
 /**
- * The box's answer, or null when it says that the path is not there or closed to its agent. Any
- * other failure (a lost link, a timeout) says nothing about the path and is thrown.
+ * The box's answer; null when it says that the path is not there, `"closed"` when its agent may
+ * not read it. Any other failure (a lost link, a timeout) says nothing about the path and is thrown.
  */
-async function orClosed<T>(answer: Promise<T>): Promise<T | null> {
+async function orClosed<T>(answer: Promise<T>): Promise<T | null | "closed"> {
   try {
     return await answer;
   } catch (error) {
+    if (isAbsentError(error)) return null;
     const code = (error as NodeJS.ErrnoException | null)?.code;
-    if (isAbsentError(error) || code === "EACCES" || code === "EPERM") return null;
+    if (code === "EACCES" || code === "EPERM") return "closed";
     throw error;
   }
 }
 
-/** The entries of a box dir; none when it is gone or closed to the box's agent. */
-async function listBoxDir(connection: BoxConnection, hostPath: string, signal?: AbortSignal): Promise<BoxFsDirEntry[]> {
+/** The entries of a box dir (none when it is gone), or `"closed"` to the box's agent. */
+async function listBoxDir(connection: BoxConnection, hostPath: string, signal?: AbortSignal): Promise<BoxFsDirEntry[] | "closed"> {
   return (await orClosed(connection.request("fs.readdir", { path: boxPathOf(connection, hostPath) }, { signal }))) ?? [];
 }
 
@@ -81,12 +84,14 @@ export async function walkBox(
   accept: (hostPath: string, isDir: boolean) => boolean,
   signal?: AbortSignal
 ): Promise<BoxTree> {
-  const tree: BoxTree = { files: new Map(), dirs: new Set() };
+  const tree: BoxTree = { files: new Map(), dirs: new Set(), closed: new Set() };
   const queue: { path: string; depth: number }[] = [];
   for (const start of starts) {
-    const info = await boxStat(connection, start, signal);
+    const info = await orClosed(boxStat(connection, start, signal));
     if (info === null) continue;
-    if (info.kind === "dir") {
+    if (info === "closed") {
+      tree.closed.add(start);
+    } else if (info.kind === "dir") {
       if (accept(start, true)) {
         tree.dirs.add(start);
         queue.push({ path: start, depth: 0 });
@@ -105,7 +110,12 @@ export async function walkBox(
         active += 1;
         void (async () => {
           signal?.throwIfAborted();
-          for (const entry of await listBoxDir(connection, path, signal)) {
+          const entries = await listBoxDir(connection, path, signal);
+          if (entries === "closed") {
+            tree.closed.add(path);
+            return;
+          }
+          for (const entry of entries) {
             if (typeof entry?.name !== "string" || !isSafeEntryName(entry.name)) continue;
             const child = `${path}/${entry.name}`;
             if (entry.kind === "dir") {
@@ -117,7 +127,8 @@ export async function walkBox(
               if (accept(child, false)) tree.files.set(child, { path: child, size: entry.size, mtimeMs: entry.mtimeMs });
             } else if (entry.kind === "symlink" && accept(child, false)) {
               const target = await orClosed(boxStat(connection, child, signal));
-              if (target?.kind === "file") tree.files.set(child, { path: child, size: target.size, mtimeMs: target.mtimeMs });
+              if (target === "closed") tree.closed.add(child);
+              else if (target?.kind === "file") tree.files.set(child, { path: child, size: target.size, mtimeMs: target.mtimeMs });
             }
           }
         })()
@@ -211,7 +222,9 @@ export async function statBoxFiles(connection: BoxConnection, paths: readonly st
   const out = new Map<string, BoxFile>();
   await forEachLimited([...byDir], STAT_READDIR_CONCURRENCY, async ([dir, names]) => {
     signal?.throwIfAborted();
-    for (const entry of await listBoxDir(connection, dir, signal)) {
+    const entries = await listBoxDir(connection, dir, signal);
+    if (entries === "closed") return;
+    for (const entry of entries) {
       if (entry?.kind !== "file" || !names.has(entry.name)) continue;
       const path = `${dir}/${entry.name}`;
       out.set(path, { path, size: entry.size, mtimeMs: entry.mtimeMs });

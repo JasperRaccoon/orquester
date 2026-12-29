@@ -25,7 +25,8 @@
  * its realpath instead (macOS: `/var` → `/private/var`), so the encoded folder of each spelling is
  * read and mapped to the host's own encoding of `cwd`; a resume pushes into each spelling. A name
  * over 200 characters keeps the hash of the side it comes from: it cannot be computed here, and
- * the readers match only the prefix.
+ * the readers match only the prefix. A pull from a box name too short to have one goes to the host
+ * folder that holds the session already, and to a computed suffix only when none does.
  *
  * **The box is untrusted.** Every name a box lists must be one plain path segment (`walkBox` drops
  * the rest), a session id must be one too, and a host write lands only below the session dir's
@@ -216,9 +217,11 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
         return;
       }
       const files: FileToMirror[] = [];
+      const closed = new Set<string>();
       const pairs = await this.dirPairs(connection, request, signal);
       for (const pair of pairs) {
         const tree = await walkBox(connection, [pair.box], (path, isDir) => this.inSession(request, pair.box, path, isDir), signal);
+        for (const path of tree.closed) closed.add(path);
         for (const file of tree.files.values()) {
           const rel = file.path.slice(pair.box.length + 1);
           if (!isSafeRelPath(rel) || rel.split("/").some(isTempName)) continue;
@@ -228,6 +231,7 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
         }
       }
       await this.mirrorToHost(connection, files, signal);
+      if (closed.size > 0) throw new Error(`the box's agent may not read ${[...closed].join(", ")}`);
       if (request.agent === "claude" && request.sessionRef !== null) {
         await this.dropMovedHostCopies(connection, pairs, request.sessionRef, signal);
       }
@@ -353,7 +357,7 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
           if (boxName.length > CLAUDE_DIR_NAME_MAX && hostName.length <= CLAUDE_DIR_NAME_MAX) continue;
           for (const name of hostNames) add(name, claudeFolderFor(boxName, name));
         } else if (boxName.length <= CLAUDE_DIR_NAME_MAX) {
-          add(claudeFolderFor(hostName, boxName), boxName);
+          add((await this.hostFolderHolding(projects, hostName, request.sessionRef)) ?? claudeFolderFor(hostName, boxName), boxName);
         } else {
           for (const name of await this.boxPrefixMatches(connection, projects, boxName, signal)) add(claudeFolderFor(hostName, name), name);
         }
@@ -488,6 +492,17 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
     const prefix = `${name.slice(0, CLAUDE_DIR_NAME_MAX)}-`;
     const entries = await readdir(dir).catch(() => [] as string[]);
     return entries.filter((entry) => entry.startsWith(prefix));
+  }
+
+  /** For a cwd name over the limit: the host folder with that prefix holding the session, the newest transcript's when several do. */
+  private async hostFolderHolding(projects: string, hostName: string, sessionRef: string | null): Promise<string | null> {
+    if (hostName.length <= CLAUDE_DIR_NAME_MAX || sessionRef === null) return null;
+    let newest: { name: string; mtimeMs: number } | null = null;
+    for (const name of await this.prefixMatches(projects, hostName)) {
+      const local = await orAbsent(lstat(`${projects}/${name}/${sessionRef}.jsonl`));
+      if (local?.isFile() && (newest === null || local.mtimeMs > newest.mtimeMs)) newest = { name, mtimeMs: local.mtimeMs };
+    }
+    return newest?.name ?? null;
   }
 
   private async boxPrefixMatches(connection: BoxConnection, dir: string, name: string, signal: AbortSignal): Promise<string[]> {

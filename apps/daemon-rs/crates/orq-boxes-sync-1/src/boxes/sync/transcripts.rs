@@ -26,7 +26,8 @@
 //! its realpath instead (macOS: `/var` → `/private/var`), so the encoded folder of each spelling is
 //! read and mapped to the host's own encoding of `cwd`; a resume pushes into each spelling. A name
 //! over 200 characters keeps the hash of the side it comes from: it cannot be computed here, and
-//! the readers match only the prefix.
+//! the readers match only the prefix. A pull from a box name too short to have one goes to the host
+//! folder that holds the session already, and to a computed suffix only when none does.
 //!
 //! **The box is untrusted.** Every name a box lists must be one plain path segment (`walk_box` drops
 //! the rest), a session id must be one too, and a host write lands only below the session dir's
@@ -453,7 +454,8 @@ impl BoxTranscriptSyncService {
                         host_names.iter().for_each(|name| add(name, &claude_folder_for(&box_name, name)));
                     }
                 } else if box_name.len() <= CLAUDE_DIR_NAME_MAX {
-                    add(&claude_folder_for(&host_name, &box_name), &box_name);
+                    let holding = self.host_folder_holding(&projects, &host_name, request.session_ref.as_deref()).await?;
+                    add(&holding.unwrap_or_else(|| claude_folder_for(&host_name, &box_name)), &box_name);
                 } else {
                     for name in self.box_prefix_matches(connection, &projects, &box_name, signal).await? {
                         add(&claude_folder_for(&host_name, &name), &name);
@@ -619,6 +621,20 @@ impl BoxTranscriptSyncService {
         let prefix = format!("{}-", &name[..CLAUDE_DIR_NAME_MAX]);
         let entries = rt::fs::readdir(dir).await.unwrap_or_default();
         entries.into_iter().filter(|entry| entry.starts_with(&prefix)).collect()
+    }
+
+    /// For a cwd name over the limit: the host folder with that prefix holding the session, the newest transcript's when several do.
+    async fn host_folder_holding(&self, projects: &str, host_name: &str, session_ref: Option<&str>) -> Result<Option<String>> {
+        let Some(session_ref) = session_ref.filter(|_| host_name.len() > CLAUDE_DIR_NAME_MAX) else { return Ok(None) };
+        let mut newest: Option<(String, f64)> = None;
+        for name in self.prefix_matches(projects, host_name).await {
+            let local = or_absent(rt::fs::lstat(&format!("{projects}/{name}/{session_ref}.jsonl")).await)?;
+            let Some(local) = local.filter(|local| local.is_file()) else { continue };
+            if newest.as_ref().is_none_or(|(_, mtime_ms)| local.mtime_ms() > *mtime_ms) {
+                newest = Some((name, local.mtime_ms()));
+            }
+        }
+        Ok(newest.map(|(name, _)| name))
     }
 
     async fn box_prefix_matches(&self, connection: &Connection, dir: &str, name: &str, signal: &AbortSignal) -> Result<Vec<String>> {
@@ -1042,10 +1058,12 @@ impl BoxTranscriptSyncService {
             return self.opencode_pull(&connection, request, signal).await;
         }
         let mut files: Vec<FileToMirror> = Vec::new();
+        let mut closed: IndexSet<String> = IndexSet::new();
         let pairs = self.dir_pairs(&connection, request, signal, false).await?;
         for pair in &pairs {
             let accept = |path: &str, is_dir: bool| Self::in_session(request, &pair.r#box, path, is_dir);
             let tree = walk_box(&*connection, std::slice::from_ref(&pair.r#box), &accept, Some(signal)).await?;
+            closed.extend(tree.closed);
             for file in tree.files.into_values() {
                 let rel = file.path.get(pair.r#box.len() + 1..).unwrap_or_default().to_owned();
                 if !is_safe_rel_path(&rel) || rel.split('/').any(is_temp_name) {
@@ -1061,6 +1079,10 @@ impl BoxTranscriptSyncService {
             }
         }
         self.mirror_to_host(&connection, &files, signal).await?;
+        if !closed.is_empty() {
+            let paths: Vec<String> = closed.into_iter().collect();
+            return Err(Error::new(format!("the box's agent may not read {}", paths.join(", "))));
+        }
         if request.agent == BoxSyncAgent::Claude
             && let Some(session_ref) = &request.session_ref
         {
