@@ -41,6 +41,15 @@ const DC_KNOWN_OPEN_LOOKUPS: usize = 25;
 
 const SCOPES: &str = "an HTTP access token with Repository write (and Project read) permission";
 
+/// What `ssh` prints when it could not connect, verify the host or log in. DC's "shell request failed" is not one of them: it
+/// follows a successful login.
+fn ssh_failure() -> &'static Regex {
+    rt::re!(
+        r"denied|refused|unable|error|connect to host|could not resolve|timed out|timeout, server|verification failed|connection (?:closed|reset) by|kex_exchange_identification|invalid format|too many authentication failures",
+        "i"
+    )
+}
+
 fn without_trailing_slashes(url: &str) -> &str {
     url.trim_end_matches('/')
 }
@@ -543,10 +552,11 @@ impl GitProvider for BitbucketServerProvider {
         let mut parts = json::non_empty(ctx.url.ssh_host.as_deref())?.split(':');
         let (host, port) = (parts.next().unwrap_or_default(), json::non_empty(parts.next()));
         let login = ctx.login.clone();
-        // DC's SSH endpoint has no fixed greeting, so treat any non-error output as success rather than matching a login out of it.
+        // DC's SSH endpoint has no fixed greeting, so treat any output that is no ssh failure as success rather than matching a
+        // login out of it.
         let parse = move |text: &str| {
             let message = str16::slice(text, 0, 200).into_owned();
-            if !text.is_empty() && !rt::re!(r"denied|refused|unable|error", "i").test(text) {
+            if !text.is_empty() && !ssh_failure().test(text) {
                 return SshProbeResult { ok: true, login: Some(login.clone()), message: Some(message) };
             }
             let message = if message.is_empty() { "No response from the SSH endpoint.".to_owned() } else { message };

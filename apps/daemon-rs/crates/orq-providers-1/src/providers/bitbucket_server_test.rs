@@ -171,6 +171,25 @@ fn ssh_probe_uses_the_ssh_host() {
     assert!(probe(UrlContext { ssh_host: None, ..ctx() }).is_none());
 }
 
+/// sshProbe reports an ssh that could not connect as failed
+#[test]
+fn ssh_probe_reports_a_failed_connection() {
+    let probe = BITBUCKET_SERVER_PROVIDER.ssh_probe(&AccountUrlContext { url: ctx(), login: "jdoe".into(), email: None }).unwrap();
+    for text in [
+        "ssh: connect to host bb.corp.com port 7999: Connection timed out",
+        "ssh: Could not resolve hostname bb.corp.com: Name or service not known",
+        "Host key verification failed.",
+        "kex_exchange_identification: Connection closed by remote host",
+        "Connection closed by 10.0.0.7 port 7999",
+    ] {
+        let probed = (probe.parse)(text);
+        assert_eq!((probed.ok, probed.login, probed.message.as_deref()), (false, None, Some(text)));
+    }
+    let logged_in = "shell request failed on channel 0";
+    let probed = (probe.parse)(logged_in);
+    assert_eq!((probed.ok, probed.login.as_deref(), probed.message.as_deref()), (true, Some("jdoe"), Some(logged_in)));
+}
+
 /// SSH key uploads preserve manual fallback, duplicate and algorithm errors
 #[rt::test]
 async fn ssh_key_uploads_tell_errors_apart() {

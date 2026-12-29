@@ -48,6 +48,13 @@ const DC_KNOWN_OPEN_LOOKUPS = 25;
 
 const SCOPES = "an HTTP access token with Repository write (and Project read) permission";
 
+/**
+ * What `ssh` prints when it could not connect, verify the host or log in. DC's "shell request failed"
+ * is not one of them: it follows a successful login.
+ */
+const SSH_FAILURE =
+  /denied|refused|unable|error|connect to host|could not resolve|timed out|timeout, server|verification failed|connection (?:closed|reset) by|kex_exchange_identification|invalid format|too many authentication failures/i;
+
 /** Deep link to the instance's per-user SSH keys page (manual-upload fallback). */
 function manualKeysUrl(baseUrl: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/plugins/servlet/ssh/account/keys`;
@@ -608,10 +615,10 @@ export const bitbucketServerProvider: GitProvider = {
     return {
       target: `git@${host}`,
       port: port ? Number(port) : undefined,
-      // DC's SSH endpoint has no fixed greeting, so treat any non-error output
-      // as success rather than matching a login out of it.
+      // DC's SSH endpoint has no fixed greeting, so treat any output that
+      // is no ssh failure as success rather than matching a login out of it.
       parse: (text) =>
-        text && !/denied|refused|unable|error/i.test(text)
+        text && !SSH_FAILURE.test(text)
           ? { ok: true, login: ctx.login, message: text.slice(0, 200) }
           : { ok: false, message: text.slice(0, 200) || "No response from the SSH endpoint." }
     };
