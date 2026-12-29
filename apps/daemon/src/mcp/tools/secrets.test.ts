@@ -1,6 +1,5 @@
 /**
- * `request_secret` as the catalog serves it, ported from
- * `session-tools/secrets/index.test.ts` and run through THE executor as
+ * `request_secret` as the catalog serves it, run through THE executor as
  * a chat caller: strict arguments, each outcome's result, the value only
  * in a provided answer's result (and named for the host's masking), the
  * waiting call's signal and delivery promise handed to the port.

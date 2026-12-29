@@ -1,8 +1,5 @@
 /**
- * Catalog family `secrets`: `request_secret`, chat-only, in the
- * `core` group. Ported from the session toolkit
- * `session-tools/secrets/` (adapted from T3 Code, MIT) with
- * behaviour unchanged and the description trimmed to the target.
+ * Catalog family `secrets`: `request_secret`, chat-only, in the `core` group. Adapted from T3 Code, MIT.
  *
  * Where the value goes:
  * - the daemon keeps the typed value in memory only, in the waiting call
@@ -86,7 +83,6 @@ export const secretsFamily: readonly AnyOrquesterTool[] = [
       causesTurnIn: []
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    resultKind: "json",
     secretResultKeys: [SECRET_REQUEST_VALUE_KEY],
     run: async (args, ctx) => {
       const caller = ctx.caller;

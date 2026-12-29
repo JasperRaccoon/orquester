@@ -131,7 +131,7 @@ function pointAtQuestion(error: ToolError, batches: readonly Batch[]): ToolError
 
 type AnswerArgs = { sessionId: string; requestId?: string; answers: Record<string, Answer>; attachments?: Record<string, AttachmentInput[]> };
 
-/** Answer a pending question, every question at once (the pre-catalog answer_question). */
+/** Answer a pending question, every question at once. */
 async function answer(api: DaemonApi, args: AnswerArgs, caller: ToolCaller): Promise<Record<string, unknown>> {
   const chat = caller.kind === "thread";
   await requireChatSession(api, args.sessionId);
@@ -176,7 +176,7 @@ async function answer(api: DaemonApi, args: AnswerArgs, caller: ToolCaller): Pro
   return { seq, session: await chatDetail(api, args.sessionId) };
 }
 
-/** Close a dismissible question without answering it (the pre-catalog dismiss_question). */
+/** Close a dismissible question without answering it. */
 async function dismiss(api: DaemonApi, args: { sessionId: string; requestId?: string }): Promise<Record<string, unknown>> {
   await requireChatSession(api, args.sessionId);
   const snap = await readThread(api, args.sessionId);
@@ -186,7 +186,7 @@ async function dismiss(api: DaemonApi, args: { sessionId: string; requestId?: st
   return { seq, session: await chatDetail(api, args.sessionId) };
 }
 
-/** Decide a provider tool approval with one of its offered decisions (the pre-catalog resolve_approval). External only. */
+/** Decide a provider tool approval with one of its offered decisions. External only. */
 async function decide(api: DaemonApi, args: { sessionId: string; requestId?: string; decision: ApprovalDecision }): Promise<Record<string, unknown>> {
   await requireChatSession(api, args.sessionId);
   const snap = await readThread(api, args.sessionId);
@@ -265,16 +265,15 @@ const respondToRequest = defineTool({
       ] }
     ),
   annotations: MUTATING,
-  resultKind: "json",
   async run(args, { api, caller }) {
     const problem = responseProblem(args);
     if (problem) throw new ToolError("INVALID_ARGUMENT", problem);
     const result =
       args.decision !== undefined
-        ? await decide(api, { sessionId: args.sessionId, ...(args.requestId !== undefined ? { requestId: args.requestId } : {}), decision: args.decision })
+        ? await decide(api, { ...args, decision: args.decision })
         : args.dismiss
-          ? await dismiss(api, { sessionId: args.sessionId, ...(args.requestId !== undefined ? { requestId: args.requestId } : {}) })
-          : await answer(api, { sessionId: args.sessionId, ...(args.requestId !== undefined ? { requestId: args.requestId } : {}), answers: args.answers!, ...(args.attachments !== undefined ? { attachments: args.attachments } : {}) }, caller);
+          ? await dismiss(api, args)
+          : await answer(api, { ...args, answers: args.answers! }, caller);
     if (caller.kind !== "thread") return result;
     const { summary, sessions } = await sessionAmongTabs(api, args.sessionId);
     // The detail carries the target's words (its last reply, plan, requests): marked as another chat's data.
