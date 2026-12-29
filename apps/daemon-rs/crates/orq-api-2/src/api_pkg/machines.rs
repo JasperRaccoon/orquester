@@ -297,6 +297,8 @@ string_enum! {
         RestartFailed = "restart-failed",
         /// A `tailscale serve` change on the daemon host failed for another reason; the message carries Tailscale's line.
         TailscaleServeFailed = "tailscale-serve-failed",
+        /// A machine was removed, but the reset of its settings is not in `machines.json`; the message says why.
+        SettingsNotSaved = "settings-not-saved",
     }
 }
 pub const MACHINE_PROBLEM_CODES: &[MachineProblemCode] = MachineProblemCode::ALL;

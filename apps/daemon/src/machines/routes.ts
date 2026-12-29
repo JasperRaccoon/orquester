@@ -36,14 +36,12 @@ import {
 import type { CallerPrincipal } from "@orquester/api/agent-chat";
 
 import type { MachineRegistry, MachineViewer } from "./registry.ts";
-import { MachineStoreReadOnlyError } from "./store.ts";
+import { MachineStoreError } from "./store.ts";
 
 /** What removal needs from the box service. */
 export interface MachineRemoval {
   /** Unpair a paired machine (`ByoMachines.remove`): uninstall, revoke, delete the record. */
-  removeBox(boxId: string): Promise<{ uninstalled: boolean }>;
-  /** Every bring-your-own box id now (to find the one "Pair over SSH" created). */
-  byoBoxIds(): string[];
+  removeBox(boxId: string): Promise<{ uninstalled: boolean; leftovers?: string[] }>;
   /** Whether the Ephemeral AI VMs plugin is on (pairing needs it). */
   pairingEnabled(): boolean;
 }
@@ -211,7 +209,9 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
         return await run(request);
       } catch (error) {
         if (error instanceof MachineRouteError) return reply.code(error.status).send({ code: error.code, message: error.message });
-        if (error instanceof MachineStoreReadOnlyError) return reply.code(409).send({ code: "MACHINE_INVALID_REQUEST", message: error.message });
+        if (error instanceof MachineStoreError) {
+          return error.readOnly ? reply.code(409).send({ code: "MACHINE_INVALID_REQUEST", message: error.message }) : reply.code(500).send({ code: "MACHINES_ERROR", message: error.message });
+        }
         const box = error as { status?: unknown; code?: unknown; message?: unknown } | null;
         if (box && box.code === "BOX_IN_USE" && typeof box.message === "string") return reply.code(409).send({ code: "MACHINE_IN_USE", message: box.message });
         logger.error("[machines] a route failed", error instanceof Error ? error.message : String(error));
@@ -264,10 +264,28 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
     handle(async (request: IdRequest): Promise<RemoveMachineResponse> => {
       const machine = ownerMachine(request, "removes a machine");
       if (machine.self) throw new MachineRouteError(409, "MACHINE_UNSUPPORTED", "The machine Orquester runs on can't be removed.");
-      let uninstalled = false;
-      if (machine.boxId !== null) ({ uninstalled } = await boxes.removeBox(machine.boxId));
-      await registry.resetMachine(machine.id);
-      return { uninstalled, problems: [] };
+      if (machine.boxId === null) {
+        await registry.resetMachine(machine.id);
+        return { uninstalled: false, problems: [] };
+      }
+      const { uninstalled, leftovers } = await boxes.removeBox(machine.boxId);
+      // The machine is unpaired whatever else fails: what is left to do is reported, not thrown.
+      const problems: MachineProblem[] = [];
+      if (leftovers) {
+        problems.push({
+          code: "sudo-unavailable",
+          machineId: machine.id,
+          message: `${machine.name} could not delete files Orquester added, because its account has no passwordless sudo: ${leftovers.join(", ")}.`,
+          fix: `Delete them on ${machine.name} with sudo.`
+        });
+      }
+      try {
+        await registry.resetMachine(machine.id);
+      } catch (error) {
+        if (!(error instanceof MachineStoreError)) throw error;
+        problems.push({ code: "settings-not-saved", machineId: machine.id, message: `${machine.name} was removed, but the reset of its settings was not saved. ${error.message}` });
+      }
+      return { uninstalled, problems };
     })
   );
 
@@ -301,15 +319,11 @@ export function registerMachineRoutes(app: FastifyInstance, deps: MachineRoutesD
         });
       }
       if (!registry.beginPairing(machine.id)) throw new MachineRouteError(409, "MACHINE_PAIRING_IN_PROGRESS", `${machine.name} is being paired already.`);
-      const before = new Set(boxes.byoBoxIds());
       try {
         const target = registry.target(machine.id);
         if (!target) throw notFound();
         const outcome = await port.pairOverSsh(target, pairRequest);
         if (outcome.status !== "pairing") return outcome;
-        // The record the bootstrap created is this machine's, before its orq-agent ever connects.
-        const created = boxes.byoBoxIds().filter((id) => !before.has(id));
-        if (created.length === 1) await registry.linkBox(machine.id, created[0]!);
         return { status: "pairing", machine: registry.get(machine.id) ?? outcome.machine };
       } finally {
         registry.endPairing(machine.id);

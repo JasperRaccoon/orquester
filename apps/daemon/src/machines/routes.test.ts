@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 
 import Fastify from "fastify";
-import { machineRoutes, type MachineResponse, type MachinesResponse, type PairMachineOverSshResponse, type WakeMachineResponse } from "@orquester/api";
+import { machineRoutes, type MachineResponse, type MachinesResponse, type PairMachineOverSshResponse, type RemoveMachineResponse, type WakeMachineResponse } from "@orquester/api";
 import { PRINCIPAL_TOKEN_HEADER } from "@orquester/api/agent-chat";
 import { machinesStorePath } from "@orquester/config";
 
@@ -21,8 +21,14 @@ const STATUS = readFileSync(new URL("./fixtures/localapi-status.json", import.me
 const JASPER = "ts:nJASPER000CNTRL";
 const MAC = "ts:nMAC000000CNTRL";
 
-async function harness(t: test.TestContext) {
+async function harness(t: test.TestContext, options: { machinesJson?: string; leftovers?: string[] } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "orq-machine-routes-"));
+  const file = machinesStorePath(dir);
+  if (options.machinesJson !== undefined) {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, options.machinesJson);
+  }
+  const store = new MachinePolicyStore({ path: file, logger: { warn: () => undefined, error: () => undefined } });
   const records = [boxRecord("byo-jasper", { provider: "byo", purpose: "machine", machineName: "jasper", state: "ready" })];
   const removed: string[] = [];
   const restarted: string[] = [];
@@ -35,7 +41,7 @@ async function harness(t: test.TestContext) {
     release: async () => undefined
   };
   const registry = new MachineRegistry({
-    store: new MachinePolicyStore({ path: machinesStorePath(dir), logger: { error: () => undefined } }),
+    store,
     boxes,
     readTailnet: createTailnetReader({ localApi: async () => STATUS, cli: () => Promise.reject(new Error("unused")) }),
     publish: () => undefined,
@@ -51,9 +57,8 @@ async function harness(t: test.TestContext) {
       removeBox: async (boxId) => {
         removed.push(boxId);
         records.splice(records.findIndex((record) => record.id === boxId), 1);
-        return { uninstalled: true };
+        return { uninstalled: true, ...(options.leftovers ? { leftovers: options.leftovers } : {}) };
       },
-      byoBoxIds: () => records.map((record) => record.id),
       pairingEnabled: () => true
     },
     restart: async (machine) => {
@@ -72,7 +77,7 @@ async function harness(t: test.TestContext) {
     const minted = mintPrincipalToken({ kind: "agent", threadId: "chat-1", projectPath: "" });
     return app.inject({ method, url, headers: { [PRINCIPAL_TOKEN_HEADER]: minted.token }, ...(payload !== undefined ? { payload: payload as object } : {}) }).finally(() => minted.release());
   };
-  return { app, registry, removed, restarted, asAgent };
+  return { app, registry, store, file, removed, restarted, asAgent };
 }
 
 test("a pairing's settings replace the saved ones, so a wrong user from an earlier attempt is not reused; only the owner sees them", async (t) => {
@@ -145,6 +150,35 @@ test("pairing and waking without their features answer a named problem; removing
   assert.deepEqual(removed, ["byo-jasper"]);
   const after = (await app.inject({ method: "GET", url: machineRoutes.machine(JASPER) })).json();
   assert.deepEqual([after.machine.state, after.machine.visibility, after.machine.boxId], ["not-paired", "hidden", null]);
+});
+
+test("a policy change that could not be written is an error and does not stay; the next one is saved", async (t) => {
+  const { app, store, file } = await harness(t);
+  await store.flush();
+  const url = machineRoutes.machine(JASPER);
+  // A directory in the file's place: no write can replace it.
+  await rm(file);
+  await mkdir(file);
+  const failed = await app.inject({ method: "PATCH", url, payload: { visibility: "free" } });
+  assert.equal(failed.statusCode, 500);
+  assert.match(failed.json().message, /^Machine settings can't be saved: machines\.json could not be written \(E[A-Z]+\)\.$/);
+  await rm(file, { recursive: true });
+  const other = await app.inject({ method: "PATCH", url: machineRoutes.machine(MAC), payload: { visibility: "ask" } });
+  assert.equal(other.statusCode, 200, other.body);
+  assert.equal(((await app.inject({ method: "GET", url })).json() as MachineResponse).machine.visibility, "ask", "the refused change is not taken up later");
+  assert.equal(JSON.parse(readFileSync(file, "utf8")).machines[MAC].visibility, "ask");
+});
+
+test("a paired machine is removed even when its settings cannot be saved, and the answer names what could not be cleaned up", async (t) => {
+  const { app, removed } = await harness(t, { machinesJson: "{oops", leftovers: ["/etc/systemd/system/ssh.service.d/orquester-oom.conf"] });
+  const gone = await app.inject({ method: "DELETE", url: machineRoutes.machine(JASPER) });
+  assert.equal(gone.statusCode, 200, gone.body);
+  assert.deepEqual(removed, ["byo-jasper"]);
+  const { uninstalled, problems } = gone.json() as RemoveMachineResponse;
+  assert.equal(uninstalled, true);
+  assert.deepEqual(problems.map((problem) => problem.code), ["sudo-unavailable", "settings-not-saved"]);
+  assert.match(problems[0]!.message, /ssh\.service\.d\/orquester-oom\.conf/);
+  assert.match(problems[1]!.message, /machines\.json was corrupt/);
 });
 
 test("an agent wakes only a Free-use machine through the route, with an agent's senders; the owner wakes any with any sender", async (t) => {

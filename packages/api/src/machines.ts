@@ -216,7 +216,9 @@ export type MachineProblemCode =
   /** The restart command on a paired machine failed; the message carries its last line. */
   | "restart-failed"
   /** A `tailscale serve` change on the daemon host failed for another reason; the message carries Tailscale's line. */
-  | "tailscale-serve-failed";
+  | "tailscale-serve-failed"
+  /** A machine was removed, but the reset of its settings is not in `machines.json`; the message says why. */
+  | "settings-not-saved";
 
 export const MACHINE_PROBLEM_CODES: readonly MachineProblemCode[] = [
   "tailscale-unavailable",
@@ -240,7 +242,8 @@ export const MACHINE_PROBLEM_CODES: readonly MachineProblemCode[] = [
   "wake-unavailable",
   "pair-bootstrap-failed",
   "restart-failed",
-  "tailscale-serve-failed"
+  "tailscale-serve-failed",
+  "settings-not-saved"
 ];
 
 export function isMachineProblemCode(value: unknown): value is MachineProblemCode {
@@ -340,7 +343,7 @@ export type PairMachineOverSshResponse =
 export interface RemoveMachineResponse {
   /** False when the machine was not connected: `orq-agent uninstall-service` must be run on it by hand. */
   uninstalled: boolean;
-  /** Cleanup that could not be done (e.g. an `authorized_keys` line on an offline machine). */
+  /** Cleanup that could not be done: files that need sudo to delete, a settings reset that was not saved. */
   problems: MachineProblem[];
 }
 

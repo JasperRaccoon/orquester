@@ -158,17 +158,24 @@ describe("MachinesSettings", () => {
     assert.match(byLabel("minipc")!.textContent ?? "", /minipc is restarting/);
   });
 
-  it("removing a machine that kept its service leaves the manual command on screen once its row is gone", async () => {
+  it("removing a machine leaves the manual command and every cleanup problem on screen once its row is gone", async () => {
     const minipc: MachineSummary = { ...mac, id: "ts:nMINIPC", name: "minipc", os: "windows", state: "ready", boxId: "byo-minipc", visibility: "free" };
     await show([minipc]);
     const api = useAppStore.getState().api as unknown as Record<string, unknown>;
-    api.removeMachine = async () => ({ uninstalled: false, problems: [] });
+    api.removeMachine = async () => ({
+      uninstalled: false,
+      problems: [
+        { code: "sudo-unavailable", machineId: minipc.id, message: "minipc could not delete /etc/a.conf." },
+        { code: "settings-not-saved", machineId: minipc.id, message: "The reset was not saved." }
+      ]
+    });
     api.listMachines = async () => ({ machines: [], problems: [] });
     await click(byLabel("Remove minipc")!);
     await click([...doc().querySelectorAll('[role="dialog"] button')].find((b) => b.textContent?.trim() === "Remove")!);
     await act(async () => undefined);
     assert.equal(byLabel("minipc") === null, true, "the machine left the list");
     assert.match(doc().body.textContent ?? "", /Removed minipc.*orq-agent uninstall-service/);
+    assert.match(doc().body.textContent ?? "", /could not delete \/etc\/a\.conf\..*The reset was not saved\./);
   });
 
   it("Wake shows on an asleep machine that has a sender, and says which machine sent it", async () => {

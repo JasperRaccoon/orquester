@@ -9,7 +9,7 @@
 //! `MACHINE_APPROVAL_REQUIRED`: `wake_machine` wakes it after the owner's card, through [`wake_approved_for_agent`], which no HTTP route reaches).
 //! Policy changes, pairing and removal are the owner's (403 `MACHINE_OWNER_ONLY`).
 use super::registry::{MachineRegistry, MachineViewer};
-use super::store::MachineStoreReadOnlyError;
+use super::store::MachineStoreError;
 use async_trait::async_trait;
 use fastify::{Fastify, Payload, Reply, Request};
 use orq_api_5::api_pkg::{
@@ -31,10 +31,8 @@ use std::rc::Rc;
 /// What removal needs from the box service.
 #[async_trait(?Send)]
 pub trait MachineRemoval {
-    /// Unpair a paired machine (`ByoMachines::remove`): uninstall, revoke, delete the record. Only `uninstalled` is read.
+    /// Unpair a paired machine (`ByoMachines::remove`): uninstall, revoke, delete the record.
     async fn remove_box(&self, box_id: &str) -> Result<RemoveByoMachineResponse>;
-    /// Every bring-your-own box id now (to find the one "Pair over SSH" created).
-    fn byo_box_ids(&self) -> Vec<String>;
     /// Whether the Ephemeral AI VMs plugin is on (pairing needs it).
     fn pairing_enabled(&self) -> bool;
 }
@@ -258,8 +256,12 @@ impl MachineRoutesDeps {
         if let Some(MachineRouteError { status, code, message }) = error.downcast_ref::<MachineRouteError>() {
             return reply.code(*status).send_json(&json!({ "code": code, "message": message }));
         }
-        if error.is::<MachineStoreReadOnlyError>() {
-            return reply.code(409).send_json(&json!({ "code": MachineErrorCode::MachineInvalidRequest, "message": error.message() }));
+        if let Some(MachineStoreError { read_only, message }) = error.downcast_ref::<MachineStoreError>() {
+            return if *read_only {
+                reply.code(409).send_json(&json!({ "code": MachineErrorCode::MachineInvalidRequest, "message": message }))
+            } else {
+                reply.code(500).send_json(&json!({ "code": "MACHINES_ERROR", "message": message }))
+            };
         }
         if error.code() == Some("BOX_IN_USE") {
             return reply.code(409).send_json(&json!({ "code": MachineErrorCode::MachineInUse, "message": error.message() }));
@@ -299,12 +301,33 @@ impl MachineRoutesDeps {
         if machine.self_ == Some(true) {
             return Err(unsupported("The machine Orquester runs on can't be removed.").into());
         }
-        let uninstalled = match &machine.box_id {
-            Some(box_id) => self.boxes.remove_box(box_id).await?.uninstalled,
-            None => false,
+        let Some(box_id) = &machine.box_id else {
+            self.registry.reset_machine(&machine.id).await?;
+            return Ok(RemoveMachineResponse { uninstalled: false, problems: vec![] });
         };
-        self.registry.reset_machine(&machine.id).await?;
-        Ok(RemoveMachineResponse { uninstalled, problems: vec![] })
+        let RemoveByoMachineResponse { uninstalled, leftovers } = self.boxes.remove_box(box_id).await?;
+        // The machine is unpaired whatever else fails: what is left to do is reported, not an error.
+        let mut problems = vec![];
+        let name = &machine.name;
+        if let Some(leftovers) = leftovers {
+            let message = format!(
+                "{name} could not delete files Orquester added, because its account has no passwordless sudo: {}.",
+                leftovers.join(", ")
+            );
+            problems.push(problem(MachineProblemCode::SudoUnavailable, &machine, message, format!("Delete them on {name} with sudo.")));
+        }
+        if let Err(error) = self.registry.reset_machine(&machine.id).await {
+            if !error.is::<MachineStoreError>() {
+                return Err(error);
+            }
+            problems.push(MachineProblem {
+                code: MachineProblemCode::SettingsNotSaved,
+                machine_id: Some(machine.id.clone()),
+                message: format!("{name} was removed, but the reset of its settings was not saved. {}", error.message()),
+                fix: None,
+            });
+        }
+        Ok(RemoveMachineResponse { uninstalled, problems })
     }
 
     async fn pair_ssh(&self, request: &Request) -> Result<PairMachineOverSshResponse> {
@@ -348,18 +371,12 @@ impl MachineRoutesDeps {
             let message = format!("{name} is being paired already.");
             return Err(MachineRouteError::new(409, MachineErrorCode::MachinePairingInProgress, message).into());
         }
-        let before = self.boxes.byo_box_ids();
         let pair = async {
             let target = self.registry.target(&machine.id).ok_or_else(not_found)?;
             let paired = match port.pair_over_ssh(target, pair_request).await? {
                 PairMachineOverSshResponse::Pairing { machine } => machine,
                 outcome => return Ok(outcome),
             };
-            // The record the bootstrap created is this machine's, before its orq-agent ever connects.
-            let created: Vec<String> = self.boxes.byo_box_ids().into_iter().filter(|id| !before.contains(id)).collect();
-            if let [created] = &created[..] {
-                self.registry.link_box(&machine.id, created).await?;
-            }
             Ok(PairMachineOverSshResponse::Pairing { machine: self.registry.get(&machine.id, &MachineViewer::Owner).unwrap_or(paired) })
         };
         let outcome = pair.await;
