@@ -72,6 +72,8 @@ interface Tab {
    *  navigation); present only while picking, removed on disarm/pick. */
   pickScriptId?: string;
   loading: boolean;
+  /** `record.url` was not loaded because it cannot be reached; `errorMessage` says why. */
+  refused: boolean;
   /** While starting: the launch's latest step (a VM installing Chromium). */
   progress?: string;
 }
@@ -113,8 +115,11 @@ export interface RemoteChromeLauncher {
 /** The launcher of a project whose Chromium does not run on the host; null = host. */
 export type RemoteChromeResolver = (projectPath: string) => RemoteChromeLauncher | null;
 
-/** Told a project and the URL one of its tabs is about to load, which waits for it. Must not reject. */
-export type BrowserBeforeLoad = (projectPath: string, url: string) => Promise<void>;
+/**
+ * Told a project and the URL one of its tabs is about to load: resolves to the address to load for
+ * it (mostly the same) once that can be reached. A rejection is shown on the tab, which loads nothing.
+ */
+export type BrowserBeforeLoad = (projectPath: string, url: string) => Promise<string>;
 
 export class BrowserManager {
   readonly lifecycle = new EventEmitter();
@@ -187,7 +192,7 @@ export class BrowserManager {
     for (const record of file.browsers) {
       this.tabs.set(record.id, {
         record, status: "stopped", sandboxed: true, page: null, cdp: null,
-        sinks: new Set(), streaming: false, picking: false, loading: false
+        sinks: new Set(), streaming: false, picking: false, loading: false, refused: false
       });
     }
   }
@@ -228,7 +233,7 @@ export class BrowserManager {
     };
     const tab: Tab = {
       record, status: "stopped", sandboxed: true, page: null, cdp: null,
-      sinks: new Set(), streaming: false, picking: false, loading: false
+      sinks: new Set(), streaming: false, picking: false, loading: false, refused: false
     };
     this.tabs.set(record.id, tab);
     await this.persist();
@@ -317,21 +322,42 @@ export class BrowserManager {
 
   async navigate(id: string, action: "goto" | "back" | "forward" | "reload", url?: string): Promise<void> {
     const tab = this.mustGet(id);
+    const opened = !tab.page || tab.page.isClosed();
     await this.ensurePage(tab);
+    // A page made here has none yet, though the tab can have viewers (a Relaunch).
+    if (tab.sinks.size > 0) await this.startScreencast(tab);
     const page = tab.page!;
     try {
       if (action === "goto" && url) {
         // "localhost:5173" is a host and a port, not a scheme.
         const target = /^[a-z][a-z0-9+.-]*:(?!\d{1,5}(?:[/?#]|$))/i.test(url) ? url : `http://${url}`;
-        await this.beforeLoad?.(tab.record.projectPath, target);
-        await page.goto(target, { waitUntil: "domcontentloaded", timeout: 30_000 });
-      } else if (action === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 30_000 });
-      else if (action === "forward") await page.goForward({ waitUntil: "domcontentloaded", timeout: 30_000 });
-      else if (action === "reload") await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 });
+        const address = await this.reach(tab, target);
+        if (address !== null) await page.goto(address, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      } else if (action === "back" || action === "forward") {
+        this.recover(tab);
+        if (action === "back") await page.goBack({ waitUntil: "domcontentloaded", timeout: 30_000 });
+        else await page.goForward({ waitUntil: "domcontentloaded", timeout: 30_000 });
+      } else if (action === "reload" && !opened) {
+        // (A page made just now is already loading the tab's address.)
+        const { refused, record: { url: shown } } = tab;
+        const address = await this.reach(tab, shown);
+        if (address !== null && (refused || address !== shown)) await page.goto(address, { waitUntil: "domcontentloaded", timeout: 30_000 });
+        else if (address !== null) await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 });
+      }
     } catch {
       /* navigation errors render Chromium's own error page — streamed like anything */
     }
     await this.syncRecord(tab);
+  }
+
+  /**
+   * Load `url` again in the tab that still has it as its address and could not load it; anything
+   * else is left alone. For an address that can be reached only since then.
+   */
+  async retryFailedLoad(id: string, url: string): Promise<void> {
+    const tab = this.tabs.get(id);
+    if (!tab?.page || tab.record.url !== url) return;
+    if (tab.refused || tab.page.url().startsWith("chrome-error:")) await this.navigate(id, "goto", url);
   }
 
   async setViewport(id: string, mode: BrowserViewportMode): Promise<void> {
@@ -479,6 +505,41 @@ export class BrowserManager {
   }
 
   // ── internals ──────────────────────────────────────────────────────────────
+
+  /**
+   * The address a running tab loads for `url` once {@link beforeLoad} says it can be reached; null
+   * when it cannot: the tab then keeps `url`, in error, with its page behind it.
+   */
+  private async reach(tab: Tab, url: string): Promise<string | null> {
+    try {
+      const address = this.beforeLoad ? await this.beforeLoad(tab.record.projectPath, url) : url;
+      this.recover(tab);
+      return address;
+    } catch (error) {
+      if (!tab.page) return null; // crashed meanwhile, and says so
+      this.refuse(tab, error);
+      tab.record.url = url;
+      tab.record.title = "";
+      await this.persist();
+      this.emitUpdated(tab);
+      return null;
+    }
+  }
+
+  private refuse(tab: Tab, error: unknown): void {
+    tab.refused = true;
+    tab.status = "error";
+    tab.errorMessage = error instanceof Error ? error.message.slice(0, 500) : String(error);
+  }
+
+  /** A refused tab shows its page again. */
+  private recover(tab: Tab): void {
+    if (!tab.refused || !tab.page) return;
+    tab.refused = false;
+    tab.status = "running";
+    tab.errorMessage = undefined;
+    this.emitUpdated(tab);
+  }
 
   private mustGet(id: string): Tab {
     const tab = this.tabs.get(id);
@@ -674,7 +735,13 @@ export class BrowserManager {
     this.emitUpdated(tab);
     const chrome = await this.chromeFor(tab.record.projectPath);
     tab.sandboxed = chrome.sandboxed;
-    await this.beforeLoad?.(tab.record.projectPath, tab.record.url);
+    let address = tab.record.url;
+    let unreachable: { error: unknown } | null = null;
+    try {
+      if (this.beforeLoad) address = await this.beforeLoad(tab.record.projectPath, address);
+    } catch (error) {
+      unreachable = { error };
+    }
     const page = await chrome.browser.newPage();
     if (!this.has(tab)) {
       await page.close().catch(() => undefined);
@@ -714,9 +781,12 @@ export class BrowserManager {
     tab.status = "running";
     tab.errorMessage = undefined;
     tab.progress = undefined;
-    if (tab.record.url && tab.record.url !== "about:blank") {
+    tab.refused = false;
+    if (unreachable) {
+      this.refuse(tab, unreachable.error);
+    } else if (address && address !== "about:blank") {
       tab.loading = true;
-      void page.goto(tab.record.url, { waitUntil: "domcontentloaded", timeout: 30_000 })
+      void page.goto(address, { waitUntil: "domcontentloaded", timeout: 30_000 })
         .catch(() => undefined)
         .finally(() => { tab.loading = false; void this.syncRecord(tab).catch(() => undefined); });
     }
@@ -813,10 +883,12 @@ export class BrowserManager {
   private async syncRecord(tab: Tab): Promise<void> {
     const page = tab.page;
     if (!page || page.isClosed()) return;
-    const title = await page.title().catch(() => tab.record.title);
+    const shown = await page.title().catch(() => tab.record.title);
     const history = await tab.cdp?.send("Page.getNavigationHistory").catch(() => null);
+    // A refused address is not the page's, which is still the one before it.
+    const title = tab.refused ? tab.record.title : shown;
     // No history: the page is between documents, and the one that commits is recorded.
-    let url = history ? page.url() : tab.record.url;
+    let url = history && !tab.refused ? page.url() : tab.record.url;
     // A page that could not load keeps its address in the history, not in its URL.
     if (url.startsWith("chrome-error:")) url = history?.entries[history.currentIndex]?.url ?? url;
     if (url !== tab.record.url || title !== tab.record.title) {

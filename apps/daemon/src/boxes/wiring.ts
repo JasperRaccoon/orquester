@@ -595,7 +595,7 @@ export function createDaemonBoxes(deps: DaemonBoxesDeps): DaemonBoxes {
         logger: boxesLogger
       });
       const devForwards = forwards;
-      attachment.browsers.setBeforeLoad((projectPath, url) => devForwards.followBrowser(projectPath, url));
+      attachment.browsers.setBeforeLoad((projectPath, url) => devForwards.addressFor(projectPath, url));
       await forwards.restore().catch((error) => logger.warn("[boxes] Restoring dev-server forwards failed", errorText(error)));
 
       unsubscribers.push(

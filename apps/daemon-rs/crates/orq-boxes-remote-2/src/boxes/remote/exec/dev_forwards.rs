@@ -8,7 +8,9 @@
 //!   the box, so their forwards take a free host port the host picks: a box never gets to bind a host port of its choosing (one a
 //!   host service or an OAuth callback would use later).
 //! - A Browser tab of a box project opened or navigated to `localhost:<port>` that no forward serves gets a same-port forward (the
-//!   port the tab already points at), if the host has it free, before its page loads.
+//!   port the tab already points at) before its page loads. When the host has that port in use, the tab loads a forward on a free one
+//!   instead (`address_for`): never what the host has there.
+//! - A page that failed to load for want of its forward (a link to another port, a box that was away) is loaded again once that is there.
 //! - The host port of a forward a tab points at is remembered with its box port (`deps.saved`), so the tab reaches the same dev server
 //!   after a restart.
 //! - Forwards stay up while the project has open sessions or a Browser tab points at them; once the project's sessions have all
@@ -19,7 +21,7 @@
 //!
 //! Host projects pass through untouched.
 use indexmap::IndexMap;
-use orq_api_5::api_pkg::{BoxListeningPort, BoxNoParams, SessionStatus, SessionSummary, box_methods};
+use orq_api_5::api_pkg::{BoxListeningPort, BoxNoParams, BrowserSummary, SessionStatus, SessionSummary, box_methods};
 use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxConnectionExt, BoxForwardToHostOptions, BoxHostForward, BoxHub, BoxRegistry, BoxRequestOptions, ProjectLocation,
 };
@@ -62,6 +64,7 @@ impl BoxDevForwardSessions for Rc<dyn ISessionManager> {
 /// What [`BoxDevForwards`] reads of a Browser tab.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BoxDevForwardTab {
+    pub id: String,
     pub project_path: String,
     pub url: String,
 }
@@ -71,13 +74,18 @@ pub trait BoxDevForwardBrowsers {
     /// Every tab, or a project's.
     fn list(&self, project_path: Option<&str>) -> Vec<BoxDevForwardTab>;
     fn lifecycle(&self) -> &BrowserLifecycle;
+    /// Loads `url` again in the tab `id`, which failed to load it.
+    fn retry_failed_load(self: Rc<Self>, id: String, url: String) -> LocalBoxFuture<'static, Result<()>>;
 }
 impl BoxDevForwardBrowsers for BrowserManager {
     fn list(&self, project_path: Option<&str>) -> Vec<BoxDevForwardTab> {
-        self.list(project_path).into_iter().map(|tab| BoxDevForwardTab { project_path: tab.project_path, url: tab.url }).collect()
+        self.list(project_path).into_iter().map(|tab| BoxDevForwardTab { id: tab.id, project_path: tab.project_path, url: tab.url }).collect()
     }
     fn lifecycle(&self) -> &BrowserLifecycle {
         &self.lifecycle
+    }
+    fn retry_failed_load(self: Rc<Self>, id: String, url: String) -> LocalBoxFuture<'static, Result<()>> {
+        Box::pin(async move { BrowserManager::retry_failed_load(&self, &id, &url).await })
     }
 }
 
@@ -188,6 +196,10 @@ fn offerable_ports(ports: &[BoxListeningPort]) -> BTreeSet<u16> {
     offered.map(|entry| entry.port).collect()
 }
 
+fn box_not_connected() -> Error {
+    Error::new("The project's box is not connected.").with_prop("status", 409).with_code("BOX_NOT_READY")
+}
+
 /// Close a forward once it listens; nothing to close when it never did.
 fn close_forward(entry: &Rc<ForwardEntry>) -> Promise<()> {
     let forward = entry.forward.clone();
@@ -241,14 +253,11 @@ impl BoxDevForwards {
         };
         let on_browser = || {
             let me = Rc::downgrade(&this);
-            move |project_path: &str, url: &str| {
+            move |tab: &BrowserSummary| {
                 let Some(this) = me.upgrade() else { return };
                 this.remember_tabs();
-                if project_path.is_empty() || url.is_empty() {
-                    return;
-                }
-                let (project_path, url) = (project_path.to_owned(), url.to_owned());
-                rt::spawn(async move { this.follow_browser(&project_path, &url).await }).detach();
+                let tab = BoxDevForwardTab { id: tab.id.clone(), project_path: tab.project_path.clone(), url: tab.url.clone() };
+                rt::spawn(async move { this.follow_browser(&tab, false).await }).detach();
             }
         };
         let (sessions, browsers) = (this.deps.sessions.lifecycle(), this.deps.browsers.lifecycle());
@@ -263,8 +272,8 @@ impl BoxDevForwards {
                 }
                 tab_closed();
             }),
-            browsers.created.on(move |tab| created(&tab.project_path, &tab.url)),
-            browsers.updated.on(move |tab| updated(&tab.project_path, &tab.url)),
+            browsers.created.on(created),
+            browsers.updated.on(updated),
             this.deps.registry.on_change(Rc::new(move |box_id| {
                 let Some(this) = me.upgrade() else { return };
                 if this.deps.registry.get(box_id).is_none_or(|record| record.state == "destroyed") {
@@ -273,9 +282,10 @@ impl BoxDevForwards {
                 }
             })),
             // A box that (re)connects: its persisted tabs' forwards come back.
-            this.deps.hub.on_connection_change(Rc::new(move |_, connected| {
+            this.deps.hub.on_connection_change(Rc::new(move |box_id, connected| {
                 if let Some(this) = restoring.upgrade().filter(|_| connected) {
-                    rt::spawn(async move { this.restore().await }).detach();
+                    let box_id = box_id.to_owned();
+                    rt::spawn(async move { this.restore(Some(&box_id)).await }).detach();
                 }
             })),
         ];
@@ -350,7 +360,7 @@ impl BoxDevForwards {
     /// when the box is not connected.
     pub async fn host_port_for(self: &Rc<Self>, project_path: &str, box_port: u16) -> Result<u16> {
         let Some((box_id, connection)) = self.connection_for(project_path) else {
-            return Err(Error::new("The project's box is not connected.").with_prop("status", 409).with_code("BOX_NOT_READY"));
+            return Err(box_not_connected());
         };
         self.ensure(&box_id, &connection, project_path, box_port, None).await
     }
@@ -402,14 +412,58 @@ impl BoxDevForwards {
         }
     }
 
-    /// A box project's tab on (or about to load) `localhost:<port>`, done once a forward serves that host port. With none yet, it is the
-    /// remembered forward of that port, else the box port of the same number. Not for a tab whose Chromium runs in the box: its `localhost`
-    /// already is the box's.
-    pub async fn follow_browser(self: &Rc<Self>, project_path: &str, url: &str) {
-        let Some(LoopbackTarget { port, .. }) = loopback_target(url).filter(|_| !self.browser_runs_in_box(project_path)) else { return };
-        let Some((box_id, connection)) = self.connection_for(project_path) else { return };
+    /// The address a tab of the project loads for `url` (`BrowserManager::set_before_load`), once a forward serves it: `url` itself, or for a
+    /// `localhost:<port>` of a box project whose number the host has in use, a forward on a free port. Fails when the box cannot be reached:
+    /// whatever the host has on that port is not what the tab asks for.
+    pub async fn address_for(self: &Rc<Self>, project_path: &str, url: &str) -> Result<String> {
+        let Some(port) = self.forwarded_port(project_path, url) else { return Ok(url.to_owned()) };
+        let Some((box_id, connection)) = self.connection_for(project_path) else { return Err(box_not_connected()) };
         let box_port = self.box_port_of(&box_id, port).unwrap_or(port);
-        let _ = self.ensure(&box_id, &connection, project_path, box_port, Some(port)).await;
+        // An error: the host has that port in use, or may not bind it.
+        if self.ensure(&box_id, &connection, project_path, box_port, Some(port)).await.is_ok() {
+            return Ok(url.to_owned());
+        }
+        match self.ensure(&box_id, &connection, project_path, box_port, None).await {
+            Ok(host_port) => {
+                let asked = Url::parse(url)?;
+                let login = match (asked.username(), asked.password()) {
+                    ("", "") => String::new(),
+                    (user, "") => format!("{user}@"),
+                    (user, password) => format!("{user}:{password}@"),
+                };
+                Ok(format!("{}//{login}localhost:{host_port}{}{}{}", asked.protocol(), asked.pathname(), asked.search(), asked.hash()))
+            }
+            Err(error) => {
+                self.warn("box port forward failed", &box_id, Some(box_port), &error);
+                Err(error)
+            }
+        }
+    }
+
+    /// The loopback port of `url` in a box project that needs a forward to reach it: not when its Chromium runs in the box, whose `localhost`
+    /// it already is.
+    fn forwarded_port(&self, project_path: &str, url: &str) -> Option<u16> {
+        let LoopbackTarget { port, .. } = loopback_target(url)?;
+        let boxed = matches!(self.deps.registry.locate(project_path), ProjectLocation::Box { .. });
+        (boxed && !self.browser_runs_in_box(project_path)).then_some(port)
+    }
+
+    /// A box project's tab on `localhost:<port>`: a forward serves that host port. With none yet, it is the remembered forward of that port,
+    /// else the box port of the same number. The tab loads again if it failed without the forward: one made just now, or (`reconnected`) one
+    /// whose box is back.
+    async fn follow_browser(self: &Rc<Self>, tab: &BoxDevForwardTab, reconnected: bool) {
+        let Some(port) = self.forwarded_port(&tab.project_path, &tab.url) else { return };
+        let Some((box_id, connection)) = self.connection_for(&tab.project_path) else { return };
+        let listens = |entries: &Vec<Rc<ForwardEntry>>| entries.iter().any(|entry| entry.host_port.get() == Some(port));
+        let listening = self.forwards.borrow().get(&box_id).is_some_and(listens);
+        let box_port = self.box_port_of(&box_id, port).unwrap_or(port);
+        let mut followed = self.ensure(&box_id, &connection, &tab.project_path, box_port, Some(port)).await.map(drop);
+        if followed.is_ok() && (reconnected || !listening) {
+            followed = self.deps.browsers.clone().retry_failed_load(tab.id.clone(), tab.url.clone()).await;
+        }
+        if let Err(error) = followed {
+            self.warn("box port forward failed", &box_id, Some(port), &error);
+        }
     }
 
     /// The box port that `host_port` forwards to, or did when a tab last pointed at it.
@@ -450,11 +504,16 @@ impl BoxDevForwards {
         self.save_queue.replace(saving);
     }
 
-    /// Re-create the forwards persisted Browser tabs of box projects point at (after a restart or reconnect).
-    pub async fn restore(self: &Rc<Self>) {
-        rt::promise::all_settled(self.deps.browsers.list(None).into_iter().map(|tab| {
+    /// Re-create the forwards persisted Browser tabs of box projects (or of one box) point at (after a restart or reconnect), and load those
+    /// that failed without.
+    pub async fn restore(self: &Rc<Self>, box_id: Option<&str>) {
+        let in_box = |tab: &BoxDevForwardTab| match self.deps.registry.locate(&tab.project_path) {
+            ProjectLocation::Box { box_id: own, .. } => box_id.is_none_or(|box_id| box_id == own),
+            ProjectLocation::Host => false,
+        };
+        rt::promise::all_settled(self.deps.browsers.list(None).into_iter().filter(in_box).map(|tab| {
             let this = self.clone();
-            async move { this.follow_browser(&tab.project_path, &tab.url).await }
+            async move { this.follow_browser(&tab, true).await }
         }))
         .await;
     }

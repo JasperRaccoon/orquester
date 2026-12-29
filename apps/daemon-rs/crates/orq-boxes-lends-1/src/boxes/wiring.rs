@@ -677,11 +677,11 @@ impl DaemonBoxes {
         browsers.set_before_load(Some(Rc::new(move |project_path, url| match preparing.upgrade() {
             Some(forwards) => {
                 let (project_path, url) = (project_path.to_owned(), url.to_owned());
-                rt::spawn(async move { forwards.follow_browser(&project_path, &url).await })
+                rt::spawn(async move { forwards.address_for(&project_path, &url).await })
             }
-            None => rt::Promise::resolved(()),
+            None => rt::Promise::resolved(Ok(url.to_owned())),
         })));
-        forwards.restore().await;
+        forwards.restore(None).await;
 
         let (this, changed_sessions) = (self.this.clone(), sessions.clone());
         let changed = registry.on_change(Rc::new(move |box_id| {

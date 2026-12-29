@@ -161,6 +161,7 @@ test("a page loads once what it needs to be reachable is ready, a typed address 
   manager.setBeforeLoad(async (projectPath, url) => {
     await new Promise((resolve) => setImmediate(resolve));
     chrome.visited.push(`ready ${projectPath} ${url}`);
+    return url;
   });
   const tab = await manager.create("/ws/acme/app", "http://localhost:3000/");
   await manager.navigate(tab.id, "goto", "localhost:5173");
@@ -183,6 +184,62 @@ test("a tab whose page could not load keeps the address asked for", async (t) =>
   history = async () => ({ currentIndex: 1, entries: [{ url: "http://localhost:3000/" }, { url: "http://localhost:5173/" }] });
   await manager.navigate(tab.id, "goto", "localhost:5173");
   assert.equal(manager.get(tab.id)!.url, "http://localhost:5173/");
+});
+
+test("a tab whose address cannot be reached loads nothing and says why, until it can be", async (t) => {
+  const chrome = fakeChrome(jpegShot);
+  const manager = await managerWith(t, async () => chrome);
+  let away = true;
+  manager.setBeforeLoad(async (_projectPath, url) => {
+    if (away && url.startsWith("http://localhost")) throw new Error("The project's box is not connected.");
+    return url.replace("localhost:3000", "localhost:50000");
+  });
+  const tab = await manager.create("/ws/acme/app", "http://localhost:3000/");
+  const sink = recordingSink();
+  await manager.subscribe(tab.id, sink);
+  const refused = manager.get(tab.id)!;
+  assert.deepEqual([refused.status, refused.url, refused.errorMessage], ["error", "http://localhost:3000/", "The project's box is not connected."]);
+  assert.equal(sink.states.at(-1)!.status, "error");
+  // Another address still opens, and one refused then keeps what was asked for.
+  await manager.navigate(tab.id, "goto", "https://example.com/");
+  assert.equal(manager.get(tab.id)!.status, "running");
+  await manager.navigate(tab.id, "goto", "localhost:3000");
+  assert.deepEqual([manager.get(tab.id)!.status, manager.get(tab.id)!.url], ["error", "http://localhost:3000"]);
+  assert.deepEqual(chrome.visited, ["https://example.com/"]);
+
+  away = false;
+  await manager.retryFailedLoad(tab.id, "http://localhost:3000");
+  assert.equal(manager.get(tab.id)!.status, "running");
+  assert.equal(manager.get(tab.id)!.errorMessage, undefined);
+  assert.deepEqual(chrome.visited, ["https://example.com/", "http://localhost:50000"]);
+});
+
+test("a failed load is retried only while the tab still shows it", async (t) => {
+  const chrome = fakeChrome(jpegShot, { "Page.getNavigationHistory": async () => ({ currentIndex: 0, entries: [{ url: "http://localhost:4000/" }] }) });
+  const manager = await managerWith(t, async () => chrome);
+  const tab = await manager.create("/ws/acme/app");
+  chrome.at.url = "chrome-error://chromewebdata/";
+  await manager.navigate(tab.id, "goto", "http://localhost:4000/");
+  await manager.retryFailedLoad(tab.id, "http://localhost:4000/");
+  assert.equal(chrome.visited.length, 2);
+  await manager.retryFailedLoad(tab.id, "http://localhost:4001/");
+  chrome.at.url = "http://localhost:4000/";
+  await manager.retryFailedLoad(tab.id, "http://localhost:4000/");
+  assert.equal(chrome.visited.length, 2, "another address, or a page that loaded");
+});
+
+test("a viewer sees the page a Relaunch makes", async (t) => {
+  const casts: string[] = [];
+  let launches = 0;
+  const manager = await managerWith(t, async () => {
+    launches += 1;
+    if (launches === 1) throw new Error("no memory");
+    return fakeChrome(jpegShot, { "Page.startScreencast": async () => void casts.push("started") });
+  });
+  const tab = await manager.create("/ws/acme/app");
+  await manager.subscribe(tab.id, recordingSink());
+  await manager.navigate(tab.id, "reload");
+  assert.deepEqual(casts, ["started"]);
 });
 
 test("a cancelled touch reaches the page as a cancel, not as a tap", async (t) => {

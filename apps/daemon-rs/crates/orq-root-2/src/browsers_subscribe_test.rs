@@ -12,7 +12,7 @@ use rt::json::Value;
 use rt::stream::Bytes;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 type Screenshot = Rc<dyn Fn() -> rt::Result<Value>>;
@@ -234,7 +234,8 @@ async fn a_page_loads_once_what_it_needs_is_ready() {
         rt::spawn(async move {
             rt::promise::after_microtasks(8).await;
             let visited = pages.borrow().as_ref().map_or(0, |page| page.visited.borrow().len());
-            told.borrow_mut().push((project_path, url, visited));
+            told.borrow_mut().push((project_path, url.clone(), visited));
+            Ok(url)
         })
     })));
     let tab = manager.create("/ws/acme/app", Some("http://localhost:3000/")).await.unwrap();
@@ -263,6 +264,86 @@ async fn a_tab_whose_page_could_not_load_keeps_the_address_asked_for() {
     history.replace(Some(json!({ "currentIndex": 1, "entries": [{ "url": "http://localhost:3000/" }, { "url": "http://localhost:5173/" }] })));
     manager.navigate(&tab.id, BrowserNavAction::Goto, Some("localhost:5173")).await.unwrap();
     assert_eq!(manager.get(&tab.id).unwrap().url, "http://localhost:5173/");
+}
+
+/// a tab whose address cannot be reached loads nothing and says why, until it can be
+#[rt::test]
+async fn a_tab_whose_address_cannot_be_reached_loads_nothing_and_says_why() {
+    let dir = temp_dir("orq-browsers-sub-");
+    let (chrome, opened) = one_page_chrome(FakeCDPSession::new(|_, _| Promise::resolved(Ok(jpeg_shot()))));
+    let manager = manager_with(&dir, Rc::new(Launched(chrome)));
+    let away = Rc::new(Cell::new(true));
+    let gone = away.clone();
+    manager.set_before_load(Some(Rc::new(move |_, url| {
+        let refused = gone.get() && url.starts_with("http://localhost");
+        let error = || rt::Error::new("The project's box is not connected.");
+        Promise::resolved(if refused { Err(error()) } else { Ok(url.replace("localhost:3000", "localhost:50000")) })
+    })));
+    let id = manager.create("/ws/acme/app", Some("http://localhost:3000/")).await.unwrap().id;
+    let sink = Rc::new(Sink::default());
+    let _watching = manager.subscribe(&id, sink.clone()).await.unwrap();
+    let refused = manager.get(&id).unwrap();
+    assert_eq!((refused.status, refused.url.as_str()), (BrowserStatus::Error, "http://localhost:3000/"));
+    assert_eq!(refused.error_message.as_deref(), Some("The project's box is not connected."));
+    assert_eq!(sink.states.borrow().last().unwrap().status, BrowserStatus::Error);
+    // Another address still opens, and one refused then keeps what was asked for.
+    manager.navigate(&id, BrowserNavAction::Goto, Some("https://example.com/")).await.unwrap();
+    assert_eq!(manager.get(&id).unwrap().status, BrowserStatus::Running);
+    manager.navigate(&id, BrowserNavAction::Goto, Some("localhost:3000")).await.unwrap();
+    let refused = manager.get(&id).unwrap();
+    assert_eq!((refused.status, refused.url.as_str()), (BrowserStatus::Error, "http://localhost:3000"));
+    let page = opened.borrow().clone().unwrap();
+    assert_eq!(*page.visited.borrow(), ["https://example.com/"]);
+
+    away.set(false);
+    manager.retry_failed_load(&id, "http://localhost:3000").await.unwrap();
+    let back = manager.get(&id).unwrap();
+    assert_eq!((back.status, back.error_message), (BrowserStatus::Running, None));
+    assert_eq!(*page.visited.borrow(), ["https://example.com/", "http://localhost:50000"]);
+}
+
+/// a failed load is retried only while the tab still shows it
+#[rt::test]
+async fn a_failed_load_is_retried_only_while_the_tab_still_shows_it() {
+    let dir = temp_dir("orq-browsers-sub-");
+    let history = json!({ "currentIndex": 0, "entries": [{ "url": "http://localhost:4000/" }] });
+    let (chrome, opened) = one_page_chrome(FakeCDPSession::new(move |_, _| Promise::resolved(Ok(history.clone()))));
+    let manager = manager_with(&dir, Rc::new(Launched(chrome)));
+    let id = manager.create("/ws/acme/app", None).await.unwrap().id;
+    manager.navigate(&id, BrowserNavAction::Goto, Some("http://localhost:4000/")).await.unwrap();
+    let page = opened.borrow().clone().unwrap();
+    page.set_url("chrome-error://chromewebdata/");
+    manager.navigate(&id, BrowserNavAction::Goto, Some("http://localhost:4000/")).await.unwrap();
+    manager.retry_failed_load(&id, "http://localhost:4000/").await.unwrap();
+    assert_eq!(page.visited.borrow().len(), 3);
+    manager.retry_failed_load(&id, "http://localhost:4001/").await.unwrap();
+    page.set_url("http://localhost:4000/");
+    manager.retry_failed_load(&id, "http://localhost:4000/").await.unwrap();
+    assert_eq!(page.visited.borrow().len(), 3, "another address, or a page that loaded");
+}
+
+/// a viewer sees the page a Relaunch makes
+#[rt::test]
+async fn a_viewer_sees_the_page_a_relaunch_makes() {
+    let dir = temp_dir("orq-browsers-sub-");
+    let cdp = FakeCDPSession::new(|_, _| Promise::resolved(Ok(jpeg_shot())));
+    let manager = manager_with(&dir, Rc::new(SecondTry { chrome: one_page_chrome(cdp.clone()).0, failed: Cell::new(false) }));
+    let id = manager.create("/ws/acme/app", None).await.unwrap().id;
+    let _watching = manager.subscribe(&id, Rc::new(Sink::default())).await.unwrap();
+    manager.navigate(&id, BrowserNavAction::Reload, None).await.unwrap();
+    assert_eq!(cdp.sent.borrow().iter().filter(|(method, _)| method == "Page.startScreencast").count(), 1);
+}
+
+/// Launches `chrome`, but not at the first try.
+struct SecondTry {
+    chrome: BrowserChrome,
+    failed: Cell<bool>,
+}
+#[async_trait::async_trait(?Send)]
+impl RemoteChromeLauncher for SecondTry {
+    async fn launch(&self, _: RemoteChromeLaunchOptions) -> rt::Result<BrowserChrome> {
+        if self.failed.replace(true) { Ok(self.chrome.clone()) } else { Err(rt::Error::new("no memory")) }
+    }
 }
 
 /// a cancelled touch reaches the page as a cancel, not as a tap

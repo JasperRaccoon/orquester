@@ -14,7 +14,11 @@
  *   later).
  * - A Browser tab of a box project opened or navigated to `localhost:<port>`
  *   that no forward serves gets a same-port forward (the port the tab already
- *   points at), if the host has it free, before its page loads.
+ *   points at) before its page loads. When the host has that port in use, the
+ *   tab loads a forward on a free one instead (`addressFor`): never what the
+ *   host has there.
+ * - A page that failed to load for want of its forward (a link to another port,
+ *   a box that was away) is loaded again once that is there.
  * - The host port of a forward a tab points at is remembered with its box port
  *   (`deps.saved`), so the tab reaches the same dev server after a restart.
  * - Forwards stay up while the project has open sessions or a Browser tab
@@ -48,7 +52,12 @@ export interface BoxDevForwardDeps {
   /** The daemon's one session list (terminals and chats): a project's open tabs keep its forwards. */
   sessions: { list(projectPath?: string): SessionSummary[]; lifecycle: EventEmitter };
   /** The Browser tabs (`BrowserManager`). */
-  browsers: { list(projectPath?: string): { projectPath: string; url: string }[]; lifecycle: EventEmitter };
+  browsers: {
+    list(projectPath?: string): BrowserTab[];
+    lifecycle: EventEmitter;
+    /** Loads `url` again in a tab that failed to load it. */
+    retryFailedLoad(id: string, url: string): Promise<void>;
+  };
   /** Box projects whose Browser tab runs Chromium in the box (`BoxBrowsers.runsInBox`); none when absent. */
   browserRunsInBox?: (projectPath: string) => boolean;
   /** Box ports that are Orquester's own, not a dev server (a VM browser's debugging port): never suggested. */
@@ -59,6 +68,12 @@ export interface BoxDevForwardDeps {
    */
   saved?: { file: string; writeJson(file: string, value: unknown): Promise<void> };
   logger?: { warn(message: string, meta?: Record<string, unknown>): void };
+}
+
+interface BrowserTab {
+  id: string;
+  projectPath: string;
+  url: string;
 }
 
 interface ForwardEntry {
@@ -113,6 +128,10 @@ function loopbackTarget(url: string): { scheme: "http" | "https"; port: number }
   return isPort(port) ? { scheme, port } : null;
 }
 
+function boxNotConnected(): Error {
+  return Object.assign(new Error("The project's box is not connected."), { status: 409, code: "BOX_NOT_READY" });
+}
+
 /** Whether the forward has, or asked for, this host port. */
 function servesHostPort(entry: ForwardEntry, hostPort: number): boolean {
   return entry.hostPort === hostPort || entry.asked === hostPort;
@@ -149,9 +168,9 @@ export class BoxDevForwards {
     deps.sessions.lifecycle.on("closed", sweep);
     deps.sessions.lifecycle.on("exited", sweep);
     deps.browsers.lifecycle.on("closed", onTabClosed);
-    const onBrowser = (summary: { projectPath?: string; url?: string }): void => {
+    const onBrowser = (tab: BrowserTab): void => {
       this.rememberTabs();
-      if (summary?.projectPath && summary.url) void this.followBrowser(summary.projectPath, summary.url);
+      void this.followBrowser(tab);
     };
     deps.browsers.lifecycle.on("created", onBrowser);
     deps.browsers.lifecycle.on("updated", onBrowser);
@@ -168,8 +187,8 @@ export class BoxDevForwards {
         if (!record || record.state === "destroyed") void this.closeBox(boxId);
       }),
       // A box that (re)connects: its persisted tabs' forwards come back.
-      deps.hub.onConnectionChange((_boxId, connected) => {
-        if (connected) void this.restore();
+      deps.hub.onConnectionChange((boxId, connected) => {
+        if (connected) void this.restore(boxId);
       })
     );
   }
@@ -238,7 +257,7 @@ export class BoxDevForwards {
   /** The host port forwarding to `boxPort` of the project's box (made on first use). */
   async hostPortFor(projectPath: string, boxPort: number): Promise<number> {
     const target = this.connectionFor(projectPath);
-    if (!target) throw Object.assign(new Error("The project's box is not connected."), { status: 409, code: "BOX_NOT_READY" });
+    if (!target) throw boxNotConnected();
     return this.ensure(target.boxId, target.connection, projectPath, boxPort);
   }
 
@@ -278,18 +297,59 @@ export class BoxDevForwards {
   }
 
   /**
-   * A box project's tab on (or about to load) `localhost:<port>`, done once a forward serves that
-   * host port. With none yet, it is the remembered forward of that port, else the box port of the
-   * same number. Not for a tab whose Chromium runs in the box: its `localhost` already is the box's.
+   * The address a tab of the project loads for `url` (`BrowserManager.setBeforeLoad`), once a forward
+   * serves it: `url` itself, or for a `localhost:<port>` of a box project whose number the host has in
+   * use, a forward on a free port. Rejects when the box cannot be reached: whatever the host has on
+   * that port is not what the tab asks for.
+   */
+  async addressFor(projectPath: string, url: string): Promise<string> {
+    const port = this.forwardedPort(projectPath, url);
+    if (port === null) return url;
+    const target = this.connectionFor(projectPath);
+    if (!target) throw boxNotConnected();
+    const boxPort = this.boxPortOf(target.boxId, port) ?? port;
+    try {
+      await this.ensure(target.boxId, target.connection, projectPath, boxPort, port);
+      return url;
+    } catch {
+      // The host has that port in use, or may not bind it.
+    }
+    try {
+      const address = new URL(url);
+      address.hostname = "localhost";
+      address.port = String(await this.ensure(target.boxId, target.connection, projectPath, boxPort));
+      return address.href;
+    } catch (error) {
+      this.deps.logger?.warn("box port forward failed", { boxId: target.boxId, port: boxPort, error: error instanceof Error ? error.message : String(error) });
+      throw error;
+    }
+  }
+
+  /** The loopback port of `url` in a box project that needs a forward to reach it: not when its Chromium runs in the box, whose `localhost` it already is. */
+  private forwardedPort(projectPath: string, url: string): number | null {
+    const loop = loopbackTarget(url);
+    if (!loop || this.deps.registry.locate(projectPath).kind !== "box" || this.deps.browserRunsInBox?.(projectPath)) return null;
+    return loop.port;
+  }
+
+  /**
+   * A box project's tab on `localhost:<port>`: a forward serves that host port. With none yet, it is
+   * the remembered forward of that port, else the box port of the same number. The tab loads again
+   * if it failed without the forward: one made just now, or (`reconnected`) one whose box is back.
    * Never rejects.
    */
-  async followBrowser(projectPath: string, url: string): Promise<void> {
-    const loop = loopbackTarget(url);
-    if (!loop || this.deps.browserRunsInBox?.(projectPath)) return;
-    const target = this.connectionFor(projectPath);
-    if (!target) return;
-    const boxPort = this.boxPortOf(target.boxId, loop.port) ?? loop.port;
-    await this.ensure(target.boxId, target.connection, projectPath, boxPort, loop.port).catch(() => undefined);
+  private async followBrowser(tab: BrowserTab, reconnected = false): Promise<void> {
+    const port = this.forwardedPort(tab.projectPath, tab.url);
+    const target = port === null ? null : this.connectionFor(tab.projectPath);
+    if (port === null || !target) return;
+    const listening = [...(this.forwards.get(target.boxId) ?? [])].some((entry) => entry.hostPort === port);
+    const boxPort = this.boxPortOf(target.boxId, port) ?? port;
+    try {
+      await this.ensure(target.boxId, target.connection, tab.projectPath, boxPort, port);
+      if (reconnected || !listening) await this.deps.browsers.retryFailedLoad(tab.id, tab.url);
+    } catch (error) {
+      this.deps.logger?.warn("box port forward failed", { boxId: target.boxId, port, error: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   /** The box port that `hostPort` forwards to, or did when a tab last pointed at it. */
@@ -320,9 +380,13 @@ export class BoxDevForwards {
       });
   }
 
-  /** Re-create the forwards persisted Browser tabs of box projects point at (after a restart or reconnect). */
-  async restore(): Promise<void> {
-    await Promise.all(this.deps.browsers.list().map((tab) => this.followBrowser(tab.projectPath, tab.url)));
+  /** Re-create the forwards persisted Browser tabs of box projects (or of one box) point at (after a restart or reconnect), and load those that failed without. */
+  async restore(boxId?: string): Promise<void> {
+    const inBox = (tab: BrowserTab): boolean => {
+      const location = this.deps.registry.locate(tab.projectPath);
+      return location.kind === "box" && (boxId === undefined || location.boxId === boxId);
+    };
+    await Promise.all(this.deps.browsers.list().filter(inBox).map((tab) => this.followBrowser(tab, true)));
   }
 
   /** Host ports Browser tabs of `projectPath` currently point at. */

@@ -488,7 +488,7 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
         ) : (state?.status === "crashed" || state?.status === "error") && vmStartingText(browser) === null ? (
           <ScreenState
             icon={<TriangleAlert size={24} strokeWidth={1.6} className="text-danger" />}
-            title={state.status === "crashed" ? "Browser crashed" : "Browser failed to start"}
+            title={state.status === "crashed" ? "Browser crashed" : "This page could not be opened"}
             description={state.status === "crashed" ? "Relaunching opens the same page again." : undefined}
             detail={state.status === "crashed" ? null : browser.errorMessage}
             action={
