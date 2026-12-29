@@ -1,12 +1,12 @@
 //! Port of apps/daemon/src/mcp/agents.test.ts
 use super::{
-    AgentModelOptionView, AgentModelView, AgentView, LoadAgentsOptions, ModelSelectionInput, ResolvedSelection, find_agent, load_agents,
+    AgentModelView, AgentView, LoadAgentsOptions, ModelSelectionInput, ResolvedSelection, find_agent, load_agents,
     resolve_model_selection, validate_account_id,
 };
 use crate::mcp::fixtures::stamp;
 use crate::mcp::testing::FakeDaemonApi;
 use indexmap::IndexMap;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{ModelSelection, ProviderOptionChoice, ProviderOptionSelectionValue, ProviderOptionType};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{ModelSelection, PickerOptionView, ProviderOptionChoice, ProviderOptionSelectionValue, ProviderOptionType};
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonMethod, DaemonResponse};
 use orq_mcp_1::mcp::errors::ToolError;
 use serde_json::{Value, json};
@@ -252,7 +252,7 @@ async fn an_empty_model_never_wins() {
 /// "a model switch carries an option only when the new model advertises it and accepts the carried value"
 #[rt::test]
 async fn a_model_switch_carries_only_accepted_options() {
-    let effort = |ids: &[&str]| AgentModelOptionView {
+    let effort = |ids: &[&str]| PickerOptionView {
         id: "effort".into(),
         label: "Effort".into(),
         r#type: ProviderOptionType::Select,
@@ -260,7 +260,7 @@ async fn a_model_switch_carries_only_accepted_options() {
         values: Some(ids.iter().map(|&id| ProviderOptionChoice { id: id.into(), label: id.into(), ..Default::default() }).collect()),
         default: None,
     };
-    let thinking = AgentModelOptionView {
+    let thinking = PickerOptionView {
         id: "thinking".into(),
         label: "Thinking".into(),
         r#type: ProviderOptionType::Boolean,
@@ -268,7 +268,7 @@ async fn a_model_switch_carries_only_accepted_options() {
         values: None,
         default: None,
     };
-    let model = |slug: &str, name: &str, is_default: bool, options: Vec<AgentModelOptionView>| AgentModelView {
+    let model = |slug: &str, name: &str, is_default: bool, options: Vec<PickerOptionView>| AgentModelView {
         slug: slug.into(),
         name: name.into(),
         sub_provider: None,
