@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { defaultRuntimeModeFor, findReasoningDescriptor, type RuntimeEvent } from "@orquester/api/agent-chat";
+import { createFakeContext } from "../codex/testing.ts";
 import { adapterFactory } from "../index.ts";
 import { pendingAntigravitySnapshot } from "./index.ts";
 import { recordingSessionTools } from "../../session-tools/testing.ts";
@@ -89,23 +90,19 @@ async function setup(t: TestContext, loggedIn = true) {
   const cwd = await mkdtemp(join(tmpdir(), "orq-agy-test-"));
   const bin = join(cwd, "agy.cjs");
   await writeFile(bin, mockCli, { mode: 0o700 });
-  const noop = () => {};
   const tools = recordingSessionTools();
-  const adapter = await adapterFactory("antigravity")({
+  const adapter = await adapterFactory("antigravity")(createFakeContext({
     sessionTools: tools,
-    logger: { debug: noop, info: noop, warn: noop, error: noop },
     clock: { now: () => new Date(), nowIso: () => new Date().toISOString() },
-    ids: { eventId: randomUUID, uuid: randomUUID, messageId: () => randomUUID() },
     resolveBin: async refId => refId === "agy" ? bin : null,
     buildEnv: () => buildProviderEnv({
       adapter: "antigravity", sessionPath: process.env.PATH!, tmpDir: cwd, homeDir: cwd,
       extraEnv: { GEMINI_API_KEY: "ambient", NO_LOGIN: login.valid ? undefined : "1" },
       sessionId: "t", launchId: randomUUID()
     }),
-    signal: new AbortController().signal,
-    tmpDir: () => cwd, attachmentsDir: () => cwd,
-    resolveAttachmentPath: async () => join(cwd, "image"), logRawFrame: noop
-  });
+    tmpDir: () => cwd,
+    resolveAttachmentPath: async () => join(cwd, "image")
+  }).context);
   t.after(async () => { await adapter.stopAll(); await rm(cwd, { recursive: true, force: true }); });
   const events = adapter.events[Symbol.asyncIterator]();
   const next = async <K extends RuntimeEvent["type"]>(type: K): Promise<Extract<RuntimeEvent, { type: K }>> => {
