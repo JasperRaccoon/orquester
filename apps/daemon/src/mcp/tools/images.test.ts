@@ -93,6 +93,13 @@ describe("generate_image", () => {
     assert.equal(body.account, "Work Plus");
   });
 
+  it("a long prompt's caption is cut between characters, never inside one", async (t) => {
+    const s = await setup(t, made);
+    const result = await call(s.api, { prompt: "😀".repeat(200) });
+    const { imageRef } = result.structuredContent as { imageRef: { images: { caption: string }[] } };
+    assert.equal(imageRef.images[0]!.caption, `${"😀".repeat(149)}…`);
+  });
+
   it("a reference image in another project needs no approval card, in a workflow's chat too", async (t) => {
     const s = await setup(t, made);
     await mkdir(join(s.ws, "acme", "other"), { recursive: true });

@@ -1388,7 +1388,7 @@ fn pending_of(entry: &MergeOutboxEntry) -> PendingMergeBack {
         queued_at: entry.queued_at.clone(),
         state: if entry.state == MergeOutboxEntryState::Failed { PendingMergeBackState::Failed } else { PendingMergeBackState::Queued },
         preview: if str16::len(&body) > MERGE_PREVIEW_CHARS {
-            format!("{}…", str16::slice(&body, 0, MERGE_PREVIEW_CHARS as i64 - 1))
+            format!("{}…", &body[..str16::byte_index(&body, MERGE_PREVIEW_CHARS - 1)])
         } else {
             body
         },

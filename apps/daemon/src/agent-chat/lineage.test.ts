@@ -369,6 +369,13 @@ describe("merge back", () => {
     await cleanup();
   });
 
+  it("previews a long result cut between characters, never inside one", async () => {
+    const { service, cleanup } = await setup({ parentBusy: true });
+    await service.mergeBack("child", { text: "😀".repeat(200) });
+    assert.equal(service.view("parent").pendingMerges[0]?.preview, `${"😀".repeat(99)}…`);
+    await cleanup();
+  });
+
   it("keeps a queued merge across a restart, and a host restart, until delivered", async () => {
     const first = await setup({ parentBusy: true });
     await first.service.mergeBack("child", {});

@@ -50,6 +50,7 @@ import {
   agentChatCommandPath,
   buildMergeBackMessage,
   exceedsExchangeLimit,
+  headChars,
   MAX_EXCHANGE_HOPS,
   parseCausedBy,
   parseThreadMessage,
@@ -1003,7 +1004,7 @@ function pendingOf(entry: MergeOutboxEntry): PendingMergeBack {
     childSessionId: entry.childSessionId,
     queuedAt: entry.queuedAt,
     state: entry.state === "failed" ? "failed" : "queued",
-    preview: body.length > MERGE_PREVIEW_CHARS ? `${body.slice(0, MERGE_PREVIEW_CHARS - 1)}…` : body,
+    preview: body.length > MERGE_PREVIEW_CHARS ? `${headChars(body, MERGE_PREVIEW_CHARS - 1)}…` : body,
     attempts: entry.attempts ?? 0,
     ...(entry.error ? { error: entry.error } : {}),
     ...(entry.held === true ? { held: true as const } : {})

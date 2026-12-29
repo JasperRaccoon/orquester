@@ -432,6 +432,14 @@ test("create_session delegate: notify by default, a \"Task:\" title, origin dele
   assert.equal(body(legacy).isLegacy, true);
 });
 
+test("create_session delegate: a long title is cut between characters, never inside one", async () => {
+  const r = rig();
+  const creates = createRoutes(r.api, r.sessions);
+  replyRoutes(r.api, "new");
+  await r.call("create_session", { prompt: "😀".repeat(40), delegate: true });
+  assert.equal(creates[0]!.title, `Task: ${"😀".repeat(29)}…`);
+});
+
 test("create_session caps and refusals: a broader mode, no prompt, 6 unfinished children (GUI forks don't count), depth 2, cwd outside the project", async () => {
   const r = rig();
   createRoutes(r.api, r.sessions);

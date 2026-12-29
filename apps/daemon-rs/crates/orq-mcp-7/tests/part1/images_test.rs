@@ -124,6 +124,14 @@ async fn edits_the_chats_image() {
     assert_eq!(answer["account"], "Work Plus");
 }
 
+/// a long prompt's caption is cut between characters, never inside one
+#[rt::test]
+async fn a_long_caption_is_cut_between_characters() {
+    let s = Setup::new(made());
+    let answer = ok(&s.call(json!({ "prompt": "😀".repeat(200) })).await);
+    assert_eq!(answer["imageRef"]["images"][0]["caption"], format!("{}…", "😀".repeat(149)));
+}
+
 /// a reference image in another project needs no approval card, in a workflow's chat too
 #[rt::test]
 async fn a_reference_in_another_project_needs_no_card() {

@@ -774,6 +774,16 @@ async fn create_session_delegates() {
     assert_eq!(legacy["isLegacy"], true);
 }
 
+/// create_session delegate: a long title is cut between characters, never inside one
+#[rt::test]
+async fn create_session_cuts_a_long_title_between_characters() {
+    let r = World::new().await.rig();
+    let creates = r.create_routes();
+    r.reply_routes("new");
+    r.call("create_session", json!({ "prompt": "😀".repeat(40), "delegate": true })).await;
+    assert_eq!(creates.borrow()[0]["title"], format!("Task: {}…", "😀".repeat(29)));
+}
+
 /// create_session caps and refusals: a broader mode, no prompt, 6 unfinished children (GUI forks don't count), depth 2, cwd outside the project
 #[rt::test]
 async fn create_session_caps() {

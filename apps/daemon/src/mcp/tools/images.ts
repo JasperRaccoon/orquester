@@ -19,6 +19,7 @@ import {
   boundImageToolReference,
   chatImageMarkdown,
   GENERATE_IMAGE_TOOL_NAME,
+  headChars,
   IMAGE_CAPTION_MAX_LENGTH,
   parseChatImageSource,
   type ImageToolReference
@@ -43,7 +44,7 @@ function imageInput(entry: string): ChatImageInput {
 
 function caption(prompt: string): string {
   const line = prompt.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
-  return line.length > IMAGE_CAPTION_MAX_LENGTH ? `${line.slice(0, IMAGE_CAPTION_MAX_LENGTH - 1)}…` : line;
+  return line.length > IMAGE_CAPTION_MAX_LENGTH ? `${headChars(line, IMAGE_CAPTION_MAX_LENGTH - 1)}…` : line;
 }
 
 const generateImage = defineTool({

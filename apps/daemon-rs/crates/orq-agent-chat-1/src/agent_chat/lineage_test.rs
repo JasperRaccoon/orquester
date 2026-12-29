@@ -509,6 +509,14 @@ async fn queues_for_a_busy_parent_persists_it_and_delivers_it_on_its_next_idle_p
     s.cleanup().await;
 }
 
+/// previews a long result cut between characters, never inside one
+#[rt::test]
+async fn previews_a_long_result_cut_between_characters() {
+    let s = busy().await;
+    s.merge(json!({ "text": "😀".repeat(200) })).await.unwrap();
+    assert_eq!(s.service.view("parent").unwrap().pending_merges[0].preview, format!("{}…", "😀".repeat(99)));
+}
+
 /// keeps a queued merge across a restart, and a host restart, until delivered
 #[rt::test]
 async fn keeps_a_queued_merge_across_a_restart_and_a_host_restart_until_delivered() {

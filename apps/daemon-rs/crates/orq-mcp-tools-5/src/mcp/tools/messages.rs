@@ -1139,7 +1139,7 @@ fn delegate_title(prompt: &str) -> String {
     if line.is_empty() {
         return "Task".to_owned();
     }
-    if str16::len(line) > 60 { format!("Task: {}…", str16::slice(line, 0, 59)) } else { format!("Task: {line}") }
+    if str16::len(line) > 60 { format!("Task: {}…", &line[..str16::byte_index(line, 59)]) } else { format!("Task: {line}") }
 }
 
 /// A child that has not finished: working, waiting for its user, or opened a moment ago with no turn yet.

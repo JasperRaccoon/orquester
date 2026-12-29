@@ -43,7 +43,7 @@ fn image_input(entry: &str) -> ChatImageInput {
 fn caption(prompt: &str) -> String {
     let line = rt::re!(r"[\u0000-\u001f\u007f\s]+", "g").replace(prompt, " ");
     let line = str16::trim(&line);
-    if str16::len(line) > IMAGE_CAPTION_MAX_LENGTH { format!("{}…", str16::slice(line, 0, IMAGE_CAPTION_MAX_LENGTH as i64 - 1)) } else { line.to_owned() }
+    if str16::len(line) > IMAGE_CAPTION_MAX_LENGTH { format!("{}…", &line[..str16::byte_index(line, IMAGE_CAPTION_MAX_LENGTH - 1)]) } else { line.to_owned() }
 }
 
 #[derive(Deserialize)]
