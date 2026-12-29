@@ -318,11 +318,6 @@ pub fn without_loop_edges<G: GraphLike + ?Sized>(graph: &G) -> GraphView<'_, G::
     GraphView { nodes: graph.nodes(), edges: edges.iter().filter(|edge| !is_loop_edge(*edge)).cloned().collect() }
 }
 
-/// The loop edges of a graph, in definition order.
-pub fn loop_edges<G: GraphLike + ?Sized>(graph: &G) -> Vec<&G::Edge> {
-    graph.edges().iter().filter(|edge| is_loop_edge(*edge)).collect()
-}
-
 /// Triggers start runs and notes never run: neither takes an input edge.
 pub fn accepts_input(node: &(impl NodeLike + ?Sized)) -> bool {
     !is_trigger_type(node.node_type()) && node.node_type() != WorkflowNodeType::Note

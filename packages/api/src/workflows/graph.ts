@@ -11,22 +11,22 @@ type EdgeLike = Pick<WorkflowEdge, "id" | "source" | "sourceHandle" | "target"> 
 type GraphLike = { nodes: readonly NodeLike[]; edges: readonly EdgeLike[] };
 
 /** The ids of a config list's entries (`outcomes`, `choices`) that are strings, in order; malformed ones are left out. */
-function declaredIds(list: unknown, key: "id"): string[] {
+function declaredIds(list: unknown): string[] {
   if (!Array.isArray(list)) return [];
   return list.flatMap((entry) => {
-    const id = entry !== null && typeof entry === "object" ? (entry as Record<string, unknown>)[key] : undefined;
+    const id = entry !== null && typeof entry === "object" ? (entry as { id?: unknown }).id : undefined;
     return typeof id === "string" && id.length > 0 ? [id] : [];
   });
 }
 
 /** An agent block's declared outcome ids (`config.outcomes`), in order; [] when none are declared. */
 export function agentOutcomeIds(node: NodeLike): string[] {
-  return node.type === "agent" ? declaredIds(((node.config ?? {}) as { outcomes?: unknown }).outcomes, "id") : [];
+  return node.type === "agent" ? declaredIds(((node.config ?? {}) as { outcomes?: unknown }).outcomes) : [];
 }
 
 /** A gate's choice ids (`config.choices`), in order. */
 export function gateChoiceIds(node: NodeLike): string[] {
-  return node.type === "gate" ? declaredIds(((node.config ?? {}) as { choices?: unknown }).choices, "id") : [];
+  return node.type === "gate" ? declaredIds(((node.config ?? {}) as { choices?: unknown }).choices) : [];
 }
 
 export function outcomeHandle(id: string): string {
@@ -122,11 +122,6 @@ export function isLoopEdge(edge: { loop?: unknown }): boolean {
 export function withoutLoopEdges<G extends { edges: readonly { loop?: unknown }[] }>(graph: G): G {
   if (!graph.edges.some(isLoopEdge)) return graph;
   return { ...graph, edges: graph.edges.filter((edge) => !isLoopEdge(edge)) };
-}
-
-/** The loop edges of a graph, in definition order. */
-export function loopEdges<E extends { loop?: unknown }>(graph: { edges: readonly E[] }): E[] {
-  return graph.edges.filter(isLoopEdge);
 }
 
 /** Triggers start runs and notes never run: neither takes an input edge. */

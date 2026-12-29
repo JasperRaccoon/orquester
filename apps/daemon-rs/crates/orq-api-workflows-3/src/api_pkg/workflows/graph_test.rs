@@ -362,7 +362,6 @@ fn without_loop_edges_drops_only_loop_edges() {
     let forward = without_loop_edges(&g);
     assert_eq!(ids(forward.edges()), ["e1", "e2"]);
     assert!(std::ptr::eq(forward.nodes, g.nodes.as_slice()));
-    assert_eq!(ids(loop_edges(&g)), ["back"]);
     let plain = GraphView::new(&g.nodes, &g.edges[..2]);
     let same = without_loop_edges(&plain);
     assert!(std::ptr::eq(same.nodes, plain.nodes));

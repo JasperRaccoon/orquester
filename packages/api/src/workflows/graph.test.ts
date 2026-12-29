@@ -11,7 +11,6 @@ import {
   findCycles,
   isLoopEdge,
   loopEdgeFrom,
-  loopEdges,
   loopResetSet,
   outcomeHandle,
   outputHandles,
@@ -402,7 +401,6 @@ describe("loop edges", () => {
     const forward = withoutLoopEdges(g);
     assert.deepEqual(forward.edges.map((edge) => edge.id), ["e1", "e2"]);
     assert.equal(forward.nodes, g.nodes);
-    assert.deepEqual(loopEdges(g).map((edge) => edge.id), ["back"]);
     const plain = { nodes: g.nodes, edges: g.edges.slice(0, 2) };
     assert.equal(withoutLoopEdges(plain), plain);
     assert.notEqual(topologicalOrder(forward), null);
