@@ -25,6 +25,7 @@ import {
   parseExpressionPreviewRequest,
   validateWorkflow,
   WORKFLOW_BLOCK_CATALOG,
+  WORKFLOW_NODE_CATEGORY,
   WORKFLOW_BLOCK_GUIDES,
   WORKFLOW_EXPRESSION_GUIDE,
   workflowRoutes,
@@ -176,7 +177,7 @@ function workflowBlockTypes(): WorkflowBlockTypesResponse {
     const entry = WORKFLOW_BLOCK_CATALOG[type];
     return {
       type,
-      category: entry.category,
+      category: WORKFLOW_NODE_CATEGORY[type],
       title: entry.title,
       description: entry.description,
       handles: outputHandles({ id: "example", type, config: entry.example }),

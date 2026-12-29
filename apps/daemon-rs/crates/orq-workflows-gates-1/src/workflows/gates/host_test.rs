@@ -1,5 +1,5 @@
 //! TS has no test file for this module (the engine's gate tests cover it): these pin the host on its own.
-use super::super::test_support::{Quiet, START, run};
+use super::super::test_support::{START, run};
 use super::*;
 use orq_config_3::config_pkg::WorkflowGateCommentMode;
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::{FakeClock, flush_async};
@@ -90,9 +90,6 @@ impl GateHostDeps for Deps {
     }
     fn mint_id(&self) -> String {
         "minted".into()
-    }
-    fn logger(&self) -> Rc<dyn WorkflowLogger> {
-        Rc::new(Quiet)
     }
     fn access(&self, run_id: &str) -> Option<Rc<dyn GateRunAccess>> {
         self.0.access(run_id)

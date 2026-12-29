@@ -127,18 +127,13 @@ pub struct GateCounts {
 /// Counts the waiting gates of a run (`run.gates.as_ref()`).
 pub fn own_gate_counts(gates: Option<&IndexMap<String, WorkflowGateState>>) -> GateCounts {
     let mut counts = GateCounts::default();
-    for gate in gates.into_iter().flat_map(IndexMap::values).filter(|gate| is_waiting(gate)) {
+    for gate in gates.into_iter().flat_map(IndexMap::values).filter(|gate| is_gate_waiting(gate)) {
         counts.pending += 1;
         if gate.phase == WorkflowGatePhase::Person && gate.test != Some(true) {
             counts.person += 1;
         }
     }
     counts
-}
-
-/// Neither decided, cancelled nor expired.
-pub fn is_waiting(gate: &WorkflowGateState) -> bool {
-    is_gate_waiting(gate)
 }
 
 // Deciding (the route and the MCP)
@@ -215,7 +210,7 @@ pub fn actor_for(gate: &WorkflowGateState, principal: &CallerPrincipal) -> Resul
     if gate.decider.session_id.as_ref() != Some(&agent.thread_id) {
         return refuse(GATE_NOT_DECIDER_MESSAGE);
     }
-    if gate.phase != WorkflowGatePhase::Agent && is_waiting(gate) {
+    if gate.phase != WorkflowGatePhase::Agent && is_gate_waiting(gate) {
         return refuse("This gate was handed to the person (escalated): only they may decide it now. End your turn.");
     }
     let session_id = Some(agent.thread_id.clone());

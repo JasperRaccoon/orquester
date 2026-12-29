@@ -14,7 +14,7 @@
 //!   the workflow).
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::WorkflowNodeType;
-use orq_workflows_1::workflows::contracts::{Clock, PersistedRun, WaitingOn, WorkflowLogger};
+use orq_workflows_1::workflows::contracts::{Clock, PersistedRun, WaitingOn};
 use orq_workflows_2::workflows::run_context::sleep_until;
 use rt::abort::{AbortController, AbortSignal};
 use rt::date::{self, Date};
@@ -37,7 +37,6 @@ pub trait ParkingRun {
 /// What parking needs of its engine, whose runs are `R`. The engine owns the parking: an implementation holds the engine weakly.
 pub trait ParkingDeps<R: ParkingRun> {
     fn clock(&self) -> Rc<dyn Clock>;
-    fn logger(&self) -> Rc<dyn WorkflowLogger>;
     fn max_concurrent_runs(&self) -> i64;
     fn get(&self, run_id: &str) -> Option<Rc<R>>;
     fn all(&self) -> Vec<Rc<R>>;

@@ -10,7 +10,7 @@
 // host persists it before this block finishes). Cancelling the run cancels the gate and interrupts
 // its reviewer agent. A gate wait holds no slot and is exempt from the 5-minute default timeout.
 
-import { choiceHandle, WORKFLOW_LIMITS, type GateBlockConfig, type WorkflowGateState } from "@orquester/api";
+import { choiceHandle, isGateWaiting, WORKFLOW_LIMITS, type GateBlockConfig, type WorkflowGateState } from "@orquester/api";
 
 import { listSessions } from "../../chat-client/index.ts";
 import type { NodeExecutionContext, NodeExecutor, NodeResult } from "../contracts.ts";
@@ -24,7 +24,6 @@ import {
   clipChars,
   extrasOf,
   gateOutput,
-  isWaiting,
   PERSON_LABEL,
   personDeadline,
   waitingOnFor,
@@ -260,7 +259,7 @@ class GateRun {
       const change = this.changeOf(round.controller.signal);
       await host.notifyPerson(ctx.runId, this.gateId);
       const now = host.get(ctx.runId, this.gateId);
-      if (!now || !isWaiting(now) || now.phase !== "person") return;
+      if (!now || !isGateWaiting(now) || now.phase !== "person") return;
       const outcome = await this.race(gate, round.controller.signal, null, change);
       if (outcome.kind === "deadline") await host.expire(ctx.runId, this.gateId, this.config.timeout?.then ?? { kind: "fail" });
     } finally {
@@ -326,7 +325,7 @@ class GateRun {
     }
     // The gate may have been decided while the work was finishing.
     const now = host.get(ctx.runId, this.gateId);
-    if (!now || !isWaiting(now) || now.phase !== "agent") return;
+    if (!now || !isGateWaiting(now) || now.phase !== "agent") return;
     if (outcome.kind === "launcher") {
       switch (outcome.delivery.kind) {
         case "delivered":
@@ -493,7 +492,7 @@ class GateRun {
       },
       onSession: (id) => {
         const current = host.get(ctx.runId, this.gateId);
-        if (!current || !isWaiting(current) || current.decider.sessionId === id) return;
+        if (!current || !isGateWaiting(current) || current.decider.sessionId === id) return;
         // The chat that may decide is the reviewer's current one (a failover moves it).
         current.decider.sessionId = id;
         host.put(ctx.runId, current);

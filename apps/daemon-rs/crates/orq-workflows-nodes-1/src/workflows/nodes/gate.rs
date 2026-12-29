@@ -14,6 +14,7 @@ use async_trait::async_trait;
 use orq_api_5::api_pkg::{
     GateBlockConfig, WORKFLOW_LIMITS, WorkflowBlockError, WorkflowBlockErrorKind, WorkflowGateDeciderKind, WorkflowGateDeciderView,
     WorkflowGatePhase, WorkflowGateSource, WorkflowGateState, WorkflowNodeType, WorkflowRunStartedBy, choice_handle,
+    is_gate_waiting,
 };
 use orq_chat_client_1::chat_client::list_sessions;
 use orq_config_3::config_pkg::{WorkflowGateDecider, WorkflowGateTimeoutThen};
@@ -21,7 +22,7 @@ use orq_workflows_1::workflows::contracts::{GateServices, GateWaitLauncher, Node
 use orq_workflows_2::workflows::gates::decider_agent::{GateSettledError, ReviewerDecider, ReviewerMode, ReviewerRunInput, run_reviewer};
 use orq_workflows_2::workflows::gates::prompts::{LauncherMessageInput, launcher_message};
 use orq_workflows_2::workflows::gates::state::{
-    GateExtras, PERSON_LABEL, agent_deadline, choice_views, clip_bytes, clip_chars, extras_of, gate_output, is_waiting, person_deadline,
+    GateExtras, PERSON_LABEL, agent_deadline, choice_views, clip_bytes, clip_chars, extras_of, gate_output, person_deadline,
     waiting_on_for,
 };
 use orq_workflows_2::workflows::run_context::{EngineStoppedError, sleep_until};
@@ -369,7 +370,7 @@ impl GateRun {
         // Listen before the push's save: a decision made meanwhile is never missed.
         let change = self.change_of(signal);
         self.host.notify_person(run_id, &gate_id).await?;
-        if !self.gate().is_some_and(|now| is_waiting(&now) && now.phase == WorkflowGatePhase::Person) {
+        if !self.gate().is_some_and(|now| is_gate_waiting(&now) && now.phase == WorkflowGatePhase::Person) {
             return Ok(());
         }
         if let RoundOutcome::Deadline = self.race(gate, signal, None, change).await? {
@@ -451,7 +452,7 @@ impl GateRun {
             return self.escalate(&format!("{label} could not be asked: {}", error.message())).await;
         }
         // The gate may have been decided while the work was finishing.
-        if !self.gate().is_some_and(|now| is_waiting(&now) && now.phase == WorkflowGatePhase::Agent) {
+        if !self.gate().is_some_and(|now| is_gate_waiting(&now) && now.phase == WorkflowGatePhase::Agent) {
             return Ok(());
         }
         let result = match outcome {
@@ -652,7 +653,7 @@ impl GateRun {
                 })
             }),
             on_session: Rc::new(move |id| {
-                let Some(mut current) = session.gate().filter(is_waiting) else { return };
+                let Some(mut current) = session.gate().filter(is_gate_waiting) else { return };
                 if current.decider.session_id.as_deref() == Some(id) {
                     return;
                 }

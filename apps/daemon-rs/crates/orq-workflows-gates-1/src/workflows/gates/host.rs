@@ -12,16 +12,15 @@ use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     DecideWorkflowGateRequest, DecideWorkflowGateResponse, ListWorkflowGatesQuery, ListWorkflowGatesResponse, Workflow, WorkflowGateChoiceView,
     WorkflowErrorCode, WorkflowGateDecidedBy, WorkflowGateDecidedByKind, WorkflowGateDecision, WorkflowGateDeciderKind,
-    WorkflowGateDeciderView, WorkflowGatePhase, WorkflowGateSource, WorkflowGateState, WorkflowRunStartedBy,
+    WorkflowGateDeciderView, WorkflowGatePhase, WorkflowGateSource, WorkflowGateState, WorkflowRunStartedBy, is_gate_waiting,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_config_3::config_pkg::{WorkflowGateTimeout, WorkflowGateTimeoutThen, WorkflowNodeConfig};
 use orq_workflows_1::workflows::contracts::{
-    Clock, GateChange, GateChangeKind, GateDecided, GateServices, PersistedRun, Redactor, WaitingOn, WorkflowLogger,
-    WorkflowNotifier,
+    Clock, GateChange, GateChangeKind, GateDecided, GateServices, PersistedRun, Redactor, WaitingOn, WorkflowNotifier,
 };
 use orq_workflows_2::workflows::gates::state::{
-    GateRefusal, PERSON_LABEL, actor_for, clip_chars, decision_from, extras_of, is_waiting, normalize_comment, own_gate_counts, person_deadline,
+    GateRefusal, PERSON_LABEL, actor_for, clip_chars, decision_from, extras_of, normalize_comment, own_gate_counts, person_deadline,
     waiting_on_for,
 };
 use orq_workflows_2::workflows::run_context::{EngineStoppedError, sleep_until};
@@ -57,7 +56,6 @@ pub trait GateRunAccess {
 pub trait GateHostDeps {
     fn clock(&self) -> Rc<dyn Clock>;
     fn mint_id(&self) -> String;
-    fn logger(&self) -> Rc<dyn WorkflowLogger>;
     /// `None` for a run this engine does not hold.
     fn access(&self, run_id: &str) -> Option<Rc<dyn GateRunAccess>>;
     fn active_runs(&self) -> Vec<Rc<dyn GateRunAccess>>;
@@ -288,7 +286,7 @@ fn first_waiting(a: &dyn GateRunAccess, seen: &mut HashSet<String>) -> Option<Wo
     if !seen.insert(run_id_of(a)) {
         return None;
     }
-    let own = gates_of(&a.run().borrow()).find(|gate| is_waiting(gate)).cloned();
+    let own = gates_of(&a.run().borrow()).find(|gate| is_gate_waiting(gate)).cloned();
     own.or_else(|| a.children().iter().find_map(|child| first_waiting(&**child, seen)))
 }
 
@@ -378,7 +376,7 @@ impl GateHost {
         if gate.decision.is_some() {
             return Ok(DecideWorkflowGateResponse { already_decided: true, decision: gate.decision.clone(), gate });
         }
-        if !is_waiting(&gate) {
+        if !is_gate_waiting(&gate) {
             return Err(over(&gate));
         }
         if request.escalate == Some(true) {
@@ -422,7 +420,7 @@ impl GateHost {
             if !matches(&run) {
                 continue;
             }
-            rows.extend(gates_of(&run).filter(|gate| include_decided || is_waiting(gate)).map(|gate| list_row(&run, gate)));
+            rows.extend(gates_of(&run).filter(|gate| include_decided || is_gate_waiting(gate)).map(|gate| list_row(&run, gate)));
         }
         if include_decided {
             for run in self.deps.retained_runs().await? {
@@ -444,19 +442,12 @@ impl GateHost {
         let Some(a) = self.deps.access(run_id) else { return };
         let ids: Vec<String> = a.run().borrow().gates.iter().flat_map(IndexMap::keys).cloned().collect();
         for id in ids {
-            let Some(gate) = record(&*a, &id).filter(is_waiting) else { continue };
+            let Some(gate) = record(&*a, &id).filter(is_gate_waiting) else { continue };
             change(&*a, &id, |gate| gate.cancelled = Some(true));
             a.touched(Some(&gate.gate_id), true);
             self.emit(run_id, &gate.gate_id, GateChangeKind::Cancelled, false);
         }
         refresh_counts(&*a, true);
-    }
-
-    /// Recompute a run's pending counts (own gates plus its children's) and its ancestors'.
-    pub fn refresh_counts(&self, run_id: &str) {
-        if let Some(a) = self.deps.access(run_id) {
-            refresh_counts(&*a, true);
-        }
     }
 
     /// The first waiting gate of a run or its children (the overlap skip's reason).
@@ -534,7 +525,7 @@ impl GateHost {
                 self.notify_person(run_id, gate_id).await?;
             }
             let gate = record(&*a, gate_id).unwrap_or(gate);
-            if !is_waiting(&gate) {
+            if !is_gate_waiting(&gate) {
                 continue;
             }
             let deadline = match &gate.phase_deadline_at {
@@ -614,7 +605,7 @@ impl GateServices for GateHost {
     async fn escalate(&self, run_id: &str, gate_id: &str, reason: &str, by_decider: bool) -> Result<Option<WorkflowGateState>> {
         // Nothing more reaches disk for this run: the waiter must stop, never spin on its deadline.
         let Some(a) = self.deps.access(run_id).filter(|a| a.alive()) else { return Err(EngineStoppedError.into()) };
-        let Some(mut gate) = record(&*a, gate_id).filter(is_waiting) else { return Ok(None) };
+        let Some(mut gate) = record(&*a, gate_id).filter(is_gate_waiting) else { return Ok(None) };
         if gate.phase == WorkflowGatePhase::Person {
             return Ok(Some(gate));
         }
@@ -641,7 +632,7 @@ impl GateServices for GateHost {
         if let Some(decision) = gate.decision {
             return Ok(GateDecided { decision, already_decided: true });
         }
-        if !is_waiting(&gate) {
+        if !is_gate_waiting(&gate) {
             return Err(over(&gate));
         }
         if self.deps.stopped() {
@@ -659,7 +650,7 @@ impl GateServices for GateHost {
     async fn expire(&self, run_id: &str, gate_id: &str, then: WorkflowGateTimeoutThen) -> Result<Option<WorkflowGateState>> {
         let Some(a) = self.deps.access(run_id).filter(|a| a.alive()) else { return Err(EngineStoppedError.into()) };
         let Some(mut gate) = record(&*a, gate_id) else { return Ok(None) };
-        if !is_waiting(&gate) {
+        if !is_gate_waiting(&gate) {
             return Ok(Some(gate));
         }
         match then {
@@ -681,7 +672,7 @@ impl GateServices for GateHost {
 
     fn cancel(&self, run_id: &str, gate_id: &str) {
         let Some(a) = self.deps.access(run_id) else { return };
-        let Some(mut gate) = record(&*a, gate_id).filter(is_waiting) else { return };
+        let Some(mut gate) = record(&*a, gate_id).filter(is_gate_waiting) else { return };
         gate.cancelled = Some(true);
         change(&*a, gate_id, |live| live.cancelled = Some(true));
         changed(&*a, &gate, true);
@@ -690,7 +681,7 @@ impl GateServices for GateHost {
 
     async fn notify_person(&self, run_id: &str, gate_id: &str) -> Result<()> {
         let Some(a) = self.deps.access(run_id).filter(|a| a.alive()) else { return Ok(()) };
-        let Some(gate) = record(&*a, gate_id).filter(is_waiting) else { return Ok(()) };
+        let Some(gate) = record(&*a, gate_id).filter(is_gate_waiting) else { return Ok(()) };
         if gate.phase != WorkflowGatePhase::Person || gate.test == Some(true) {
             return Ok(());
         }

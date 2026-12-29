@@ -15,7 +15,7 @@
 
 import type { WorkflowNodeType } from "@orquester/api";
 
-import type { Clock, PersistedRun, WorkflowLogger } from "../contracts.ts";
+import type { Clock, PersistedRun } from "../contracts.ts";
 import { sleepUntil } from "../run-context.ts";
 
 /** One active run, as parking sees it (the engine's ActiveRun). */
@@ -28,7 +28,6 @@ export interface ParkingRun {
 
 export interface ParkingDeps {
   clock: Clock;
-  logger: WorkflowLogger;
   maxConcurrentRuns(): number;
   get(runId: string): ParkingRun | undefined;
   all(): ParkingRun[];

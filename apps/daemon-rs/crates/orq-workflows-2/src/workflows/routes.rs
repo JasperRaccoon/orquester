@@ -27,8 +27,8 @@ use orq_api_5::api_pkg::{
     AccountPreviewResponse, DecideWorkflowGateRequest, GetWorkflowNodeOutputResponse, GetWorkflowResponse, GetWorkflowRunResponse,
     ListWorkflowGatesQuery, ListWorkflowGatesResponse, ListWorkflowSecretsResponse, ListWorkflowsResponse, ProfileReferencesResponse,
     PromptReferencesResponse, RawNode, RunWorkflowRequest, SchedulePreviewResponse, StepReportArgs, ValidateWorkflowOptions, ValidateWorkflowResponse,
-    WORKFLOW_BLOCK_CATALOG, WORKFLOW_BLOCK_GUIDES, WORKFLOW_EXPRESSION_GUIDE, Workflow, WorkflowBlockStatus, WorkflowBlockTypeInfo,
-    WorkflowBlockTypesResponse, WorkflowErrorBody, WorkflowErrorCode, WorkflowErrorDetail, WorkflowExpressionPreviewRunSource, WorkflowGateState,
+    WORKFLOW_BLOCK_CATALOG, WORKFLOW_BLOCK_GUIDES, WORKFLOW_EXPRESSION_GUIDE, WORKFLOW_NODE_CATEGORY, Workflow, WorkflowBlockStatus,
+    WorkflowBlockTypeInfo, WorkflowBlockTypesResponse, WorkflowErrorBody, WorkflowErrorCode, WorkflowErrorDetail, WorkflowExpressionPreviewRunSource, WorkflowGateState,
     WorkflowNode, WorkflowNodeType, WorkflowReference, WorkflowReferenceUse, WorkflowReferencesResponse, WorkflowRunStartedBy, WorkflowRunStatus,
     WorkflowRunTempProject, WorkflowSummary, is_run_active, next_runs, output_handles, parse_expression_preview_request, validate_cron,
     validate_workflow, workflow_routes,
@@ -202,7 +202,7 @@ fn workflow_block_types() -> Payload {
             let entry = WORKFLOW_BLOCK_CATALOG.get(&r#type)?;
             Some(WorkflowBlockTypeInfo {
                 r#type,
-                category: entry.category,
+                category: WORKFLOW_NODE_CATEGORY[&r#type],
                 title: entry.title.into(),
                 description: entry.description.into(),
                 handles: output_handles(&RawNode::new("example", r#type, entry.example.clone())),

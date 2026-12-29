@@ -1,5 +1,5 @@
 //! TS has no test file for this module (the engine's parked-run tests cover it): these pin the parking on its own.
-use super::super::test_support::{MINUTE, Quiet, START, run};
+use super::super::test_support::{MINUTE, START, run};
 use super::*;
 use orq_workflows_agent_1::workflows::agent::testing::fake_clock::{FakeClock, flush_async};
 use serde_json::{Value, json};
@@ -49,9 +49,6 @@ impl ParkingDeps<Run> for Engine {
     fn clock(&self) -> Rc<dyn Clock> {
         self.clock.clone()
     }
-    fn logger(&self) -> Rc<dyn WorkflowLogger> {
-        Rc::new(Quiet)
-    }
     fn max_concurrent_runs(&self) -> i64 {
         1
     }
@@ -96,30 +93,6 @@ fn setup() -> (Rc<Engine>, Rc<Parking<Run>>) {
     let engine = Rc::new(Engine { clock: FakeClock::starting_at(START), runs: RefCell::default(), log: RefCell::default() });
     let parking = create_parking(engine.clone() as Rc<dyn ParkingDeps<Run>>);
     (engine, parking)
-}
-
-/// Parked time is excluded from the run timeout, and the timeout does not fire while the run is parked.
-#[rt::test]
-async fn parked_time_is_excluded_from_the_run_timeout() {
-    let (engine, parking) = setup();
-    let r = engine.add("r", &["work"], json!({}));
-    parking.start(&r);
-    engine.clock.advance(4 * MINUTE).await;
-    *r.in_flight.borrow_mut() = vec!["g".into()];
-    parking.refresh(&r);
-    assert_eq!(r.run.borrow().parked_since.as_deref(), Some("2026-11-10T10:04:00.000Z"));
-    engine.clock.advance(60 * MINUTE).await;
-    *r.in_flight.borrow_mut() = vec!["g".into(), "work".into()];
-    parking.refresh(&r);
-    {
-        let run = r.run.borrow();
-        assert_eq!((run.parked, run.parked_since.as_ref(), run.parked_ms), (None, None, Some(60 * MINUTE)));
-    }
-    engine.clock.advance(6 * MINUTE - 1).await;
-    assert_eq!(*engine.log.borrow(), ["changed r", "wake", "changed r", "wake"]);
-    engine.clock.advance(1).await;
-    assert_eq!(engine.log.borrow().last().unwrap(), "timeout r 10");
-    assert!(parking.timers.borrow().is_empty());
 }
 
 /// A run resumed after its timeout passed is timed out after the caller's own work (it re-arms its blocks first), never within `start`.

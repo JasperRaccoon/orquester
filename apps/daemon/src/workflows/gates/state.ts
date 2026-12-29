@@ -9,6 +9,7 @@
 
 import {
   GATE_NOT_DECIDER_MESSAGE,
+  isGateWaiting,
   WORKFLOW_LIMITS,
   type DecideWorkflowGateRequest,
   type GateBlockConfig,
@@ -112,15 +113,11 @@ export function ownGateCounts(gates: Record<string, WorkflowGateState> | undefin
   let pending = 0;
   let person = 0;
   for (const gate of Object.values(gates ?? {})) {
-    if (!isWaiting(gate)) continue;
+    if (!isGateWaiting(gate)) continue;
     pending += 1;
     if (gate.phase === "person" && gate.test !== true) person += 1;
   }
   return { pending, person };
-}
-
-export function isWaiting(gate: Pick<WorkflowGateState, "decision" | "cancelled" | "expired">): boolean {
-  return gate.decision === undefined && gate.cancelled !== true && gate.expired !== true;
 }
 
 // ---------------------------------------------------------------------------
@@ -155,7 +152,7 @@ export function actorFor(gate: WorkflowGateState, principal: CallerPrincipal): G
     const assigned = (gate.decider.kind === "agent" || gate.decider.kind === "launcher") && gate.decider.sessionId !== undefined && gate.decider.sessionId === principal.threadId;
     // Never the decider's label: another project's chat title is not this chat's to read.
     if (!assigned) throw new GateRefusal(403, "GATE_NOT_DECIDER", GATE_NOT_DECIDER_MESSAGE);
-    if (gate.phase !== "agent" && isWaiting(gate)) {
+    if (gate.phase !== "agent" && isGateWaiting(gate)) {
       throw new GateRefusal(403, "GATE_NOT_DECIDER", "This gate was handed to the person (escalated): only they may decide it now. End your turn.");
     }
     return {
