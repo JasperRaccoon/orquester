@@ -15,7 +15,6 @@ pub(crate) const STR_TAG: &str = "tag:yaml.org,2002:str";
 pub(crate) const FLOAT_TAG: &str = "tag:yaml.org,2002:float";
 pub(crate) const SET_TAG: &str = "tag:yaml.org,2002:set";
 pub(crate) const OMAP_TAG: &str = "tag:yaml.org,2002:omap";
-pub(crate) const PAIRS_TAG: &str = "tag:yaml.org,2002:pairs";
 pub(crate) const MERGE_TAG: &str = "tag:yaml.org,2002:merge";
 
 /// `tag.default`: whether plain scalars resolve to the tag without naming it.

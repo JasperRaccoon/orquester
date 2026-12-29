@@ -352,7 +352,7 @@ export function encodePowerShell(script: string): string {
 /** Run one box process to completion with a deadline. An abort or the deadline rejects with its own reason. */
 export async function runBoxProcess(
   connection: BoxConnection,
-  options: { command: string; args: string[]; stdin?: string | Buffer; cwd?: string; env?: Record<string, string>; timeoutMs: number },
+  options: { command: string; args: string[]; stdin?: string | Buffer; cwd?: string; timeoutMs: number },
   signal?: AbortSignal
 ): Promise<{ code: number | null; stdout: Buffer }> {
   signal?.throwIfAborted();
@@ -366,7 +366,6 @@ export async function runBoxProcess(
       command: options.command,
       args: options.args,
       cwd: options.cwd,
-      env: options.env,
       signal: controller.signal
     });
     const out: Buffer[] = [];

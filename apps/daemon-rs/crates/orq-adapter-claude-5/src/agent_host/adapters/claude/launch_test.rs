@@ -233,7 +233,6 @@ fn the_probes_options_never_run_a_hook_and_never_open_an_mcp_server() {
         env: env_of(&[("PATH", "/usr/bin")]),
         cwd: None,
         abort_controller: abort.clone(),
-        stderr: None,
     });
     let seen = shown(&options);
     assert_eq!(seen["persistSession"], false);

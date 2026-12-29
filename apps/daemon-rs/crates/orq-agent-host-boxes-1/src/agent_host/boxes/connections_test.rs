@@ -26,7 +26,7 @@ async fn a_launch_waits_for_a_box_that_reconnects_until_its_deadline() {
 
     local.set_connected(false);
     let abort = AbortController::new();
-    let options = WaitBoxConnectedOptions { timeout_ms: None, signal: Some(abort.signal()) };
+    let options = WaitBoxConnectedOptions { signal: Some(abort.signal()) };
     let (waiting, stop) = (connection.clone(), options.clone());
     let stopped = rt::spawn(async move { wait_box_connected(&waiting, stop).await });
     abort.abort();

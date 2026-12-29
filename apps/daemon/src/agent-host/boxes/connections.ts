@@ -21,7 +21,7 @@ export const BOX_CONNECT_DEADLINE_MS = 60_000;
 /** Resolves once `connection` is connected; rejects at the deadline or on abort. */
 export function waitBoxConnected(
   connection: BoxConnection,
-  options: { timeoutMs?: number; signal?: AbortSignal } = {}
+  options: { signal?: AbortSignal } = {}
 ): Promise<void> {
   if (connection.connected) return Promise.resolve();
   return new Promise<void>((resolve, reject) => {
@@ -42,7 +42,7 @@ export function waitBoxConnected(
             )
           )
         ),
-      options.timeoutMs ?? BOX_CONNECT_DEADLINE_MS
+      BOX_CONNECT_DEADLINE_MS
     );
     const onAbort = (): void => done(() => reject(new BoxLaunchError("BOX_NOT_CONNECTED", "Stopped waiting for the box to connect.")));
     unsubscribe = connection.onStatus((connected) => {
@@ -63,7 +63,7 @@ export class BoxConnectionPool {
   constructor(private readonly connector: BoxConnector | null) {}
 
   /** The box's connection, opened on first use, connected (or a {@link BoxLaunchError}). */
-  async get(box: Pick<HostThreadBox, "boxId" | "socketPath">, options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<BoxConnection> {
+  async get(box: Pick<HostThreadBox, "boxId" | "socketPath">, options: { signal?: AbortSignal } = {}): Promise<BoxConnection> {
     const connection = await this.open(box);
     await waitBoxConnected(connection, options);
     return connection;

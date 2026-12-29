@@ -432,7 +432,6 @@ pub struct RunBoxProcessOptions {
     pub stdin: Option<Bytes>,
     /// Box path.
     pub cwd: Option<String>,
-    pub env: Option<IndexMap<String, String>>,
     pub timeout_ms: i64,
 }
 
@@ -465,7 +464,6 @@ async fn box_process(connection: &dyn BoxConnection, options: RunBoxProcessOptio
         command: options.command,
         args: options.args,
         cwd: options.cwd,
-        env: options.env,
         signal: Some(signal),
         ..Default::default()
     })?;

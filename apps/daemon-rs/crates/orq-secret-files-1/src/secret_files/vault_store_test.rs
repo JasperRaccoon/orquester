@@ -1,4 +1,5 @@
 use super::*;
+use orq_config_3::config_pkg::SecretVaultCloneRecordConfig;
 use rt::fs::RmOptions;
 use rt::promise::Deferred;
 use rt::testing::{TempDir, temp_dir};
@@ -406,7 +407,7 @@ async fn invalid_results_are_refused() {
         |record| record.excluded = vec!["/etc/passwd".into()],
         |record| {
             let baselines = IndexMap::from([(".env".to_string(), "not-a-version".to_string())]);
-            record.clones = IndexMap::from([("/p".to_string(), VaultCloneRecord { baselines, ..Default::default() })]);
+            record.clones = IndexMap::from([("/p".to_string(), SecretVaultCloneRecordConfig { baselines, ..Default::default() })]);
         },
         |record| record.files.extend(record.files.clone()),
     ];
@@ -622,7 +623,7 @@ async fn messages_and_log_lines() {
     };
     let file = |versions| VaultFileRecord { path: "a".into(), versions, extra: Map::new() };
     let clone = |project: &str, baselines| {
-        IndexMap::from([(project.to_string(), VaultCloneRecord { baselines, ..Default::default() })])
+        IndexMap::from([(project.to_string(), SecretVaultCloneRecordConfig { baselines, ..Default::default() })])
     };
     let forged = VaultFileVersion {
         id: "v_12345678".into(),

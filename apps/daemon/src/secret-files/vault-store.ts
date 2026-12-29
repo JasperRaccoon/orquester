@@ -5,7 +5,6 @@ import { SECRET_FILE_HISTORY_MAX, SECRET_FILE_MAX_BYTES, type SecretFileUpdatedB
 import {
   SECRET_BLOBS_DIR_NAME,
   SECRET_VAULT_INDEX_FILE,
-  type SecretVaultCloneRecordConfig,
   type SecretVaultFileRecordConfig,
   type SecretVaultFileVersionRecord,
   type SecretVaultRecordConfig,
@@ -49,9 +48,6 @@ export type VaultFileVersion = SecretVaultFileVersionRecord;
 
 /** `path`: relative to the clone root. `versions`: newest first (`versions[0]` is current), at most SECRET_FILE_HISTORY_MAX. */
 export type VaultFileRecord = SecretVaultFileRecordConfig;
-
-/** `baselines`: per managed path, the vault version id that clone last received or pushed. */
-export type VaultCloneRecord = SecretVaultCloneRecordConfig;
 
 /**
  * One vault. `retired`: files no longer managed, their history kept for manual recovery (it counts as blob

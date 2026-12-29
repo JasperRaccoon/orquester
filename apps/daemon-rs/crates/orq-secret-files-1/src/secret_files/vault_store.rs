@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{SECRET_FILE_HISTORY_MAX, SECRET_FILE_MAX_BYTES, SecretFileUpdatedBy, SecretFileUpdatedByKind, repo_key_problem};
 use orq_config_3::config_pkg::{
-    SECRET_BLOBS_DIR_NAME, SECRET_VAULT_INDEX_FILE, SECRET_VAULT_RECORD_SCHEMA, SecretVaultCloneRecordConfig, SecretVaultFileRecordConfig,
+    SECRET_BLOBS_DIR_NAME, SECRET_VAULT_INDEX_FILE, SECRET_VAULT_RECORD_SCHEMA, SecretVaultFileRecordConfig,
     SecretVaultFileVersionRecord, SecretVaultRecordConfig, SecretVaultUpdatedByKind, SecretVaultUpdatedByRecord, SecretVaultsFile,
     is_secret_blob_sha256, is_valid_name, parse_secret_vaults_config, secret_vault_key, serialize_secret_vaults_file,
 };
@@ -41,10 +41,6 @@ pub type VaultFileVersion = SecretVaultFileVersionRecord;
 /// One managed (or retired) file: `path` relative to the clone root, `/`-separated; `versions` newest first (`versions[0]` is
 /// current), at most `SECRET_FILE_HISTORY_MAX`.
 pub type VaultFileRecord = SecretVaultFileRecordConfig;
-
-/// Per clone, per managed path: the vault version id that clone last received or pushed (`baselines`), and since when the clone is
-/// no longer listed with the repo (`unlisted_at`; absent: listed); see the service's pruning grace.
-pub type VaultCloneRecord = SecretVaultCloneRecordConfig;
 
 /// One vault. `retired`: files no longer managed (unmanaged or excluded), their history kept for manual recovery: these versions
 /// count as blob references and are capped like a managed file's. `excluded`: candidate paths the user turned off. `clones`: keyed by

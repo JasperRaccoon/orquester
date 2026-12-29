@@ -24,8 +24,6 @@ pub const BOX_CONNECT_DEADLINE_MS: i64 = 60_000;
 /// [`wait_box_connected`]'s options.
 #[derive(Clone, Default)]
 pub struct WaitBoxConnectedOptions {
-    /// Default [`BOX_CONNECT_DEADLINE_MS`].
-    pub timeout_ms: Option<i64>,
     pub signal: Option<AbortSignal>,
 }
 
@@ -37,7 +35,7 @@ pub async fn wait_box_connected(connection: &Rc<dyn BoxConnection>, options: Wai
     let not_connected = |message: &str| Error::from(BoxLaunchError::new(BoxLaunchErrorCode::BoxNotConnected, message));
     // The first outcome counts.
     let outcome: Deferred<Result<()>> = Deferred::new();
-    let timer = set_timeout(options.timeout_ms.unwrap_or(BOX_CONNECT_DEADLINE_MS), {
+    let timer = set_timeout(BOX_CONNECT_DEADLINE_MS, {
         let (outcome, late) = (
             outcome.clone(),
             not_connected(

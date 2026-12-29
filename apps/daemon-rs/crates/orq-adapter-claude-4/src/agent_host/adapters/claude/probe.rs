@@ -161,7 +161,6 @@ pub async fn probe_claude_capabilities(input: ProbeClaudeCapabilitiesInput) -> O
         env: input.env,
         cwd: input.cwd,
         abort_controller: abort.clone(),
-        stderr: None,
     });
     // A prompt that never yields: this is what stops any prompt reaching the API.
     let session = (input.query)(QueryParams { prompt: Prompt::never(), options });

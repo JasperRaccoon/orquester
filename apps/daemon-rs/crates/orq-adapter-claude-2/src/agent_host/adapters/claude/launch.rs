@@ -428,7 +428,6 @@ pub struct BuildClaudeProbeOptionsInput {
     pub env: Env,
     pub cwd: Option<String>,
     pub abort_controller: AbortController,
-    pub stderr: Option<OnStderr>,
 }
 
 /// The probe's options. Every one of them matters: the probe fires every few minutes, so a `SessionStart` hook would run on
@@ -453,7 +452,7 @@ pub fn build_claude_probe_options(input: BuildClaudeProbeOptionsInput) -> Option
         strict_mcp_config: Some(true),
         env: Some(env),
         cwd: input.cwd,
-        stderr: Some(input.stderr.unwrap_or_else(|| Rc::new(|_| {}))),
+        stderr: Some(Rc::new(|_| {})),
         ..Default::default()
     }
 }

@@ -426,7 +426,6 @@ export function buildClaudeProbeOptions(input: {
   env: Record<string, string>;
   cwd?: string;
   abortController: AbortController;
-  stderr?: (data: string) => void;
 }): ClaudeQueryOptions {
   return {
     persistSession: false,
@@ -451,6 +450,6 @@ export function buildClaudeProbeOptions(input: {
       CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: "1"
     },
     ...(input.cwd !== undefined ? { cwd: input.cwd } : {}),
-    stderr: input.stderr ?? ((): void => {})
+    stderr: (): void => {}
   };
 }

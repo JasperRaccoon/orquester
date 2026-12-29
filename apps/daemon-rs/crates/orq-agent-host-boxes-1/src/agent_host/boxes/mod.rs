@@ -976,7 +976,7 @@ impl AgentHostBoxesImpl {
     }
 
     async fn launch_once(self: &Rc<Self>, input: &BoxLaunchInput, account_id: &str) -> Result<Rc<BoxLaunch>> {
-        let wait = WaitBoxConnectedOptions { timeout_ms: None, signal: input.signal.clone() };
+        let wait = WaitBoxConnectedOptions { signal: input.signal.clone() };
         let connection = self.pool.get(&input.box_, wait).await?;
         // The live connection's facts win: a re-provisioned agent may report a new path.
         let box_ = HostThreadBox { sys: (*connection.sys()).clone(), paths: connection.paths(), ..input.box_.clone() };
