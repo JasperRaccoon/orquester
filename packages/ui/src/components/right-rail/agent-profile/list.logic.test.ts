@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import type { AgentProfileSnapshot, ProfileItem } from "@orquester/api";
 
+import { profileItem as item } from "../../../lib/agent-profile/fixtures.test-helpers.ts";
 import {
   agentProfileAgentOptions,
   agentProfileEmptyState,
@@ -16,22 +17,6 @@ import {
   manageInAgent,
   switchTitle
 } from "./list.logic.ts";
-
-function item(overrides: Partial<ProfileItem> & { id: string }): ProfileItem {
-  return {
-    kind: "mcp",
-    name: overrides.id.replace(/^\w+:/, ""),
-    enabled: true,
-    toggleable: true,
-    editable: true,
-    deletable: true,
-    locked: false,
-    source: { type: "user", label: "User" },
-    revision: "r",
-    warnings: [],
-    ...overrides
-  };
-}
 
 const ITEMS: ProfileItem[] = [
   item({ id: "mcp:jira", description: "Jira Cloud tools" }),

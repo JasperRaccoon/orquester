@@ -12,6 +12,7 @@ import type {
   TrustProfileItemRequest
 } from "@orquester/api";
 import { type Deferred, deferred } from "../deferred.test-helpers";
+import { profileItem as item } from "./fixtures.test-helpers";
 
 import {
   agentProfileStore,
@@ -37,22 +38,6 @@ import { sanitizeAgentProfileSnapshot, sanitizeOverview } from "./sanitize";
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
-
-function item(overrides: Partial<ProfileItem> & { id: string }): ProfileItem {
-  return {
-    kind: "mcp",
-    name: overrides.id.replace(/^\w+:/, ""),
-    enabled: true,
-    toggleable: true,
-    editable: true,
-    deletable: true,
-    locked: false,
-    source: { type: "user", label: "User" },
-    revision: `rev-${overrides.id}`,
-    warnings: [],
-    ...overrides
-  };
-}
 
 function snapshot(agent: AgentProfileAgentId, revision: string, items: ProfileItem[] = []): AgentProfileSnapshot {
   return {
