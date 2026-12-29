@@ -2432,7 +2432,7 @@ export class AgentChatService {
     if (query.type) params.set("type", query.type);
     const suffix = params.toString();
     const path = `${agentHostExtraRoutes.putAttachment(sessionId)}${suffix ? `?${suffix}` : ""}`;
-    // The cap is enforced TWICE, as AGENTS.md requires: the route already
+    // The cap is enforced TWICE: the route already
     // refused a declared `Content-Length` above it, and this counts what
     // actually arrives — a chunked upload with no `Content-Length` would
     // otherwise stream unbounded straight through to the host.

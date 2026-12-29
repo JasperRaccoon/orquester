@@ -587,9 +587,8 @@ describe("page rows above the live window", () => {
     );
 
   it("drops an old Claude log's re-emitted copy from the history rows when the store asks", () => {
-    // The pages are where the copies older hosts wrote live (AGENTS.md "A turn
-    // the CLI starts by itself…"); the store asks for the repair on a Claude
-    // thread, exactly as it does for the window.
+    // The pages are where the copies older hosts wrote live; the store asks for
+    // the repair on a Claude thread, exactly as it does for the window.
     const { input } = conversation();
     const opening = "All checks are now clean.";
     const page = historyPage({
