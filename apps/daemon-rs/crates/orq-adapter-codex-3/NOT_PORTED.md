@@ -1,3 +1,4 @@
 # TypeScript exports under another form
 
-- `readablePart` of `adapters/opencode/protocol.ts`: the fields of `OpenCodePart` are read leniently, so one of the wrong shape is absent.
+- `readablePart` of `opencode/protocol.ts`: reading an `OpenCodePart` leaves out a field of another type by itself; the history projection
+  (`orq-adapter-opencode-1`) reads the stored `Value` the same way.
