@@ -281,10 +281,6 @@ impl LivenessRegistry for Registry {
         })?
     }
 
-    fn live_agent_count(&self, thread_id: &str) -> i64 {
-        self.read_state(thread_id, |state| state.agents.len() as i64).unwrap_or(0)
-    }
-
     fn live_tasks(&self, thread_id: &str) -> Vec<LiveBackgroundTask> {
         self.read_state(thread_id, |state| {
             let agents = state.agents.iter().map(|row| (LiveBackgroundTaskKind::Agent, row));
