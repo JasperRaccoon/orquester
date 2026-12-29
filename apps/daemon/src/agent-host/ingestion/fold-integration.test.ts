@@ -25,6 +25,7 @@ import {
   RecordingSink,
   counterIdGen,
   foldAppended,
+  ingested,
   runtimeEvent
 } from "./test-harness.ts";
 
@@ -60,12 +61,7 @@ function activities(state: ThreadFoldState): ThreadActivityItem[] {
 
 /** The state after ingesting these and draining. */
 async function folded(events: readonly RuntimeEvent[]) {
-  const { ingestion, sink } = harness();
-  for (const event of events) {
-    await ingestion.ingest(event);
-  }
-  await ingestion.drain();
-  return foldAppended(sink.events());
+  return foldAppended(await ingested(events));
 }
 
 describe("ingestion output folded by the real fold", () => {

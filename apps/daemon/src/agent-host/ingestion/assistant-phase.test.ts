@@ -28,14 +28,10 @@ import { CodexNormaliser } from "../adapters/codex/normalise.ts";
 import { agentMessageItem } from "../adapters/codex/testing.ts";
 import { CodexUsageTracker } from "../adapters/codex/usage.ts";
 import type { AppendableDomainEvent } from "../services.ts";
-import { createIngestion } from "./index.ts";
 import {
-  FakeClock,
-  RecordingLiveness,
-  RecordingSink,
-  counterIdGen,
   foldAppended,
   historical,
+  ingested,
   runtimeEvent as live
 } from "./test-harness.ts";
 
@@ -52,23 +48,6 @@ function stamped(draft: object): RuntimeEvent {
     createdAt: CREATED_AT,
     ...draft
   } as RuntimeEvent;
-}
-
-async function ingestAll(events: readonly RuntimeEvent[]): Promise<AppendableDomainEvent[]> {
-  const clock = new FakeClock();
-  const sink = new RecordingSink();
-  const ingestion = createIngestion({
-    sink: sink.sink,
-    liveness: new RecordingLiveness(),
-    clock,
-    idGen: counterIdGen(),
-
-  });
-  for (const event of events) {
-    await ingestion.ingest(event);
-  }
-  await ingestion.drain();
-  return sink.events();
 }
 
 /** The messages of the thread these events fold to, by id. */
@@ -135,7 +114,7 @@ describe("(a) a resumed Codex thread reads the phase from data.phase", () => {
         }
       ]
     });
-    const messages = foldMessages(await ingestAll(drafts.map(stamped)));
+    const messages = foldMessages(await ingested(drafts.map(stamped)));
     assert.deepEqual(seen(messages.get("assistant:a1")), {
       text: "commentary",
       messageKind: "commentary"
@@ -156,7 +135,7 @@ describe("(b) a reply whose whole text is a phase word, with no data.phase, is a
     it(`live, streamed then completed (OpenCode's shape): ${JSON.stringify(text)}`, async () => {
       const turn = { turnId: "turn-1", itemId: "part-1" };
       const messages = foldMessages(
-        await ingestAll([
+        await ingested([
           live("content.delta", { streamKind: "assistant_text", delta: text }, turn),
           // `adapters/opencode/normalize.ts`: the completion repeats the text.
           live(
@@ -176,7 +155,7 @@ describe("(b) a reply whose whole text is a phase word, with no data.phase, is a
 
     it(`live, a completion standing in for deltas that never came: ${JSON.stringify(text)}`, async () => {
       const messages = foldMessages(
-        await ingestAll([
+        await ingested([
           live(
             "item.completed",
             {
@@ -194,7 +173,7 @@ describe("(b) a reply whose whole text is a phase word, with no data.phase, is a
 
     it(`history (Grok's and OpenCode's shape): ${JSON.stringify(text)}`, async () => {
       const messages = foldMessages(
-        await ingestAll([
+        await ingested([
           historical("turn.started", {}, { turnId: "turn-1" }),
           historical(
             "item.completed",
@@ -276,7 +255,7 @@ describe("(c) Codex live items carry the phase in detail AND data.phase: unchang
       .sort();
     for (const name of names) {
       const { events, phases, completedTexts, streamedTexts } = replayCodexCapture(name);
-      const bubbles = foldMessages(await ingestAll(events));
+      const bubbles = foldMessages(await ingested(events));
       for (const bubble of bubbles.values()) {
         if (bubble.role !== "assistant") {
           continue;
@@ -356,7 +335,7 @@ describe("a live assistant item.started closes the abandoned message of its turn
       [{ itemType: "assistant_message", status: "completed" }]
     );
 
-    const domain = await ingestAll(events);
+    const domain = await ingested(events);
     const messages = foldMessages(domain);
     assert.deepEqual(
       [...messages.values()].filter((message) => message.role === "assistant").map((message) => message.id),
@@ -373,7 +352,7 @@ describe("a live assistant item.started closes the abandoned message of its turn
 
   it("(c) a restarted SAME item keeps its one message", async () => {
     const item = { turnId: "turn-1", itemId: "msg-a" };
-    const domain = await ingestAll([
+    const domain = await ingested([
       live("item.started", { itemType: "assistant_message", ...codexLive("commentary") }, item),
       live("content.delta", { streamKind: "assistant_text", delta: "Hello, " }, item),
       // The same item announced again — the same base key, so nothing was
@@ -399,7 +378,7 @@ describe("a live assistant item.started closes the abandoned message of its turn
 
   it("(c) an item.started that names no item proves no abandonment", async () => {
     const item = { turnId: "turn-1", itemId: "msg-a" };
-    const domain = await ingestAll([
+    const domain = await ingested([
       live("content.delta", { streamKind: "assistant_text", delta: "Hello, " }, item),
       // No item id: nothing says this is another item, so nothing is closed.
       live("item.started", { itemType: "assistant_message", status: "inProgress" }, { turnId: "turn-1" }),
@@ -420,7 +399,7 @@ describe("a live assistant item.started closes the abandoned message of its turn
   it("(c) a subagent's assistant item leaves the parent's open message alone", async () => {
     const parent = { turnId: "turn-1", itemId: "msg-p" };
     const agent = { turnId: "turn-1", itemId: "msg-s", agentId: "task-1" };
-    const domain = await ingestAll([
+    const domain = await ingested([
       live("item.started", { itemType: "assistant_message", status: "inProgress" }, parent),
       live("content.delta", { streamKind: "assistant_text", delta: "Parent, " }, parent),
       // A subagent narrates inside the parent's turn: Claude's nested block,
@@ -449,7 +428,7 @@ describe("a live assistant item.started closes the abandoned message of its turn
 
   it("(c) …and a parent's new item leaves a subagent's open message alone", async () => {
     const agent = { turnId: "turn-1", itemId: "msg-s", agentId: "task-1" };
-    const domain = await ingestAll([
+    const domain = await ingested([
       live("item.started", { itemType: "assistant_message", status: "inProgress", agentId: "task-1" }, agent),
       live("content.delta", { streamKind: "assistant_text", delta: "Agent " }, agent),
       live("item.started", { itemType: "assistant_message", status: "inProgress" }, { turnId: "turn-1", itemId: "msg-p" }),
@@ -479,7 +458,7 @@ describe("a phase-marker detail is dropped from the completion, never data.text"
     // Codex does not forward `item.text` today; the day it does, it rides
     // `data.text` next to the marker, and the marker must not take it along.
     const messages = foldMessages(
-      await ingestAll([
+      await ingested([
         live(
           "item.completed",
           {
@@ -500,7 +479,7 @@ describe("a phase-marker detail is dropped from the completion, never data.text"
   it("…and never prints a streamed message twice", async () => {
     const item = { turnId: "turn-1", itemId: "a1" };
     const messages = foldMessages(
-      await ingestAll([
+      await ingested([
         live("item.started", { itemType: "assistant_message", ...codexLive("commentary") }, item),
         live("content.delta", { streamKind: "assistant_text", delta: "I'll read the config first." }, item),
         live(

@@ -17,6 +17,7 @@ import {
 } from "@orquester/api/agent-chat";
 
 import type { Clock, IdGen } from "../adapter.ts";
+import { createIngestion } from "./index.ts";
 
 export class FakeClock implements Clock {
   #ms: number;
@@ -151,6 +152,22 @@ export function historical<TType extends RuntimeEvent["type"]>(
     type,
     payload
   } as RuntimeEvent;
+}
+
+/** What a fresh ingestion appends for `events`, once drained. */
+export async function ingested(events: readonly RuntimeEvent[]): Promise<AppendableDomainEvent[]> {
+  const sink = new RecordingSink();
+  const ingestion = createIngestion({
+    sink: sink.sink,
+    liveness: new RecordingLiveness(),
+    clock: new FakeClock(),
+    idGen: counterIdGen()
+  });
+  for (const event of events) {
+    await ingestion.ingest(event);
+  }
+  await ingestion.drain();
+  return sink.events();
 }
 
 /**
