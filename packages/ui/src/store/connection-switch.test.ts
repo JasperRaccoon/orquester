@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import type { ProjectSummary, WorkspaceSummary } from "@orquester/api";
+import type { DesktopSummary, ProjectSummary, WorkspaceSummary } from "@orquester/api";
 
 import { ApiError, type ApiClient } from "../lib/api-client.ts";
 import type { UiConnection } from "../types";
@@ -117,6 +117,35 @@ test("a project deleted on the previous server stays open on the next one", asyn
   pending.get("deleteProject")!.answer(undefined);
   await deleted;
   assert.equal(store().currentProject, project);
+});
+
+test("a workspace or project archived on the previous server stays open on the next one", async () => {
+  const project = { name: "app", path: "/work/app", workspace: "work" } as ProjectSummary;
+  const archived = Promise.all([store().setWorkspaceArchived("work", true), store().setProjectArchived(project, true)]);
+  await store().selectConnection("next");
+  useAppStore.setState({ currentWorkspace: "work", currentProject: project });
+  pending.get("updateWorkspace")!.answer(undefined);
+  pending.get("updateProject")!.answer(undefined);
+  await settle();
+  assert.equal(store().currentWorkspace, "work");
+  assert.equal(store().currentProject, project);
+  await archived;
+});
+
+test("a desktop launch the previous server answers late opens nothing on the next one", async () => {
+  const desktop = { id: "d-1", projectPath: "/work/app", apps: [] } as unknown as DesktopSummary;
+  const created = store().createDesktopWithApp({} as never);
+  const launched = store().launchIntoDesktop(desktop.id, {} as never);
+  await store().selectConnection("next");
+  // Projects of two servers can share a path, and the user is on another tab of this one.
+  useAppStore.setState({ desktops: [desktop], activeTabByProject: { "/work/app": "s-1" } });
+  const before = store();
+  pending.get("createDesktop")!.answer({ ...desktop, id: "d-old" });
+  await created;
+  assert.deepEqual(store(), before);
+  pending.get("launchDesktopApp")!.answer({ id: "app-old" });
+  await launched;
+  assert.deepEqual(store(), before);
 });
 
 test("a late agent-settings save of the previous server is not what the next one goes back to", async () => {
