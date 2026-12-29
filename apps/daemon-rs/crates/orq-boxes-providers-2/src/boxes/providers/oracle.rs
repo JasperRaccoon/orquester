@@ -8,7 +8,7 @@
 //!   signature (https://docs.oracle.com/en-us/iaas/Content/API/Concepts/signingrequests.htm):
 //!   RSA-SHA256 over `date (request-target) host`, plus `content-length
 //!   content-type x-content-sha256` for POST/PUT/PATCH, signed here with
-//!   node:crypto over the exact body string that is sent.
+//!   rt::crypto over the exact body string that is sent.
 //! - Regions: the configured region only; its availability domains are the
 //!   offer "regions" (LaunchInstance needs one, and capacity — A1 above all —
 //!   differs per AD). Shapes come per AD from ListShapes.
