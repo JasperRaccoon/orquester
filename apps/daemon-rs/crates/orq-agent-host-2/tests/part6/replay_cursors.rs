@@ -54,8 +54,8 @@ fn open_store(root: &TempDir, clock: Rc<TestClock>) -> Rc<dyn AgentThreadStore> 
         ..Default::default()
     })
 }
-fn events_path(root: &TempDir) -> String {
-    root.join("threads/t1/events.ndjson")
+fn events_path(root: &str) -> String {
+    rt::path::join(&[root, "threads/t1/events.ndjson"])
 }
 fn size_of(path: &str) -> i64 {
     rt::fs::sync::stat(path).unwrap().size
@@ -93,10 +93,11 @@ struct Reads {
     _observing: FileReadGuard,
 }
 fn observe_reads(root: &TempDir) -> Reads {
-    let (bytes, log) = (Rc::new(Cell::new(0)), events_path(root));
+    // A handle's reads carry the real path, and macOS's own temp directory is behind a link.
+    let (bytes, logs) = (Rc::new(Cell::new(0)), [events_path(root), events_path(&rt::fs::sync::realpath(root).unwrap())]);
     let counted = bytes.clone();
     let observing = on_file_read(move |path, read| {
-        if path == log {
+        if logs.iter().any(|log| log == path) {
             counted.set(counted.get() + read as i64);
         }
     });

@@ -341,7 +341,8 @@ mod tests {
     fn reads_are_observed_with_their_path_while_the_guard_lives() {
         rt_core::runtime::run_test(false, async {
             let dir = temp_dir("rt-fs-read-");
-            let path = dir.write("a", "ñandú");
+            // A handle's reads carry the real path, and macOS's own temp directory is behind a link.
+            let path = sync::realpath(&dir.write("a", "ñandú")).unwrap();
             let seen = Rc::new(RefCell::new(vec![]));
             let log = seen.clone();
             let guard = on_file_read(move |path, bytes| log.borrow_mut().push((path.to_owned(), bytes)));
