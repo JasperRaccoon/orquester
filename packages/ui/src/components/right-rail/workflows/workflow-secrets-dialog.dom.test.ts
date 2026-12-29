@@ -115,8 +115,12 @@ describe("the Workflow secrets dialog", () => {
     await render([workflow("wf-1")]);
     await click((button) => button.textContent === "One workflow");
     assert.deepEqual(names(), ["OWN"]);
-    await click((button) => /^Delete OWN/.test(button.getAttribute("aria-label") ?? button.textContent ?? ""));
+    const askDelete = () => click((button) => /^Delete OWN/.test(button.getAttribute("aria-label") ?? button.textContent ?? ""));
+    await askDelete();
+    await render([workflow("wf-2")]);
+    assert.deepEqual(names(), ["OWN"]);
+    await askDelete(); // asks again: the first question was about another workflow's secret
     await click((button) => button.textContent === "Delete");
-    assert.deepEqual(deleted, [["OWN", "wf-1"]]);
+    assert.deepEqual(deleted, [["OWN", "wf-2"]]);
   });
 });

@@ -6,7 +6,7 @@
  * form and the list both warn about it.
  */
 
-import React, { useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import { AlertTriangle, Eye, EyeOff, Loader2, Pencil, Trash2 } from "lucide-react";
 
 import type { WorkflowSecretName, WorkflowSummary } from "@orquester/api";
@@ -63,6 +63,11 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
+  // A delete being confirmed, or its error, belongs to the list it was started in.
+  useEffect(() => {
+    setConfirming(null);
+    setRowError(null);
+  }, [scopedId]);
 
   // A workflow's list holds the globals too; this dialog shows the scope it is on.
   const listed = useMemo(
@@ -129,7 +134,6 @@ export const WorkflowSecretsDialog: React.FC<WorkflowSecretsDialogProps> = ({
               onChange={(next) => {
                 setScope(next);
                 setPickedId(workflowId);
-                setConfirming(null);
               }}
             />
             {scope === "workflow" ? (
