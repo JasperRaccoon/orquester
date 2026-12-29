@@ -128,8 +128,8 @@ export class AuthSessionStore {
   private state: AuthSessionsFile = createDefaultAuthSessionsFile();
   private readOnly = false;
   private writes: Promise<unknown> = Promise.resolve();
-  /** A revocation is not in the file yet: the next revoke writes again, even when it matches nothing. */
-  private unsavedRevocation = false;
+  /** The revoked ids the file may still hold: the next revoke writes again, even when it matches nothing. */
+  private readonly unsavedRevocations = new Set<string>();
   /** Session id → the `lastUsedAt` (ms) last written to disk. */
   private readonly persistedUse = new Map<string, number>();
   private readonly revokeListeners = new Set<(ids: string[]) => void>();
@@ -144,7 +144,7 @@ export class AuthSessionStore {
   async load(): Promise<void> {
     this.state = createDefaultAuthSessionsFile();
     this.readOnly = false;
-    this.unsavedRevocation = false;
+    this.unsavedRevocations.clear();
     this.persistedUse.clear();
     if (!this.opts.file) return;
     let text: string;
@@ -196,7 +196,7 @@ export class AuthSessionStore {
       try {
         // Always 0600: digests are not bearers, but the file says who signed in from where and when.
         await writeFileAtomic(this.opts.file, `${serializeAuthSessionsFile(this.state)}\n`, 0o600, false);
-        this.unsavedRevocation = false;
+        this.unsavedRevocations.clear();
         return true;
       } catch (error) {
         this.opts.logger?.error("Failed to persist auth-sessions.json", error instanceof Error ? error.name : typeof error);
@@ -340,9 +340,13 @@ export class AuthSessionStore {
       .sort((a, b) => Number(b.current) - Number(a.current) || b.lastUsedAt.localeCompare(a.lastUsedAt));
   }
 
-  /** Revoke one session or API token. False when there is none with that id. Rejects as {@link revokeWhere}. */
+  /**
+   * Revoke one session or API token, or save its revocation when an earlier write of it failed. False when there is none with
+   * that id. Rejects as {@link revokeWhere}.
+   */
   async revoke(id: string): Promise<boolean> {
-    return (await this.revokeWhere((session) => session.id === id)) > 0;
+    const unsaved = this.unsavedRevocations.has(id);
+    return (await this.revokeWhere((session) => session.id === id)) > 0 || unsaved;
   }
 
   /** Revoke every session and API token except `keepId` (none kept when null). Rejects as {@link revokeWhere}. */
@@ -361,11 +365,11 @@ export class AuthSessionStore {
    */
   private async revokeWhere(doomed: (session: AuthSessionRecord) => boolean): Promise<number> {
     const revoked = this.removeWhere(doomed);
-    if (revoked.length === 0 && !this.unsavedRevocation) return 0;
+    if (revoked.length === 0 && this.unsavedRevocations.size === 0) return 0;
     const saved = await this.persist();
     this.announce(revoked);
     if (!saved) {
-      this.unsavedRevocation = true;
+      for (const id of revoked) this.unsavedRevocations.add(id);
       throw new AuthRevocationNotSavedError();
     }
     return revoked.length;

@@ -484,7 +484,7 @@ test("logout, list, revoke one and revoke-others", async (t) => {
   assert.equal((await h.remote.inject({ method: "POST", url: authRoutes.logout })).statusCode, 401, "logout needs a session");
 });
 
-test("a revocation the disk refuses is reported, and a later one saves it", async (t) => {
+test("a revocation the disk refuses is reported, and repeating it or a later one saves it", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "orquester-auth-full-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   // The sessions file's directory is a plain file: every write fails until it is gone.
@@ -497,15 +497,27 @@ test("a revocation the disk refuses is reported, and a later one saves it", asyn
   const stolen = (await login(h, PASSWORD, "203.0.113.6")).json() as AuthIssuedTokenResponse;
   const headers = { authorization: `Bearer ${mine.token}` };
 
-  const refused = await h.remote.inject({ method: "DELETE", url: authSessionPath(stolen.session.id), headers });
+  const revoke = () => h.remote.inject({ method: "DELETE", url: authSessionPath(stolen.session.id), headers });
+  const saved = async () =>
+    (JSON.parse(await readFile(file, "utf8")) as AuthSessionsResponse).sessions.map((session) => session.id);
+
+  const refused = await revoke();
   assert.deepEqual([refused.statusCode, refused.json().code], [500, "REVOCATION_NOT_SAVED"]);
   assert.equal((await info(h, stolen.token)).statusCode, 401, "refused all the same until a restart");
 
   await rm(blocker);
+  assert.equal((await revoke()).statusCode, 204, "the same request saves it");
+  assert.deepEqual(await saved(), [mine.session.id], "the file no longer holds the revoked session");
+  assert.equal((await revoke()).statusCode, 404, "nothing is left to save");
+
+  const other = (await login(h, PASSWORD, "203.0.113.7")).json() as AuthIssuedTokenResponse;
+  await rm(blocker, { recursive: true });
+  await writeFile(blocker, "");
+  assert.equal((await h.remote.inject({ method: "DELETE", url: authSessionPath(other.session.id), headers })).statusCode, 500);
+  await rm(blocker);
   const again = await h.remote.inject({ method: "POST", url: authRoutes.revokeOthers, headers });
   assert.deepEqual([again.statusCode, again.json()], [200, { revoked: 0 }]);
-  const ids = (JSON.parse(await readFile(file, "utf8")) as AuthSessionsResponse).sessions.map((session) => session.id);
-  assert.deepEqual(ids, [mine.session.id], "the file no longer holds the revoked session");
+  assert.deepEqual(await saved(), [mine.session.id], "a later revocation saves the owed one");
 });
 
 test("the password retype check answers ok/false without failing the session", async (t) => {

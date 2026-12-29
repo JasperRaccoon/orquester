@@ -25,6 +25,7 @@ use rt::intl::locale_compare;
 use rt::{ErrorClass, Promise, Result, base64, crypto, date, fs, json, re, str16};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// A device session lapses after this long without a request.
@@ -151,8 +152,8 @@ pub struct AuthSessionStore {
     read_only: Cell<bool>,
     /// The last queued write: whether it succeeded.
     writes: RefCell<Promise<bool>>,
-    /// A revocation is not in the file yet: the next revoke writes again, even when it matches nothing.
-    unsaved_revocation: Cell<bool>,
+    /// The revoked ids the file may still hold: the next revoke writes again, even when it matches nothing.
+    unsaved_revocations: RefCell<HashSet<String>>,
     /// Session id → the `last_used_at` (ms) last written to disk.
     persisted_use: RefCell<IndexMap<String, i64>>,
     /// In subscription order, by a counter.
@@ -167,7 +168,7 @@ impl AuthSessionStore {
             state: RefCell::new(create_default_auth_sessions_file()),
             read_only: Cell::new(false),
             writes: RefCell::new(Promise::resolved(true)),
-            unsaved_revocation: Cell::new(false),
+            unsaved_revocations: RefCell::default(),
             persisted_use: RefCell::default(),
             revoke_listeners: RefCell::default(),
             next_listener: Cell::new(0),
@@ -180,7 +181,7 @@ impl AuthSessionStore {
     pub async fn load(self: &Rc<Self>) {
         self.state.replace(create_default_auth_sessions_file());
         self.read_only.set(false);
-        self.unsaved_revocation.set(false);
+        self.unsaved_revocations.borrow_mut().clear();
         self.persisted_use.borrow_mut().clear();
         let Some(file) = &self.opts.file else { return };
         let text = match fs::read_file_to_string(file).await {
@@ -249,7 +250,7 @@ impl AuthSessionStore {
             let text = format!("{}\n", serialize_auth_sessions_file(&this.state.borrow()));
             // Always 0600: digests are not bearers, but the file says who signed in from where and when.
             match write_file_atomic(file, &text, 0o600, false, WriteFileAtomicOptions::default()).await {
-                Ok(()) => this.unsaved_revocation.set(false),
+                Ok(()) => this.unsaved_revocations.borrow_mut().clear(),
                 Err(error) => {
                     this.log_error(&format!("Failed to persist auth-sessions.json {}", error.name()));
                     return false;
@@ -399,9 +400,11 @@ impl AuthSessionStore {
         list
     }
 
-    /// Revoke one session or API token. False when there is none with that id. Fails as [`Self::revoke_where`].
+    /// Revoke one session or API token, or save its revocation when an earlier write of it failed. False when there is none with that id.
+    /// Fails as [`Self::revoke_where`].
     pub async fn revoke(self: &Rc<Self>, id: &str) -> Result<bool> {
-        Ok(self.revoke_where(|session| session.id == id).await? > 0)
+        let unsaved = self.unsaved_revocations.borrow().contains(id);
+        Ok(self.revoke_where(|session| session.id == id).await? > 0 || unsaved)
     }
 
     /// Revoke every session and API token except `keep_id` (none kept when `None`). Returns how many. Fails as [`Self::revoke_where`].
@@ -417,13 +420,13 @@ impl AuthSessionStore {
     /// Revoke, write, announce. How many. [`AuthRevocationNotSavedError`] when the write failed: the sessions are refused and announced all the same.
     async fn revoke_where(self: &Rc<Self>, doomed: impl Fn(&AuthSessionRecord) -> bool) -> Result<i64> {
         let revoked = self.remove_where(doomed);
-        if revoked.is_empty() && !self.unsaved_revocation.get() {
+        if revoked.is_empty() && self.unsaved_revocations.borrow().is_empty() {
             return Ok(0);
         }
         let saved = self.persist().await;
         self.announce(&revoked);
         if !saved {
-            self.unsaved_revocation.set(true);
+            self.unsaved_revocations.borrow_mut().extend(revoked);
             return Err(AuthRevocationNotSavedError.into());
         }
         Ok(revoked.len() as i64)

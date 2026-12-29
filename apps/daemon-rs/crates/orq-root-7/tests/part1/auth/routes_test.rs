@@ -666,9 +666,9 @@ async fn logout_list_revoke_one_and_revoke_others() {
     h.close().await;
 }
 
-/// a revocation the disk refuses is reported, and a later one saves it
+/// a revocation the disk refuses is reported, and repeating it or a later one saves it
 #[rt::test]
-async fn a_revocation_the_disk_refuses_is_reported_and_a_later_one_saves_it() {
+async fn a_revocation_the_disk_refuses_is_reported_and_repeating_it_or_a_later_one_saves_it() {
     let dir = temp_dir("orquester-auth-full-");
     // The sessions file's directory is a plain file: every write fails until it is gone.
     let blocker = dir.join("full");
@@ -680,16 +680,29 @@ async fn a_revocation_the_disk_refuses_is_reported_and_a_later_one_saves_it() {
     let stolen = h.signed_in("203.0.113.6").await;
     let bearer = format!("Bearer {}", mine.token);
 
-    let refused = h.remote.inject(Inject::delete(auth_session_path(&stolen.session.id)).header("authorization", bearer.clone())).await.unwrap();
+    let revoke = async |id: &str| h.remote.inject(Inject::delete(auth_session_path(id)).header("authorization", bearer.clone())).await.unwrap();
+    let saved = async || {
+        let saved = rt::json::parse(&fs::read_file_to_string(&file).await.unwrap()).unwrap();
+        saved["sessions"].as_array().unwrap().iter().map(|session| session["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+
+    let refused = revoke(&stolen.session.id).await;
     assert_eq!((refused.status_code, code_of(&refused)), (500, "REVOCATION_NOT_SAVED".into()));
     assert_eq!(h.info(&stolen.token).await, 401, "refused all the same until a restart");
 
     fs::unlink(&blocker).await.unwrap();
-    let again = h.remote.inject(Inject::post(auth_routes::REVOKE_OTHERS).header("authorization", bearer)).await.unwrap();
+    assert_eq!(revoke(&stolen.session.id).await.status_code, 204, "the same request saves it");
+    assert_eq!(saved().await, [mine.session.id.as_str()], "the file no longer holds the revoked session");
+    assert_eq!(revoke(&stolen.session.id).await.status_code, 404, "nothing is left to save");
+
+    let other = h.signed_in("203.0.113.7").await;
+    fs::rm(&blocker, fs::RmOptions::RECURSIVE_FORCE).await.unwrap();
+    fs::write_file(&blocker, "").await.unwrap();
+    assert_eq!(revoke(&other.session.id).await.status_code, 500);
+    fs::unlink(&blocker).await.unwrap();
+    let again = h.remote.inject(Inject::post(auth_routes::REVOKE_OTHERS).header("authorization", bearer.clone())).await.unwrap();
     assert_eq!((again.status_code, again.json().unwrap()), (200, json!({ "revoked": 0 })));
-    let saved = rt::json::parse(&fs::read_file_to_string(&file).await.unwrap()).unwrap();
-    let ids: Vec<_> = saved["sessions"].as_array().unwrap().iter().map(|session| session["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, [mine.session.id.as_str()], "the file no longer holds the revoked session");
+    assert_eq!(saved().await, [mine.session.id.as_str()], "a later revocation saves the owed one");
     h.close().await;
 }
 
