@@ -18,6 +18,7 @@ use fastify::{Fastify, FastifyOptions, Inject, Payload, Reply};
 use indexmap::{IndexMap, IndexSet};
 use mcp_sdk::types::CallToolResult;
 use orq_agent_chat_1::agent_chat::lineage::{LineageService, LineageServiceOptions, LineageSessions};
+use orq_agent_chat_2::agent_chat::route_support::pattern;
 use orq_agent_chat_5::agent_chat::service::{CreatedChildLink, created_child_lineage};
 use orq_agent_chat_6::agent_chat::lineage_routes::{
     LineageRouteDeps, ReplySubscriptionRouteDeps, register_lineage_routes, register_reply_subscription_routes,
@@ -90,7 +91,7 @@ use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::path::{dirname, join};
 use rt::promise::{Deferred, race};
 use rt::time::now_ms;
-use rt::{Env, Error, LocalBoxFuture, Promise, Result, json as js, num, os, str16, uri};
+use rt::{Env, Error, LocalBoxFuture, Promise, Result, json as js, num, os, str16};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
@@ -531,7 +532,7 @@ impl FakeHost {
             async move { Ok(providers) }
         });
         let this = self.clone();
-        app.get(&pattern(agent_chat_routes::thread(":id")), move |request, reply| {
+        app.get(&pattern(&agent_chat_routes::thread(":id")), move |request, reply| {
             let id = request.param("id");
             let thread = this.threads.borrow().get(id).cloned();
             let answer = match (thread, request.query_str("after")) {
@@ -547,7 +548,7 @@ impl FakeHost {
         });
         // The head, as the daemon derives it from a snapshot (its fallback for a host without `/head`).
         let this = self.clone();
-        app.get(&pattern(agent_chat_routes::thread_head(":id")), move |request, reply| {
+        app.get(&pattern(&agent_chat_routes::thread_head(":id")), move |request, reply| {
             let id = request.param("id");
             let known = this.threads.borrow().contains_key(id);
             let answer = if known {
@@ -558,12 +559,12 @@ impl FakeHost {
             async move { answer }
         });
         let this = self.clone();
-        app.post(&pattern(agent_chat_routes::turn(":id")), move |request, reply| {
+        app.post(&pattern(&agent_chat_routes::turn(":id")), move |request, reply| {
             let answer = this.take_turn(request.param("id"), request.body_value().unwrap_or_default(), &reply);
             async move { answer }
         });
         let this = self.clone();
-        app.post(&pattern(agent_chat_routes::interrupt(":id")), move |request, reply| {
+        app.post(&pattern(&agent_chat_routes::interrupt(":id")), move |request, reply| {
             let id = request.param("id");
             let interrupted = this.threads.borrow_mut().get_mut(id).map(|thread| {
                 let running = thread.turns.iter_mut().find(|turn| matches!(turn.state, TurnState::Running | TurnState::Pending));
@@ -721,10 +722,6 @@ impl FakeHost {
 }
 fn not_found(reply: &Reply) -> Result<Payload> {
     reply.code(404).send(json!({ "error": { "code": "THREAD_NOT_FOUND", "message": "No chat session with that id." } }))
-}
-/// A route built from `":id"`, its colon as the router reads it.
-fn pattern(route: String) -> String {
-    uri::decode_uri_component(&route).unwrap_or(route)
 }
 impl LineageSessions for FakeHost {
     fn get(&self, id: &str) -> Option<SessionSummary> {
