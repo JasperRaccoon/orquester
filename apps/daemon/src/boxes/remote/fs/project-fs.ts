@@ -197,6 +197,11 @@ export class BoxProjectFs implements ProjectFs {
     return host;
   }
 
+  /** Host path of what a box file in the host directory `dir` calls `path`; null when it is outside the mapping. */
+  resolvePointer(dir: string, path: string): string | null {
+    return this.paths.toHost(this.paths.api.isAbsolute(path) ? path : this.paths.join(this.toBox(dir), path));
+  }
+
   async assertInside(root: string, target: string): Promise<string> {
     const resolvedRoot = posix.resolve(root);
     const resolved = posix.resolve(target);

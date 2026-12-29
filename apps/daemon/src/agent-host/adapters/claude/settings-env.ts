@@ -135,6 +135,7 @@ async function gitCheckoutOf(cwd: string, fs: ClaudeNamesFs): Promise<string | n
  * `commondir` leads back to `<main>/.git` and whose `gitdir` points back at the worktree. Anything
  * that does not line up keeps the checkout itself. A bare repository's worktree resolves to the bare
  * repository when it has no `.git` of its own (whose local file then never qualifies: no `.git`).
+ * A box's pointers are host paths here: only a Windows box maps paths, and its local file is the cwd's.
  */
 async function canonicalGitRoot(checkout: string, fs: ClaudeNamesFs): Promise<string> {
   const pointer = await readPointer(join(checkout, ".git"), fs);

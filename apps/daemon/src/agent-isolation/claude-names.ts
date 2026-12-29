@@ -37,7 +37,6 @@
  * No dynamic `import()`: the agent host imports this module.
  */
 
-import { realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { isRecord } from "@orquester/config/json";
 import { parseMarkdownDocument } from "../agent-profile/infra/frontmatter.ts";
@@ -47,7 +46,13 @@ import { isInside } from "../path-probes.ts";
 type Doc = Record<string, unknown>;
 
 /** The reads this module makes, against HOST paths: this machine's files, or a box project's. */
-export type ClaudeNamesFs = Pick<ProjectFs, "stat" | "readdir" | "read">;
+export type ClaudeNamesFs = Pick<ProjectFs, "stat" | "readdir" | "read"> & {
+  /**
+   * The host path of what a file in the host directory `dir` calls `path` (absolute, or relative
+   * to `dir`), null when it is outside the box's mapping. Absent: the names are host paths.
+   */
+  resolvePointer?(dir: string, path: string): string | null;
+};
 
 const HOST_FS: ClaudeNamesFs = new HostProjectFs();
 
@@ -249,36 +254,43 @@ async function claudeProjectDirs(cwd: string, home: string, fs: ClaudeNamesFs): 
 }
 
 /** A small file's trimmed text; `""` when it does not read. */
-async function trimmedText(file: string): Promise<string> {
-  return (await readText(file, HOST_FS).catch(() => "")).trim();
+async function trimmedText(file: string, fs: ClaudeNamesFs): Promise<string> {
+  return (await readText(file, fs).catch(() => "")).trim();
+}
+
+/** Whether both paths lead to one existing file: by identity, by name where the box tells none. */
+async function isSameFile(a: string, b: string, fs: ClaudeNamesFs): Promise<boolean> {
+  const [one, other] = await Promise.all([a, b].map((path) => fs.stat(path).catch(() => null)));
+  if (!one || !other) return false;
+  return one.identity !== null && other.identity !== null ? one.identity === other.identity : a === b;
 }
 
 // Adapted from T3 Code (MIT): apps/server/src/provider/Drivers/ClaudeSkills.ts
 /**
  * The main checkout of the git checkout at `root`: `root` itself, unless it is a linked worktree
  * (a `.git` FILE pointing at `<common>/worktrees/<name>`, whose `gitdir` backlink comes back to it).
+ * `fs`: where the checkout is (a box project's box).
  */
-export async function claudeMainCheckout(root: string): Promise<string> {
-  const gitFile = await trimmedText(join(root, ".git"));
+export async function claudeMainCheckout(root: string, fs: ClaudeNamesFs = HOST_FS): Promise<string> {
+  const pointed = (dir: string, path: string): string | null => (fs.resolvePointer ? fs.resolvePointer(dir, path) : resolve(dir, path));
+  const gitFile = await trimmedText(join(root, ".git"), fs);
   if (!gitFile.startsWith("gitdir:")) return root;
-  const gitDirectory = resolve(root, gitFile.slice("gitdir:".length).trim());
-  const commonFile = await trimmedText(join(gitDirectory, "commondir"));
-  const worktreeFile = await trimmedText(join(gitDirectory, "gitdir"));
+  const gitDirectory = pointed(root, gitFile.slice("gitdir:".length).trim());
+  if (gitDirectory === null) return root;
+  const commonFile = await trimmedText(join(gitDirectory, "commondir"), fs);
+  const worktreeFile = await trimmedText(join(gitDirectory, "gitdir"), fs);
   if (!commonFile || !worktreeFile) return root;
-  const commonDirectory = resolve(gitDirectory, commonFile);
-  const backlink = await realpath(resolve(gitDirectory, worktreeFile)).catch(() => null);
-  const worktreeGit = await realpath(join(root, ".git")).catch(() => null);
-  if (dirname(gitDirectory) !== join(commonDirectory, "worktrees") || backlink === null || backlink !== worktreeGit) {
-    return root;
-  }
+  const commonDirectory = pointed(gitDirectory, commonFile);
+  const backlink = pointed(gitDirectory, worktreeFile);
+  if (commonDirectory === null || backlink === null) return root;
+  if (dirname(gitDirectory) !== join(commonDirectory, "worktrees") || !(await isSameFile(backlink, join(root, ".git"), fs))) return root;
   return basename(commonDirectory) === ".git" ? dirname(commonDirectory) : commonDirectory;
 }
 
 /**
  * The `.claude/<kind>` directories a session in `cwd` loads as project scope, nearest first: those
  * of its {@link claudeProjectDirs}, then the main checkout's when the cwd's checkout is a linked
- * worktree whose root has none. A box's worktree names its git directory by a box path, so there
- * (`fs`) the main checkout is not looked for.
+ * worktree whose root has none.
  */
 export async function claudeProjectEntryDirs(
   cwd: string,
@@ -288,8 +300,8 @@ export async function claudeProjectEntryDirs(
 ): Promise<string[]> {
   const dirs = await claudeProjectDirs(cwd, home, fs);
   const root = dirs.at(-1);
-  if (root !== undefined && fs === HOST_FS && !(await isDir(join(root, ".claude", kind), fs))) {
-    const main = await claudeMainCheckout(root);
+  if (root !== undefined && !(await isDir(join(root, ".claude", kind), fs))) {
+    const main = await claudeMainCheckout(root, fs);
     if (main !== root) dirs.push(main);
   }
   return dirs.map((dir) => join(dir, ".claude", kind));

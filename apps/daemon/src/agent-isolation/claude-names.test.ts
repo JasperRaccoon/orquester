@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { BoxProjectFs } from "../boxes/remote/fs/project-fs.ts";
+import { boxDiskConnection } from "../boxes/remote/fs/test-box.ts";
 import { write } from "../fs-testing.ts";
 import {
   claudeCommandNamesIn,
@@ -129,6 +131,25 @@ describe("Claude names (as observed on Claude Code 2.1.285)", () => {
     assert.deepEqual(await claudeProjectEntryNames(worktree, "/none"), ["main-command", "main-skill"]);
     await mkdir(join(worktree, ".claude", "skills"), { recursive: true });
     assert.deepEqual(await claudeProjectEntryNames(worktree, "/none"), ["main-command"]);
+  });
+
+  it("project entries of a box's linked worktree: its git files name box paths", async () => {
+    for (const windows of [false, true]) {
+      const connection = boxDiskConnection({ disk: await root(), windows });
+      const fs = new BoxProjectFs(connection);
+      const [main, worktree] = ["/ws/main", "/ws/wt"];
+      const gitDir = `${main}/.git/worktrees/wt`;
+      const put = (path: string, text: string) => write(connection.local(fs.toBox(path)), text);
+      // git writes `/` on Windows too.
+      const named = (path: string) => fs.toBox(path).replaceAll("\\", "/");
+      await put(`${worktree}/.git`, `gitdir: ${named(gitDir)}\n`);
+      await put(`${gitDir}/commondir`, "../..\n");
+      await put(`${gitDir}/gitdir`, `${named(`${worktree}/.git`)}\n`);
+      await put(`${main}/.claude/skills/main-skill/SKILL.md`, skill());
+      assert.deepEqual(await claudeProjectEntryNames(worktree, "/none", fs), ["main-skill"], windows ? "windows" : "posix");
+      await put(`${worktree}/.git`, "gitdir: D:/elsewhere/.git/worktrees/wt\n");
+      assert.deepEqual(await claudeProjectEntryNames(worktree, "/none", fs), [], "a path outside the mapping keeps the checkout");
+    }
   });
 
   it("project MCP: every `.mcp.json` from the cwd up, the nearest definition winning", async () => {

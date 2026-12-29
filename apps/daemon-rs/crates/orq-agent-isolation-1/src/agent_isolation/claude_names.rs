@@ -38,7 +38,7 @@ use rt::{LocalBoxFuture, Result, intl, sort, str16};
 pub type Doc = Map<String, Value>;
 
 /// The reads this module makes, against HOST paths: this machine's files, or a box project's. TS `Pick<ProjectFs, "stat" | "readdir" |
-/// "read">`; a test double needs only these three.
+/// "read">` with an optional `resolvePointer`; a test double needs only the three reads.
 #[async_trait(?Send)]
 pub trait ClaudeNamesFs {
     /// `None` when nothing is there.
@@ -47,6 +47,11 @@ pub trait ClaudeNamesFs {
     async fn readdir(&self, path: &str) -> Result<Vec<ProjectFsDirEntry>>;
     /// At most `options.length` bytes of a file.
     async fn read(&self, path: &str, options: ProjectFsBoundedReadOptions) -> Result<Bytes>;
+    /// The host path of what a file in the host directory `dir` calls `path` (absolute, or relative to `dir`), `None` when it is outside
+    /// the box's mapping. By default the names are host paths.
+    fn resolve_pointer(&self, dir: &str, path: &str) -> Option<String> {
+        Some(resolve(&[dir, path]))
+    }
 }
 
 #[async_trait(?Send)]
@@ -72,6 +77,9 @@ impl ClaudeNamesFs for BoxProjectFs {
     }
     async fn read(&self, path: &str, options: ProjectFsBoundedReadOptions) -> Result<Bytes> {
         ProjectFs::read(self, path, options).await
+    }
+    fn resolve_pointer(&self, dir: &str, path: &str) -> Option<String> {
+        BoxProjectFs::resolve_pointer(self, dir, path)
     }
 }
 
@@ -304,44 +312,52 @@ async fn claude_project_dirs(cwd: &str, home: &str, fs: &dyn ClaudeNamesFs) -> V
 }
 
 /// A small file's trimmed text; empty when it does not read.
-async fn trimmed_text(file: &str) -> String {
-    str16::trim(&read_text(file, or_host(None)).await.unwrap_or_default()).to_owned()
+async fn trimmed_text(file: &str, fs: &dyn ClaudeNamesFs) -> String {
+    str16::trim(&read_text(file, fs).await.unwrap_or_default()).to_owned()
+}
+
+/// Whether both paths lead to one existing file: by identity, by name where the box tells none.
+async fn is_same_file(a: &str, b: &str, fs: &dyn ClaudeNamesFs) -> bool {
+    let stat = async |path| fs.stat(path, ProjectFsStatOptions::default()).await.ok().flatten();
+    let (Some(one), Some(other)) = (stat(a).await, stat(b).await) else { return false };
+    match (one.identity, other.identity) {
+        (Some(one), Some(other)) => one == other,
+        _ => a == b,
+    }
 }
 
 /// The main checkout of the git checkout at `root`: `root` itself, unless it is a linked worktree (a `.git` FILE pointing at
-/// `<common>/worktrees/<name>`, whose `gitdir` backlink comes back to it).
+/// `<common>/worktrees/<name>`, whose `gitdir` backlink comes back to it). `fs`: where the checkout is (a box project's box).
 // Adapted from T3 Code (MIT): apps/server/src/provider/Drivers/ClaudeSkills.ts
-pub async fn claude_main_checkout(root: &str) -> String {
-    linked_main_checkout(root).await.unwrap_or_else(|| root.to_owned())
+pub async fn claude_main_checkout(root: &str, fs: Option<&dyn ClaudeNamesFs>) -> String {
+    linked_main_checkout(root, or_host(fs)).await.unwrap_or_else(|| root.to_owned())
 }
 
-async fn linked_main_checkout(root: &str) -> Option<String> {
-    let git_file = trimmed_text(&join(&[root, ".git"])).await;
-    let git_directory = resolve(&[root, str16::trim(git_file.strip_prefix("gitdir:")?)]);
-    let common_file = trimmed_text(&join(&[&git_directory, "commondir"])).await;
-    let worktree_file = trimmed_text(&join(&[&git_directory, "gitdir"])).await;
+async fn linked_main_checkout(root: &str, fs: &dyn ClaudeNamesFs) -> Option<String> {
+    let git_file = trimmed_text(&join(&[root, ".git"]), fs).await;
+    let git_directory = fs.resolve_pointer(root, str16::trim(git_file.strip_prefix("gitdir:")?))?;
+    let common_file = trimmed_text(&join(&[&git_directory, "commondir"]), fs).await;
+    let worktree_file = trimmed_text(&join(&[&git_directory, "gitdir"]), fs).await;
     if common_file.is_empty() || worktree_file.is_empty() {
         return None;
     }
-    let common_directory = resolve(&[&git_directory, &common_file]);
-    let backlink = rt::fs::realpath(&resolve(&[&git_directory, &worktree_file])).await.ok()?;
-    let worktree_git = rt::fs::realpath(&join(&[root, ".git"])).await.ok()?;
-    if dirname(&git_directory) != join(&[&common_directory, "worktrees"]) || backlink != worktree_git {
+    let common_directory = fs.resolve_pointer(&git_directory, &common_file)?;
+    let backlink = fs.resolve_pointer(&git_directory, &worktree_file)?;
+    if dirname(&git_directory) != join(&[&common_directory, "worktrees"]) || !is_same_file(&backlink, &join(&[root, ".git"]), fs).await {
         return None;
     }
     Some(if basename(&common_directory) == ".git" { dirname(&common_directory) } else { common_directory })
 }
 
 /// The `.claude/<kind>` directories (`skills` or `commands`) a session in `cwd` loads as project scope, nearest first: those of its
-/// `claude_project_dirs`, then the main checkout's when the cwd's checkout is a linked worktree whose root has none. A box's worktree
-/// names its git directory by a box path, so there (`fs`) the main checkout is not looked for.
+/// `claude_project_dirs`, then the main checkout's when the cwd's checkout is a linked worktree whose root has none.
 pub async fn claude_project_entry_dirs(cwd: &str, home: &str, kind: &str, fs: Option<&dyn ClaudeNamesFs>) -> Vec<String> {
-    let mut dirs = claude_project_dirs(cwd, home, or_host(fs)).await;
+    let fs = or_host(fs);
+    let mut dirs = claude_project_dirs(cwd, home, fs).await;
     if let Some(root) = dirs.last()
-        && fs.is_none()
-        && !is_dir(&join(&[root, ".claude", kind]), or_host(fs)).await
+        && !is_dir(&join(&[root, ".claude", kind]), fs).await
     {
-        dirs.extend(linked_main_checkout(root).await);
+        dirs.extend(linked_main_checkout(root, fs).await);
     }
     dirs.iter().map(|dir| join(&[dir, ".claude", kind])).collect()
 }

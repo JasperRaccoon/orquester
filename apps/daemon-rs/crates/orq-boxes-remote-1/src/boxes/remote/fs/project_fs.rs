@@ -287,6 +287,14 @@ impl BoxProjectFs {
         self.paths.to_host(box_path).ok_or_else(|| FsSandboxError::new(format!("Path is outside the sandbox: {box_path}")).into())
     }
 
+    /// Host path of what a box file in the host directory `dir` calls `path`; `None` when it is outside the mapping.
+    pub fn resolve_pointer(&self, dir: &str, path: &str) -> Option<String> {
+        if self.paths.api.is_absolute(path) {
+            return self.paths.to_host(path);
+        }
+        self.paths.to_host(&self.paths.join(&self.to_box(dir).ok()?, &[path]))
+    }
+
     /// realpath of a BOX path, answered as a box path.
     pub async fn realpath_box(&self, box_path: &str) -> Result<String> {
         self.call(self.connection.request(box_methods::FsRealpath, BoxPathParams { path: box_path.to_owned() }, Default::default())).await

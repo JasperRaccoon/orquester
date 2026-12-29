@@ -288,7 +288,7 @@ fn expand_home_path(value: &str) -> String {
 /// The repository a plugin install record of `cwd` belongs to. Claude shares project-scoped plugin installs across linked worktrees,
 /// so a linked worktree answers its main checkout.
 async fn find_plugin_repository_root(cwd: &str) -> Option<String> {
-    Some(claude_main_checkout(&find_repository_root(cwd).await?).await)
+    Some(claude_main_checkout(&find_repository_root(cwd).await?, None).await)
 }
 
 struct InstalledPlugin<'v> {

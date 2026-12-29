@@ -6,6 +6,8 @@ use super::{
     claude_project_entry_names, claude_project_mcp_servers, claude_skill_names_in, is_valid_claude_plugin_name, mcp_servers_of,
     read_json_object,
 };
+use orq_boxes_remote_1::boxes::remote::fs::project_fs::BoxProjectFs;
+use orq_boxes_remote_2::boxes::remote::fs::test_box::{BoxDiskOptions, box_disk_connection};
 use rt::fs::sync;
 use rt::json::{Value, stringify};
 use rt::testing::{TempDir, temp_dir};
@@ -139,6 +141,25 @@ async fn project_entries_of_a_linked_worktree() {
     assert_eq!(claude_project_entry_names(&worktree, "/none", None).await, ["main-command", "main-skill"]);
     sync::mkdir(&dir.join("wt/.claude/skills"), rt::fs::MkdirOptions::RECURSIVE).unwrap();
     assert_eq!(claude_project_entry_names(&worktree, "/none", None).await, ["main-command"]);
+}
+
+/// project entries of a box's linked worktree: its git files name box paths
+#[rt::test]
+async fn project_entries_of_a_boxs_linked_worktree() {
+    for windows in [false, true] {
+        let disk = root();
+        let fs = BoxProjectFs::new(box_disk_connection(BoxDiskOptions { disk: disk.to_string(), windows, ..Default::default() }));
+        // git writes `/` on Windows too.
+        let named = |path: &str| fs.to_box(path).unwrap().replace('\\', "/");
+        disk.write("ws/wt/.git", format!("gitdir: {}\n", named("/ws/main/.git/worktrees/wt")));
+        disk.write("ws/main/.git/worktrees/wt/commondir", "../..\n");
+        disk.write("ws/main/.git/worktrees/wt/gitdir", format!("{}\n", named("/ws/wt/.git")));
+        disk.write("ws/main/.claude/skills/main-skill/SKILL.md", skill(None));
+        assert_eq!(claude_project_entry_names("/ws/wt", "/none", Some(&fs)).await, ["main-skill"], "windows: {windows}");
+        disk.write("ws/wt/.git", "gitdir: D:/elsewhere/.git/worktrees/wt\n");
+        let names = claude_project_entry_names("/ws/wt", "/none", Some(&fs)).await;
+        assert_eq!(names, [""; 0], "a path outside the mapping keeps the checkout");
+    }
 }
 
 /// project MCP: every `.mcp.json` from the cwd up, the nearest definition winning
