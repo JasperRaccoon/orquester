@@ -16,7 +16,7 @@
 use indexmap::IndexMap;
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxExecOptions, BoxProcess, BoxProcessExt};
 use orq_config_3::config_pkg::is_vphone_source;
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric};
+use orq_devices_1::devices::errors::invalid;
 use orq_devices_1::devices::host::DeviceCommandResult;
 use rt::abort::AbortSignal;
 use rt::json::Value;
@@ -381,7 +381,7 @@ impl VphoneCli {
         for (label, source) in [("iPhone", iphone_source), ("cloudOS", cloudos_source)] {
             if !is_vphone_source(source) {
                 let message = format!("The {label} IPSW source must be an absolute path on the Mac or an https:// URL.");
-                return Err(DeviceError::new(DeviceErrorCodeOrGeneric::InvalidArgument, message).into());
+                return Err(invalid(message));
             }
         }
         let args = ["vm", "create", name, "--iphone-source", iphone_source, "--cloudos-source", cloudos_source, "--skip-first-boot"];

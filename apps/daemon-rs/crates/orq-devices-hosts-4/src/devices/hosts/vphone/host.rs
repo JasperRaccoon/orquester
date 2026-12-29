@@ -894,7 +894,7 @@ impl DeviceHost for VphoneDeviceHost {
         Ok(())
     }
     async fn run(&self, _command: DeviceHostTool, _args: &[String], _options: DeviceRunOptions) -> rt::Result<DeviceCommandResult> {
-        Err(DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, "Research iPhones have no simctl or adb: use device_action.").into())
+        Err(unavailable("Research iPhones have no simctl or adb: use device_action."))
     }
     async fn upload_file(&self, stream: Readable, name: &str, _signal: Option<&AbortSignal>) -> rt::Result<DeviceUploadedFile> {
         let dir = join(&[&self.deps.uploads_dir, &random_uuid()]);

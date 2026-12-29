@@ -114,7 +114,7 @@ impl DeviceHostFactory for Factory {
     }
     async fn provision(&self, _request: DeviceHostProvisionRequest, _signal: &AbortSignal) -> rt::Result<Rc<dyn DeviceHost>> {
         if let Some(why) = self.refuse.borrow().clone() {
-            return Err(DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, why).into());
+            return Err(unavailable(why));
         }
         self.rented.set(self.rented.get() + 1);
         let host = host(&self.hosts, &format!("box:b{}", self.rented.get()), 8);

@@ -23,7 +23,7 @@ use indexmap::IndexMap;
 use orq_api_5::api_pkg::{ANDROID_SYSTEM_IMAGE, DevicePlatform, DeviceProfile, device_profile};
 use orq_devices_1::devices::android::env::{AndroidEnvOptions, AndroidLayout, adb_server_port, android_layout, build_android_env};
 use orq_devices_1::devices::android::exec::{ExecFn, exec_file_fn};
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, invalid, not_ready, unavailable};
 use orq_devices_1::devices::host::{DeviceHostProgress, DeviceHostProgressState, ProgressFn};
 use orq_devices_1::devices::toolchain::download::{DownloadFn, download_pinned_fn};
 use orq_devices_1::devices::toolchain::npm_tools::{NpmInstallDeps, ToolEntry, find_npm_cli, install_npm_tool, is_tool_installed, tool_dir};
@@ -164,7 +164,7 @@ impl DeviceToolchainDeps {
 /// An Android profile.
 fn profile_of(id: &str) -> rt::Result<&'static DeviceProfile> {
     let profile = device_profile(id).filter(|profile| profile.platform == DevicePlatform::Android);
-    profile.ok_or_else(|| DeviceError::new(DeviceErrorCodeOrGeneric::InvalidArgument, format!("{id} is not an Android profile.")).into())
+    profile.ok_or_else(|| invalid(format!("{id} is not an Android profile.")))
 }
 
 /// An install step failed: the message is for the owner (Settings → Devices shows it).
@@ -172,7 +172,7 @@ fn failed(what: &str, error: Error) -> Error {
     if error.is::<DeviceError>() {
         return error;
     }
-    DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, format!("{what} failed: {}", error.message())).into()
+    unavailable(format!("{what} failed: {}", error.message()))
 }
 
 /// The install step `what` failed: because it was cancelled, or for its own reason.
@@ -264,7 +264,7 @@ impl DeviceToolchain for Toolchain {
         }
         let Some(npm_cli) = self.npm_cli.clone().filter(|cli| !cli.is_empty()) else {
             let message = format!("npm was not found next to {}; reinstall Node.js with npm.", self.node_path);
-            return Err(DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, message).into());
+            return Err(unavailable(message));
         };
         self.prepare_dirs().await?;
         let step = Step::new(format!("tool:{name}"), format!("Installing {name} {version}"), on_progress);
@@ -375,7 +375,7 @@ impl LocalDeviceToolchain for Toolchain {
         }
         if !self.package_installed(profile.system_image.as_deref().unwrap_or(ANDROID_SYSTEM_IMAGE)) || !self.package_installed("cmdline-tools") {
             let message = "The Android SDK and system image are not installed yet. Ask the owner to install them in Settings → Devices.";
-            return Err(DeviceError::new(DeviceErrorCodeOrGeneric::PlatformNotReady, message).into());
+            return Err(not_ready(message));
         }
         self.prepare_dirs().await?;
         let deps = CreateAvdDeps { exec: self.sdk_deps.exec.clone(), env: self.env.clone(), executor: None };

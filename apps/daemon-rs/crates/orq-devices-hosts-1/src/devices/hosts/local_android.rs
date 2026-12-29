@@ -46,7 +46,7 @@ use orq_devices_1::devices::android::readiness::{
 use orq_devices_1::devices::android::state::{
     EmulatorRecord, HostStateFile, HubRecord, ReattachHub, empty_host_state, plan_reattach, read_host_state, write_host_state,
 };
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code, refuse, released_while_booting};
+use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric as Code, refuse, released_while_booting, unavailable};
 use orq_devices_1::devices::host::{
     AgentDeviceCommand, DeviceBootRequest, DeviceBootResult, DeviceCommandResult, DeviceHost, DeviceHostFactory, DeviceHostFactoryContext,
     DeviceHostFactoryStopOptions, DeviceHostProgress, DeviceHostProgressState, DeviceHostState, DeviceHostTool, DeviceReleaseOptions, DeviceRunOptions,
@@ -1217,7 +1217,7 @@ impl DeviceHost for LocalAndroidHost {
                 if error.is::<DeviceError>() {
                     return error;
                 }
-                DeviceError::new(Code::Unavailable, error.message()).into()
+                unavailable(error.message())
             });
             host.installing.set(false);
             host.changed();

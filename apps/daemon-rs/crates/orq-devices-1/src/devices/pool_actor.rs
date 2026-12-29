@@ -21,7 +21,7 @@
 //!
 //! Every change is published as a `DevicePoolSummary` (`devices.pool`) when it differs. Ticks run on every host or lease change
 //! (`kick`), at each queue deadline, and every 30 s (spend, idle teardown, warm minimum, cache refresh).
-use super::errors::{DeviceError, DeviceErrorCodeOrGeneric};
+use super::errors::unavailable;
 use super::host::{
     DeviceHost, DeviceHostCacheState, DeviceHostFactory, DeviceHostProvisionRequest, DeviceHostRegistry, DeviceRentalCaps, DeviceRentalQuote, ProgressFn,
 };
@@ -541,7 +541,7 @@ impl DevicePool {
     /// service is unavailable.
     pub async fn warm_caches(self: &Rc<Self>, platform: DevicePlatform) -> rt::Result<WarmCachesResult> {
         let Some(warmer) = self.warmer() else {
-            return Err(DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, "Warming device caches needs Ephemeral AI VMs on, with Blacksmith set up.").into());
+            return Err(unavailable("Warming device caches needs Ephemeral AI VMs on, with Blacksmith set up."));
         };
         let label = DEVICE_PLATFORM_LABELS.get(platform);
         if let Some(running) = self.running_cache_run(platform) {

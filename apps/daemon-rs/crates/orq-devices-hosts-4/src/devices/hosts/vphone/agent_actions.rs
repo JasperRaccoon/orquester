@@ -17,7 +17,7 @@ use super::guest_client::VphoneCallOptions;
 use super::snapshot::{VphoneSnapshot, VphoneUiElement, frame_center, parse_ui_tree, render_snapshot};
 use async_trait::async_trait;
 use orq_api_5::api_pkg::{DEVICE_LOGS_MAX_SECONDS, DEVICE_WAIT_MAX_MS, DeviceActionKind, DeviceDirection, DevicePoint, DevicePressKey, DeviceScreen};
-use orq_devices_1::devices::errors::{DeviceError, DeviceErrorCodeOrGeneric, invalid};
+use orq_devices_1::devices::errors::{invalid, unavailable};
 use orq_devices_1::devices::host::{DeviceActionImage, DeviceActionOutcome, DeviceActionRequest, DeviceImageMimeType};
 use rt::abort::AbortSignal;
 use rt::json::{self, Map, Value, number};
@@ -164,7 +164,7 @@ pub async fn perform_vphone_action(target: &dyn VphoneActionTarget, action: &Dev
             let result = vm.call("screen.screenshot", Map::new(), 60_000).await?;
             let data = result.get("data").and_then(Value::as_str).map(rt::base64::decode);
             let Some(data) = data.filter(|data| data.len() >= 3 && data.starts_with(&[0xff, 0xd8])) else {
-                return Err(DeviceError::new(DeviceErrorCodeOrGeneric::Unavailable, "The research iPhone sent no usable screenshot. Try again.").into());
+                return Err(unavailable("The research iPhone sent no usable screenshot. Try again."));
             };
             let size = |key: &str| result.get(key).and_then(json::num).unwrap_or(0.0);
             let image = DeviceActionImage { mime_type: DeviceImageMimeType::Jpeg, data: data.into(), width: size("width") as i64, height: size("height") as i64 };
