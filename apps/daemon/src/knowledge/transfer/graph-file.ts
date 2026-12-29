@@ -91,6 +91,7 @@ import {
   type KnowledgeGraphExportMarker,
   type KnowledgeLinkingStateRecord
 } from "@orquester/config";
+import { isRecord } from "@orquester/config/json";
 
 import { AgentProfileError } from "../../agent-profile/errors.ts";
 import type { UnpackJob, UnpackReply } from "./unpack-worker.ts";
@@ -104,6 +105,7 @@ import {
   readFailedEntryIds,
   type MykgSessionPaths
 } from "../linking/mykg-files.ts";
+import { oneLine } from "../search/text.ts";
 import { parseEntryFile, serializeEntryFile } from "../store/entry-file.ts";
 import { KnowledgeError, type KnowledgeLogger } from "../store/errors.ts";
 import { isTempName, readTextOrNull } from "../store/fs.ts";
@@ -150,8 +152,6 @@ export const GRAPH_FILE_LIMITS = { maxEntries: 2_000_000, maxBytes: 8 * 1024 * 1
 function refuse(message: string): never {
   throw new KnowledgeError("KNOWLEDGE_INVALID", `The graph file was refused: ${message}`);
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
 async function isFile(path: string): Promise<boolean> {
   return stat(path).then(
@@ -578,10 +578,6 @@ async function readMarker(dir: string): Promise<KnowledgeGraphExportMarker> {
   if (read.kind === "newer") refuse("a newer Orquester made it. Update this Orquester, then import it again.");
   if (read.kind === "foreign") refuse("it is not a graph exported from Orquester's Knowledge tab.");
   return read.marker;
-}
-
-function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
 }
 
 /** The record fields, cut to this build's limits (the registry numbers a name that is taken). */
