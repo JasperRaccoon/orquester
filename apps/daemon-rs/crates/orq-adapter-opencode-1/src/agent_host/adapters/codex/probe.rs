@@ -330,7 +330,7 @@ fn map_skill_scope(scope: &CodexProtocol::v2::SkillScope) -> SkillScope {
         Codex::User => SkillScope::User,
         Codex::Repo => SkillScope::Project,
         Codex::System | Codex::Admin => SkillScope::Bundled,
-        Codex::Unrecognized(scope) => SkillScope::from(scope.as_str()),
+        Codex::Other(scope) => SkillScope::from(scope.as_str()),
     }
 }
 

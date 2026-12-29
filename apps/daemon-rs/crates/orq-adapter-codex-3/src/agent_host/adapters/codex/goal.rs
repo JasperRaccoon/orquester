@@ -15,7 +15,8 @@
 //! Pure over its own state and an injected clock, like the normaliser, so a test drives it without a child.
 use super::generated::protocol::v2::ThreadGoalStatus;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, clip_goal_text, is_unfinished_goal, parse_agent_goal, same_goal_state,
+    AgentGoal, AgentGoalChange, AgentGoalStatus, GoalUpdatedPayload, clip_goal_text, is_unfinished_goal, non_negative_number,
+    parse_agent_goal, same_goal_state,
 };
 use rt::date::Date;
 use rt::{json, num};
@@ -63,7 +64,7 @@ fn agent_goal_status_from_codex(status: Option<&Value>) -> Option<AgentGoalStatu
         ThreadGoalStatus::UsageLimited => Some(AgentGoalStatus::UsageLimited),
         ThreadGoalStatus::BudgetLimited => Some(AgentGoalStatus::BudgetLimited),
         ThreadGoalStatus::Complete => Some(AgentGoalStatus::Complete),
-        ThreadGoalStatus::Unrecognized(_) => None,
+        ThreadGoalStatus::Other(_) => None,
     }
 }
 
@@ -80,7 +81,7 @@ pub fn agent_goal_from_codex(value: &Value) -> Option<AgentGoal> {
             goal.insert(key.into(), value.clone());
         }
     }
-    if let Some(seconds) = count(record.get("timeUsedSeconds")) {
+    if let Some(seconds) = non_negative_number(record.get("timeUsedSeconds")) {
         goal.insert("elapsedMs".into(), json::number(seconds * 1_000.0));
     }
     if let Some(set_at) = iso_from_unix_seconds(record.get("createdAt")) {
@@ -89,12 +90,8 @@ pub fn agent_goal_from_codex(value: &Value) -> Option<AgentGoal> {
     parse_agent_goal(&Value::Object(goal))
 }
 
-fn count(value: Option<&Value>) -> Option<f64> {
-    value?.as_f64().filter(|value| value.is_finite() && *value >= 0.0)
-}
-
 fn iso_from_unix_seconds(value: Option<&Value>) -> Option<String> {
-    let seconds = count(value).filter(|seconds| *seconds != 0.0)?;
+    let seconds = non_negative_number(value).filter(|seconds| *seconds != 0.0)?;
     Date::new(seconds * 1_000.0).to_iso_string().ok()
 }
 

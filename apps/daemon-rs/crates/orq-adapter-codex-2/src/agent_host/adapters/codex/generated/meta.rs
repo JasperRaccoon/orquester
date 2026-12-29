@@ -221,7 +221,7 @@ methods! {
 }
 
 orq_adapter_codex_1::string_enum! {
-    /// A client->server request the chat adapter sends; any other method is kept in `Unrecognized`.
+    /// A client->server request the chat adapter sends; any other method is kept in `Other`.
     pub enum ClientRequestMethod {
         Initialize = "initialize",
         ThreadStart = "thread/start",
@@ -251,14 +251,14 @@ orq_adapter_codex_1::string_enum! {
 }
 
 orq_adapter_codex_1::string_enum! {
-    /// A client->server notification; any other method is kept in `Unrecognized`.
+    /// A client->server notification; any other method is kept in `Other`.
     pub enum ClientNotificationMethod {
         Initialized = "initialized",
     }
 }
 
 orq_adapter_codex_1::string_enum! {
-    /// A server->client request; any other method is kept in `Unrecognized`.
+    /// A server->client request; any other method is kept in `Other`.
     pub enum ServerRequestMethod {
         ItemCommandExecutionRequestApproval = "item/commandExecution/requestApproval",
         ItemFileChangeRequestApproval = "item/fileChange/requestApproval",
@@ -275,7 +275,7 @@ orq_adapter_codex_1::string_enum! {
 }
 
 orq_adapter_codex_1::string_enum! {
-    /// A server->client notification; any other method is kept in `Unrecognized`.
+    /// A server->client notification; any other method is kept in `Other`.
     pub enum ServerNotificationMethod {
         Error = "error",
         ThreadStarted = "thread/started",

@@ -31,7 +31,7 @@ const rust = alias => { const m = alias && imported.get(alias); return !alias ? 
 
 const list = name => `${docs.get(name)}pub const ${name}: &[&str] = &[\n${tables.get(name).map(k => `    ${q(k)},\n`).join("")}];\n`;
 const methods = (name, of, m) => { const v = m.map(pascal); if (new Set(v).size !== v.length) throw new Error(`${name}: variants collide`);
-  return `orq_adapter_codex_1::string_enum! {\n    /// ${of}; any other method is kept in \`Unrecognized\`.\n    pub enum ${name} {\n${m.map((k, i) => `        ${v[i]} = ${q(k)},\n`).join("")}    }\n}\n`; };
+  return `orq_adapter_codex_1::string_enum! {\n    /// ${of}; any other method is kept in \`Other\`.\n    pub enum ${name} {\n${m.map((k, i) => `        ${v[i]} = ${q(k)},\n`).join("")}    }\n}\n`; };
 const calls = (mod, macro, params, results) => `${macro}! {\n${[...types.get(params)].map(([k, type]) => `    ${pascal(k)}: ${rust(type)}${results ? ` => ${rust(types.get(results).get(k))}` : ""},\n`).join("")}}\n`;
 
 fs.writeFileSync(out, `//! Port of ${TS}

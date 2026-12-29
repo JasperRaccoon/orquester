@@ -711,7 +711,7 @@ impl CodexNormaliser {
             | Method::ThreadRealtimeClosed => return Ok(Vec::new()),
 
             // A method the generated catalogue does not contain is surfaced as a warning, which never ends the turn.
-            Method::Unrecognized(method) => {
+            Method::Other(method) => {
                 // A frame with no `params` reads `null` here; it has no detail.
                 warning(format!("Unrecognised codex notification: {method}"), Some(params).filter(|params| !params.is_null()).cloned())
             }

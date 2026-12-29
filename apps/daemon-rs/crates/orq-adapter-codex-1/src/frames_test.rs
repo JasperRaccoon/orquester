@@ -4,31 +4,12 @@ use crate::agent_host::adapters::codex::generated::protocol::{InitializeParams, 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-const CAPTURES: [&str; 16] = [
-    "01-initialize-thread-start-text-turn",
-    "02-command-approval-accept",
-    "03-command-approval-decline-cancel-session",
-    "04-file-change-approval",
-    "05-tool-request-user-input",
-    "06-interrupt-with-pending-approval",
-    "07-thread-resume-new-process",
-    "08-compaction",
-    "09-plan-mode-and-per-turn-overrides",
-    "10-probe-no-turn",
-    "11-turn-diff-workspace-write",
-    "12-rollback-and-revert",
-    "13-error-envelopes",
-    "14-sigterm-mid-turn",
-    "15-mcp-elicitation-approval",
-    "16-mcp-app-live",
-];
-
 /// Keys of the CLI that recorded 16-mcp-app-live, which is newer than the bindings.
 const NEWER: [&str; 1] = ["mcpAppUi"];
 
 fn frames() -> Vec<Value> {
-    let read = |name: &&str| rt::testing::fixture(&format!("codex/{name}.ndjson"));
-    let text: String = CAPTURES.iter().map(read).collect();
+    let names = std::fs::read_dir(rt::testing::fixture_path("codex")).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let text: String = names.filter(|name| name.ends_with(".ndjson")).map(|name| rt::testing::fixture(&format!("codex/{name}"))).collect();
     text.lines().map(|line| serde_json::from_str::<Value>(line).unwrap()["frame"].take()).filter(|f| f.is_object()).collect()
 }
 
@@ -72,7 +53,7 @@ fn recorded_frames_survive_the_types() {
             }
             "turn/started" | "turn/completed" => {
                 let turn: Turn = read(&params["turn"], method);
-                assert!(!matches!(turn.status, TurnStatus::Unrecognized(_)));
+                assert!(!matches!(turn.status, TurnStatus::Other(_)));
                 turns += 1;
             }
             "thread/started" => drop(read::<Thread>(&params["thread"], method)),
@@ -111,7 +92,7 @@ fn recorded_frames_survive_the_types() {
 fn what_this_build_does_not_know() {
     let unknown = json!({ "type": "somethingNew", "id": "i", "deep": [1] });
     assert_eq!(read::<ThreadItem>(&unknown, "item"), ThreadItem::Unrecognized(unknown));
-    assert_eq!(read::<TurnStatus>(&json!("later"), "status"), TurnStatus::Unrecognized("later".into()));
+    assert_eq!(read::<TurnStatus>(&json!("later"), "status"), TurnStatus::Other("later".into()));
     read::<CodexErrorInfo>(&json!({ "newFailure": { "httpStatusCode": 418 } }), "error");
     read::<CodexErrorInfo>(&json!({ "responseTooManyFailedAttempts": { "httpStatusCode": 429 } }), "error");
     read::<FileUpdateChange>(&json!({ "path": "a", "kind": { "type": "add", "mode": 1 }, "diff": "", "hunks": 2 }), "change");

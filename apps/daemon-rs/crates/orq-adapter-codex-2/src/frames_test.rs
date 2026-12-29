@@ -79,7 +79,7 @@ fn recorded_frames_survive_the_catalogue() {
                     seen.insert(method.to_string());
                 }
                 Some(method) => {
-                    if matches!(ClientRequestMethod::from(method), ClientRequestMethod::Unrecognized(_)) {
+                    if matches!(ClientRequestMethod::from(method), ClientRequestMethod::Other(_)) {
                         continue;
                     }
                     // 13-error-envelopes sends params the server refuses.
@@ -103,7 +103,7 @@ fn recorded_frames_survive_the_catalogue() {
 #[test]
 fn the_catalogue_agrees_with_itself() {
     assert_eq!(ServerRequestMethod::ALL.iter().map(|m| m.as_str()).collect::<Vec<_>>(), SERVER_REQUEST_METHODS);
-    assert_eq!(ServerNotificationMethod::from("thread/later"), ServerNotificationMethod::Unrecognized("thread/later".into()));
+    assert_eq!(ServerNotificationMethod::from("thread/later"), ServerNotificationMethod::Other("thread/later".into()));
     // A method without params is told apart by what its params serialise as.
     assert_eq!(serde_json::to_value(ClientRequestParamsByMethod::<client_request::ConfigMcpServerReload>::default()).unwrap(), Value::Null);
     assert_eq!(serde_json::to_value(ClientRequestParamsByMethod::<client_request::ModelList>::default()).unwrap(), json!({}));
