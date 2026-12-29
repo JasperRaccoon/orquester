@@ -4,15 +4,11 @@
  * Ported from T3 Code (MIT):
  * `apps/server/src/provider/Layers/CodexAdapter.ts:538-617, 1589, 2417-2444`.
  *
- * **Not what it looks like.** The SDK says `thread/tokenUsage/updated`
- * "carries *cumulative thread* totals, so the adapter keeps a baseline and
- * diffs per turn". On 0.154.0 the notification carries **both** `total` (the
- * thread) and `last` (the most recent model call), plus `modelContextWindow`
- * (fixtures README observation 6). So there is no baseline arithmetic: the
- * turn total is the `total` observed at the end of the turn minus the `total`
- * observed when it started — a single subtraction of two reported numbers, not
- * a running sum of `last` values, because the notification fires three to five
- * times per turn.
+ * `thread/tokenUsage/updated` carries **both** `total` (the thread) and `last`
+ * (the most recent model call), plus `modelContextWindow` (fixtures README
+ * observation 6). A turn's usage is the `total` observed at its end minus the
+ * `total` observed when it started, not a sum of `last` values, because the
+ * notification fires three to five times per turn.
  *
  * `turn/completed` carries **no** token usage at all, so the adapter stamps it
  * from the last observed notification exactly as T3 does.
