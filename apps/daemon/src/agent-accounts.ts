@@ -25,7 +25,7 @@ import {
   type AgentAccountRecord,
   type AgentAccountsIndex
 } from "@orquester/config";
-import { assertOwnedAccountHome, AgentAccountError, ACCOUNT_ID_PATTERN, ACCOUNT_MARKER } from "./agent-account-paths.ts";
+import { assertOwnedAccountHome, AgentAccountError, ACCOUNT_ID_PATTERN, ACCOUNT_MARKER, CREDENTIAL_FILENAME } from "./agent-account-paths.ts";
 import { writeFileAtomic } from "./agent-hooks.ts";
 import {
   detectAgentFromBlob,
@@ -87,8 +87,6 @@ async function firstDifferingFile(src: string, dst: string, rel = ""): Promise<s
 
 /** The agent families with managed (per-account HOME) credentials. */
 type ManagedAgent = "claude" | "codex" | "grok";
-
-const CRED_FILENAME = { claude: ".credentials.json", codex: "auth.json", grok: "auth.json" } as const;
 
 /**
  * What one refresh attempt did. `held`: a live session took the account since the caller's
@@ -304,7 +302,7 @@ export class AgentAccountsService {
     await chmod(home, 0o700);
     await writeFile(join(home, ACCOUNT_MARKER), id, { mode: 0o600 });
     await assertOwnedAccountHome(this.opts.accountsDir, agent, id, home);
-    await writeFile(join(home, CRED_FILENAME[agent]), raw, { mode: 0o600 });
+    await writeFile(join(home, CREDENTIAL_FILENAME[agent]), raw, { mode: 0o600 });
 
     const nowIso = new Date(this.opts.now()).toISOString();
     const record: AgentAccountRecord = {
@@ -928,7 +926,7 @@ export class AgentAccountsService {
     const home = this.homePath("codex", id);
     try {
       await assertOwnedAccountHome(this.opts.accountsDir, "codex", id, home);
-      const parsed = JSON.parse(await readFile(join(home, CRED_FILENAME.codex), "utf8"));
+      const parsed = JSON.parse(await readFile(join(home, CREDENTIAL_FILENAME.codex), "utf8"));
       const accessToken = parsed?.tokens?.access_token;
       if (typeof accessToken !== "string" || accessToken === "") return null;
       const exp = decodeJwtPayload(accessToken)?.exp;
@@ -949,7 +947,7 @@ export class AgentAccountsService {
       if (!record || record.agent !== agent) return "unavailable";
       const home = this.homePath(agent, id);
       await assertOwnedAccountHome(this.opts.accountsDir, agent, id, home);
-      const credsPath = join(home, CRED_FILENAME[agent]);
+      const credsPath = join(home, CREDENTIAL_FILENAME[agent]);
       let creds: any;
       try {
         creds = JSON.parse(await readFile(credsPath, "utf8"));

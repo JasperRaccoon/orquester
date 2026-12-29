@@ -6,6 +6,13 @@ export const ACCOUNT_MARKER = ".orq-account";
 /** What a managed account's id looks like (`randomUUID`): one safe path segment, its home's directory name. */
 export const ACCOUNT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+/** The file each CLI keeps its login in, inside the account home. */
+export const CREDENTIAL_FILENAME: Readonly<Record<"claude" | "codex" | "grok", string>> = {
+  claude: ".credentials.json",
+  codex: "auth.json",
+  grok: "auth.json"
+};
+
 export class AgentAccountError extends Error {
   constructor(message: string) {
     super(message);

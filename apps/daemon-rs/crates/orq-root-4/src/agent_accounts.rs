@@ -3,7 +3,7 @@ use crate::agent_account_identity::{
     ClaudeLoginStatus, claude_blob_has_tokens, claude_login_status, claude_plan_from_blob, decode_jwt_payload, detect_agent_from_blob, grok_auth_entry,
     parse_codex_identity, parse_codex_plan, parse_grok_identity,
 };
-use crate::agent_account_paths::{ACCOUNT_ID_PATTERN, ACCOUNT_MARKER, AgentAccountError, assert_owned_account_home};
+use crate::agent_account_paths::{ACCOUNT_ID_PATTERN, ACCOUNT_MARKER, AgentAccountError, assert_owned_account_home, credential_filename};
 use crate::agent_account_refresh::{
     CLAUDE_REFRESH_LOCK_STALE_MS, REFRESH_INTERVAL_MS, REFRESH_MARGIN_MS, claude_refresh_lock_paths, merge_claude_refreshed_creds,
     merge_codex_refreshed_tokens, merge_grok_refreshed_auth, refresh_claude_token, refresh_codex_token, refresh_grok_token, select_accounts_to_refresh,
@@ -31,13 +31,6 @@ const CODEX_AUTH_ENV_UNSET: &[&str] = &["OPENAI_API_KEY"];
 const GROK_AUTH_ENV_UNSET: &[&str] = &["XAI_API_KEY"];
 
 const MANAGED_AGENTS: [ManagedAgent; 3] = [ManagedAgent::Claude, ManagedAgent::Codex, ManagedAgent::Grok];
-
-const fn cred_filename(agent: ManagedAgent) -> &'static str {
-    match agent {
-        ManagedAgent::Claude => ".credentials.json",
-        ManagedAgent::Codex | ManagedAgent::Grok => "auth.json",
-    }
-}
 
 fn refuse<T>(message: impl Into<String>) -> Result<T> {
     Err(AgentAccountError::new(message).into())
@@ -344,7 +337,7 @@ impl AgentAccountsService {
         fs::chmod(&home, 0o700).await?;
         fs::write_file_with(&join(&[&home, ACCOUNT_MARKER]), &id, WriteFileOptions::new().mode(0o600)).await?;
         assert_owned_account_home(&self.opts.accounts_dir, agent.as_str(), &id, &home).await?;
-        fs::write_file_with(&join(&[&home, cred_filename(agent)]), &raw, WriteFileOptions::new().mode(0o600)).await?;
+        fs::write_file_with(&join(&[&home, credential_filename(agent)]), &raw, WriteFileOptions::new().mode(0o600)).await?;
 
         let now_iso = date::iso((self.opts.now)());
         let record = AgentAccountRecord {
@@ -995,7 +988,7 @@ impl AgentAccountsService {
     /// Access-token expiry in unix ms, or `None` if unknown. Claude stores it in `.credentials.json`; Codex embeds it in the
     /// access-token JWT `exp` (seconds).
     async fn read_expiry(&self, agent: ManagedAgent, id: &str) -> Option<i64> {
-        let creds = read_json(&join(&[&self.home_path(agent.as_str(), id), cred_filename(agent)])).await.ok()?;
+        let creds = read_json(&join(&[&self.home_path(agent.as_str(), id), credential_filename(agent)])).await.ok()?;
         match agent {
             ManagedAgent::Claude => json::get_num(&creds, &["claudeAiOauth", "expiresAt"]).map(|at| at as i64),
             ManagedAgent::Grok => grok_auth_entry(&creds)?.get("expires_at")?.as_str().and_then(date::parse_ms),
@@ -1014,7 +1007,7 @@ impl AgentAccountsService {
         self.get_record(id).filter(|record| record.agent == ManagedAgent::Codex)?;
         let home = self.home_path("codex", id);
         assert_owned_account_home(&self.opts.accounts_dir, "codex", id, &home).await.ok()?;
-        let parsed = read_json(&join(&[&home, cred_filename(ManagedAgent::Codex)])).await.ok()?;
+        let parsed = read_json(&join(&[&home, credential_filename(ManagedAgent::Codex)])).await.ok()?;
         let access_token = json::get_str(&parsed, &["tokens", "access_token"]).filter(|token| !token.is_empty())?;
         let exp = decode_jwt_payload(access_token).and_then(|claims| claims.get("exp").and_then(json::num));
         Some(CodexLogin {
@@ -1031,7 +1024,7 @@ impl AgentAccountsService {
         }
         let home = self.home_path(agent.as_str(), id);
         assert_owned_account_home(&self.opts.accounts_dir, agent.as_str(), id, &home).await?;
-        let creds_path = join(&[&home, cred_filename(agent)]);
+        let creds_path = join(&[&home, credential_filename(agent)]);
         let Ok(creds) = read_json(&creds_path).await else { return Ok(AccountRefreshOutcome::Unavailable) };
         // A session took the account since the snapshot.
         let live = self.live_account_ids.borrow().clone();

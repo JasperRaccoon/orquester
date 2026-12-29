@@ -1,4 +1,5 @@
 //! Port of apps/daemon/src/agent-account-paths.ts
+use orq_config_3::config_pkg::AgentAccountAgent;
 use rt::path::join;
 use rt::{ErrorClass, Regex, Result, fs, re, str16};
 use std::borrow::Cow;
@@ -10,6 +11,14 @@ pub const ACCOUNT_MARKER: &str = ".orq-account";
 /// What a managed account's id looks like (`randomUUID`): one safe path segment, its home's directory name.
 pub static ACCOUNT_ID_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| re!(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").clone());
+
+/// The file each CLI keeps its login in, inside the account home: TS `CREDENTIAL_FILENAME[agent]`.
+pub const fn credential_filename(agent: AgentAccountAgent) -> &'static str {
+    match agent {
+        AgentAccountAgent::Claude => ".credentials.json",
+        AgentAccountAgent::Codex | AgentAccountAgent::Grok => "auth.json",
+    }
+}
 
 /// An account operation the daemon refuses; `message` is shown to the user as is.
 #[derive(Clone, Debug, PartialEq, Eq)]
