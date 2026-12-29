@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { boxMcpSettingsPath, withRunInBox } from "@orquester/config";
@@ -14,7 +14,7 @@ import { createFakeContext, EventCollector } from "../adapters/codex/testing.ts"
 import type { HostThreadBox } from "../host-protocol.ts";
 import { createAgentHostBoxes } from "./index.ts";
 import { readMcpBridgeEntry } from "./mcp-bridge-registry.ts";
-import { recordingSync, recordingTokens, writeReplayPeer } from "./testing.ts";
+import { recordingSync, recordingTokens, writeLoginShell, writeReplayPeer } from "./testing.ts";
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "../../../test/fixtures/grok/02-prompt-plain-text.ndjson");
 
@@ -26,9 +26,7 @@ interface Frame {
 test("Grok in a box: signed in through grok.com's auth provider, its config overlay in the box, host servers bridged (fixture 02 replayed)", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "grok-box-home-"));
   t.after(() => rm(home, { recursive: true, force: true }));
-  await mkdir(join(home, ".local", "bin"), { recursive: true });
-  await writeFile(join(home, "sh"), '#!/bin/sh\nprintf "%s" "/usr/bin:/bin"\n', "utf8");
-  await chmod(join(home, "sh"), 0o755);
+  await writeLoginShell(home);
   const appdir = await mkdtemp(join(tmpdir(), "grok-box-appdir-"));
   t.after(() => rm(appdir, { recursive: true, force: true }));
   // The account's own Claude-compat config, which Grok loads its servers from (host copy).
@@ -121,13 +119,11 @@ test("Grok in a box: signed in through grok.com's auth provider, its config over
   }
 });
 
-test("a `grok inspect` that fails in the box is logged with how it ended, and no server is bridged", async (t) => {
-  const home = await mkdtemp(join(tmpdir(), "grok-box-home-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
+/** A Grok launch in a box whose home `home` is, with a `grok` whose `inspect` runs `inspect` (shell). */
+async function inspectedLaunch(t: TestContext, home: string, inspect: string) {
   const bin = join(home, ".local", "bin", "grok");
-  await mkdir(dirname(bin), { recursive: true });
-  await writeFile(join(home, "sh"), '#!/bin/sh\nprintf "%s" "/usr/bin:/bin"\n', { mode: 0o755 });
-  await writeFile(bin, '#!/bin/sh\n[ "$1" = inspect ] || exit 0\necho "bad config, Bearer abc.def" >&2\nexit 3\n', { mode: 0o755 });
+  await writeLoginShell(home);
+  await writeFile(bin, `#!/bin/sh\n[ "$1" = inspect ] || exit 0\n${inspect}\n`, { mode: 0o755 });
   const connection = localBoxConnection({ sys: { home, shell: join(home, "sh"), agentPath: "/opt/orq-agent" } });
   const { context, logs } = createFakeContext();
   const boxes = createAgentHostBoxes({
@@ -151,6 +147,46 @@ test("a `grok inspect` that fails in the box is logged with how it ended, and no
     cwd: home
   });
   t.after(() => launch.close());
+  return { launch, context, logs, connection };
+}
+
+test("a bridged Grok server gets the token of its bearer_token_file, in place of any other Authorization", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "grok-box-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = join(home, "config.toml");
+  await writeFile(join(home, "token"), " from-file\n", "utf8");
+  await writeFile(
+    config,
+    `[mcp_servers.tools]
+url = "https://mcp.example.com/mcp"
+headers = { authorization = "Bearer stale", X = "1" }
+bearer_token_file = "~/token"
+[mcp_servers.lost]
+url = "http://localhost:7/mcp"
+bearer_token_file = "\${HOME}/missing"
+`,
+    "utf8"
+  );
+  const listed = ["tools", "lost"].map((name) => ({ name, source: { type: "config", path: config } }));
+  const { launch, context, logs, connection } = await inspectedLaunch(t, home, `echo '${JSON.stringify({ mcpServers: listed })}'`);
+  const servers = await grokBoxMcpServers({ launch, env: {}, hostEnv: { HOME: home }, envUnset: [], cwd: home, logger: context.logger });
+  const headers = await Promise.all(
+    servers.map(async (server) => {
+      const target = "args" in server ? (await readMcpBridgeEntry(home, connection.boxId, server.args[1]!))?.target : undefined;
+      return [server.name, target !== undefined && "headers" in target ? target.headers : undefined];
+    })
+  );
+  assert.deepEqual(headers, [["tools", { X: "1", Authorization: "Bearer from-file" }], ["lost", {}]]);
+  assert.deepEqual(
+    logs.filter((log) => log.level === "warn"),
+    [{ level: "warn", message: 'grok: MCP server "lost" gets no token from its bearer_token_file', detail: { path: join(home, "missing"), problem: "ENOENT" } }]
+  );
+});
+
+test("a `grok inspect` that fails in the box is logged with how it ended, and no server is bridged", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "grok-box-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const { launch, context, logs } = await inspectedLaunch(t, home, 'echo "bad config, Bearer abc.def" >&2\nexit 3');
   const servers = await grokBoxMcpServers({ launch, env: {}, hostEnv: {}, envUnset: [], cwd: home, logger: context.logger });
   assert.deepEqual(servers, []);
   const [warning, ...others] = logs.filter((log) => log.level === "warn");
