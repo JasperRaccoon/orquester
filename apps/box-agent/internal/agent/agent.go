@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -237,6 +238,8 @@ type Agent struct {
 	// installed, so none starts after the update saw that nothing runs.
 	startMu  sync.RWMutex
 	updating chan struct{} // open while an update runs (beginUpdate); nil otherwise
+	// rejectUpdating: an update the daemon asked for by a reject runs or waits for its turn.
+	rejectUpdating atomic.Bool
 
 	sshSocket   string
 	controlPath string
@@ -692,8 +695,10 @@ func (a *Agent) handleReject(m *wire.Reject) {
 		// orq-agent again to be refused once more. Uninstall it, so nothing starts it again.
 		a.shutdown("the daemon reports this box destroyed", true)
 	case "AGENT_OUTDATED":
-		if m.UpgradeURL != "" {
+		// Every reconnect is refused until the update is in: one at a time, or they pile up.
+		if m.UpgradeURL != "" && a.rejectUpdating.CompareAndSwap(false, true) {
 			go func() {
+				defer a.rejectUpdating.Store(false)
 				if err := a.selfUpdate(context.Background(), m.UpgradeURL, ""); err != nil {
 					a.log.Printf("self-update failed: %v", err)
 				}

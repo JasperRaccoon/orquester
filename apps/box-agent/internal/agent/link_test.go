@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -122,4 +123,36 @@ func TestOneUpdateDownloadRunsAtATime(t *testing.T) {
 	if hits.Load() != 2 {
 		t.Fatalf("downloads = %d; want a second one after the first failed", hits.Load())
 	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRejectsDuringAnUpdateDoNotQueueMoreUpdates(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var downloads atomic.Int32
+		release := make(chan struct{})
+		a := &Agent{log: log.New(io.Discard, "", 0), procs: newProcRegistry(), stop: make(chan struct{}), credential: "test"}
+		a.client = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			downloads.Add(1)
+			<-release
+			return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+		})}
+		reject := &wire.Reject{Code: "AGENT_OUTDATED", UpgradeURL: "http://daemon/agent"}
+		for range 3 {
+			a.handleReject(reject)
+		}
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		if got := downloads.Load(); got != 1 {
+			t.Fatalf("three rejects during one update started %d downloads", got)
+		}
+		a.handleReject(reject)
+		synctest.Wait()
+		if got := downloads.Load(); got != 2 {
+			t.Fatalf("downloads = %d; want another one for a reject after the update failed", got)
+		}
+	})
 }
