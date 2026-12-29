@@ -14,7 +14,7 @@
  *   `POST graphs/import` — a NEW graph from one, 201 `ImportKnowledgeGraphResponse`.
  *   The USER's only. The upload is the raw `application/octet-stream`
  *   body (never base64 in JSON), streamed to a scratch file capped at
- *   `MAX_UPLOAD_BYTES` and removed before the answer; a refusal that
+ *   `MAX_UPLOAD_BYTES` and removed once it is answered; a refusal that
  *   leaves the body unread closes the connection.
  * - Updating a copy: `POST graphs/import?offerUpdate=1` answers 200 `KnowledgeGraphUpdateOffer` when the
  *   file's graph is a copy here (without the flag: today's 409 `KNOWLEDGE_GRAPH_EXISTS`);
@@ -46,7 +46,7 @@ import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import { contentDisposition } from "../download.ts";
 import { declaredLengthExceedsCap, discardUpload, isUploadTooLarge, receiveUpload } from "../upload-stream.ts";
 import type { KnowledgeSettingsPort } from "./ports.ts";
-import { KnowledgeError, type KnowledgeLogger, knowledgeFrameworkError } from "./store/errors.ts";
+import { KnowledgeError, type KnowledgeLogger, knowledgeFrameworkError, parse } from "./store/errors.ts";
 
 export interface KnowledgeGraphRoutesDeps {
   settings: Pick<KnowledgeSettingsPort, "enabled">;
@@ -93,14 +93,6 @@ const applyUpdateSchema = z
 function offersUpdate(query: unknown): boolean {
   const value = (query as Record<string, unknown> | null)?.[KNOWLEDGE_GRAPH_IMPORT_OFFER_UPDATE_QUERY];
   return value === "1" || value === "true";
-}
-
-function parse<T extends z.ZodTypeAny>(schema: T, value: unknown, what: string): z.output<T> {
-  const parsed = schema.safeParse(value ?? {});
-  if (parsed.success) return parsed.data;
-  const issue = parsed.error.issues[0];
-  const where = issue && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
-  throw new KnowledgeError("KNOWLEDGE_INVALID", `Invalid ${what} — ${where}${issue?.message ?? "invalid"}.`);
 }
 
 export function registerKnowledgeGraphRoutes(app: FastifyInstance, deps: KnowledgeGraphRoutesDeps): void {

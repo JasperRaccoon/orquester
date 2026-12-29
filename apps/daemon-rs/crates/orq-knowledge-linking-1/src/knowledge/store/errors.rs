@@ -1,9 +1,11 @@
 //! Port of apps/daemon/src/knowledge/store/errors.ts
 use orq_api_5::api_pkg::KnowledgeErrorCode;
-use rt::json::Value;
-use rt::{Error, ErrorClass};
-use serde_json::Map;
+use rt::json::{self, Value};
+use rt::{Error, ErrorClass, Result};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, json};
 use std::borrow::Cow;
+use zod::Schema;
 
 /// The knowledge modules' injected log: only `warn` and `error` are used. `rt::console::console()` by default.
 pub use rt::console::Logger as KnowledgeLogger;
@@ -70,4 +72,16 @@ pub fn knowledge_framework_error(error: &Error) -> Option<KnowledgeError> {
         return Some(KnowledgeError::new(KnowledgeErrorCode::Invalid, "The request body is not valid JSON."));
     }
     None
+}
+
+/// A request's `value` (its body or query; none: `{}`) as `schema` reads it, else the 400 naming the first field that is wrong.
+pub fn parse<T: DeserializeOwned>(schema: &Schema, value: Option<Value>, what: &str) -> Result<T> {
+    let value = value.filter(|value| !value.is_null()).unwrap_or_else(|| json!({}));
+    let parsed = schema.safe_parse(&value).map_err(|error| {
+        let issue = error.first();
+        let place = issue.filter(|issue| !issue.path.is_empty()).map_or_else(String::new, |issue| format!("{}: ", issue.path_join(".")));
+        let message = issue.map_or("invalid", |issue| &issue.message);
+        KnowledgeError::new(KnowledgeErrorCode::Invalid, format!("Invalid {what} — {place}{message}."))
+    })?;
+    json::from_value(parsed)
 }

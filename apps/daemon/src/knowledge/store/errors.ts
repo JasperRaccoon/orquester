@@ -1,4 +1,5 @@
 import type { KnowledgeErrorCode } from "@orquester/api";
+import type { z } from "zod";
 
 const STATUS: Record<KnowledgeErrorCode, number> = {
   KNOWLEDGE_DISABLED: 409,
@@ -46,6 +47,15 @@ export function knowledgeFrameworkError(error: unknown): KnowledgeError | null {
     return new KnowledgeError("KNOWLEDGE_INVALID", "The request body is not valid JSON.");
   }
   return null;
+}
+
+/** A request's `value` (its body or query; none: `{}`) as `schema` reads it, else the 400 naming the first field that is wrong. */
+export function parse<T extends z.ZodTypeAny>(schema: T, value: unknown, what: string): z.output<T> {
+  const parsed = schema.safeParse(value ?? {});
+  if (parsed.success) return parsed.data;
+  const issue = parsed.error.issues[0];
+  const where = issue && issue.path.length > 0 ? `${issue.path.join(".")}: ` : "";
+  throw new KnowledgeError("KNOWLEDGE_INVALID", `Invalid ${what} — ${where}${issue?.message ?? "invalid"}.`);
 }
 
 export interface KnowledgeLogger {
