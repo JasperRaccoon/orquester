@@ -28,8 +28,7 @@ pub const fn is_session_lifecycle_event(event: &RuntimeEvent) -> bool {
     )
 }
 
-/// TS also takes a `waiting` and any unknown state here, both as `running`; [`RuntimeSessionState`] is closed, so an adapter that sees one
-/// on the wire (Codex's `thread/status/changed` active flag) has to emit `Running` for it.
+/// TS maps an unknown state to `running`; [`RuntimeSessionState`] is closed, so there is none here.
 const fn thread_status_from_runtime_state(state: RuntimeSessionState) -> ThreadSessionStatus {
     match state {
         RuntimeSessionState::Starting => ThreadSessionStatus::Starting,

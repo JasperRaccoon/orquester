@@ -28,7 +28,7 @@ use orq_agent_host_ingestion_1::agent_host::ingestion::session_status::{
     NextSessionStateInput, is_session_lifecycle_event, next_session_state, same_session_state,
 };
 use orq_agent_host_ingestion_1::agent_host::ingestion::text_boundary::has_renderable_text;
-use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::{system_clock, system_id_gen};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentAdapterId, CanonicalItemType, CheckpointStatus, ContentDeltaPayload, DEFAULT_INTERACTION_MODE, DomainEvent, DomainEventBase,
     DomainEventBody, DomainEventMetadata, ItemLifecyclePayload, RuntimeContentStreamKind, RuntimeEvent, RuntimeEventBody, RuntimeTurnState,
@@ -37,13 +37,12 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     ThreadSessionStatus, ThreadTurnDiffCompletedPayload, ThreadTurnStartRequestedPayload, ThreadTurnStartSettled, TurnState, TurnTokenUsage,
     is_historical_runtime_event, slim_activity_payload,
 };
-use rt::num::{random, to_string_radix};
 use rt::promise::after_microtasks;
 use rt::time::{Timer, set_timeout};
 use rt::{LocalBoxFuture, Promise, Result, str16};
 use serde_json::{Value, json};
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell, RefMut};
+use std::cell::{RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
@@ -85,8 +84,6 @@ pub type AccountEventHook = Rc<dyn Fn(&RuntimeEvent) -> Result<()>>;
 pub struct PlaceholderCheckpointInput {
     pub thread_id: String,
     pub turn_id: String,
-    pub event_id: String,
-    pub created_at: String,
 }
 
 /// What [`PlaceholderCheckpointHook`] answers.
@@ -119,7 +116,7 @@ pub struct IngestionOptions {
     pub liveness: Rc<dyn LivenessRegistry>,
     /// `None`: the system clock.
     pub clock: Option<Rc<dyn Clock>>,
-    /// `None`: `evt_…` ids of the time, a counter and a random suffix.
+    /// `None`: random UUIDs.
     pub id_gen: Option<Rc<dyn IdGen>>,
     /// The head's view of a thread (title rule, restart, metadata).
     pub thread_context: Option<ThreadContextLookup>,
@@ -152,36 +149,6 @@ impl IngestionOptions {
             secrets: None,
         }
     }
-}
-
-/// [`default_id_gen`].
-#[derive(Default)]
-struct MintedIds {
-    counter: Cell<i64>,
-}
-impl MintedIds {
-    fn mint(&self, prefix: &str) -> String {
-        self.counter.set(self.counter.get() + 1);
-        let base36 = |n: i64| to_string_radix(n as f64, 36);
-        let suffix = to_string_radix(random(), 36);
-        format!("{prefix}{}-{}-{}", base36(rt::time::now_ms()), base36(self.counter.get()), str16::slice(&suffix, 2, 10))
-    }
-}
-impl IdGen for MintedIds {
-    fn event_id(&self) -> String {
-        self.mint("evt_")
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        self.mint(prefix)
-    }
-    fn uuid(&self) -> String {
-        self.mint("")
-    }
-}
-
-/// Ids when the caller injects none.
-fn default_id_gen() -> Rc<dyn IdGen> {
-    Rc::new(MintedIds::default())
 }
 
 #[derive(Clone)]
@@ -877,15 +844,7 @@ impl HostIngestion {
                 data.segments.shift_remove(key);
             }
         }
-        self.finalize_plans_for_turn(thread_id, state, turn_id, input.cause);
-        // Nothing keyed on this turn can still be written to, so the dedupe and phase bookkeeping for it goes with it.
-        let left: Vec<String> = {
-            let data = state.data();
-            data.message_turn.iter().filter(|(_, turn)| turn.as_deref() == Some(turn_id)).map(|(message_id, _)| message_id.clone()).collect()
-        };
-        for message_id in left {
-            forget_message(state, Some(turn_id), &message_id);
-        }
+        self.finalize_plan(thread_id, state, &format!("plan:{thread_id}:turn:{turn_id}"), Some(turn_id), input.cause, None);
         state.data().turn_delivered_message_ids.remove(turn_id);
     }
 
@@ -953,14 +912,6 @@ impl HostIngestion {
         };
         let row = PlanEntry { text, created_at, turn_id: turn_id.map(str::to_owned).or(entry_turn_id), agent_id };
         self.emit_plan_row(thread_id, state, plan_id, row, "turn.proposed.completed", cause);
-    }
-
-    fn finalize_plans_for_turn(&self, thread_id: &str, state: &ThreadState, turn_id: &str, cause: Option<&RuntimeEvent>) {
-        let plan_id = format!("plan:{thread_id}:turn:{turn_id}");
-        let open = state.data().plans.contains_key(&plan_id);
-        if open {
-            self.finalize_plan(thread_id, state, &plan_id, Some(turn_id), cause, None);
-        }
     }
 
     // Translation
@@ -1519,8 +1470,6 @@ impl HostIngestion {
         let resolved = placeholder_checkpoint(PlaceholderCheckpointInput {
             thread_id: thread_id.to_owned(),
             turn_id: turn_id.to_owned(),
-            event_id: event.event_id.clone(),
-            created_at: now.to_owned(),
         });
         let turn_count = match resolved {
             Ok(Some(PlaceholderCheckpoint { turn_count })) => turn_count,
@@ -1657,7 +1606,7 @@ impl Ingestion for HostIngestion {
 /// The host's ingestion. Keep the `Rc`: a pending buffer or coalescing timer of a dropped one delivers nothing.
 pub fn create_ingestion(options: IngestionOptions) -> Rc<dyn Ingestion> {
     let clock = options.clock.clone().unwrap_or_else(system_clock);
-    let ids = options.id_gen.clone().unwrap_or_else(default_id_gen);
+    let ids = options.id_gen.clone().unwrap_or_else(system_id_gen);
     Rc::new_cyclic(|me| HostIngestion { me: me.clone(), options, clock, ids, threads: RefCell::default() })
 }
 

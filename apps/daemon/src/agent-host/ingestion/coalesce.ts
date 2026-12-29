@@ -208,7 +208,7 @@ function dropSupersededToolUpdatedActivities(
  * allocation and keeps its identity, which the client's row memoisation
  * depends on.
  */
-function slimActivity(activity: ThreadActivityItem): ThreadActivityItem {
+export function slimActivity(activity: ThreadActivityItem): ThreadActivityItem {
   const payload = slimActivityPayload(activity.payload);
   return payload === activity.payload ? activity : { ...activity, payload };
 }

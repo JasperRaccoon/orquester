@@ -7,6 +7,7 @@ use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::create_
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     HISTORICAL_RAW_SOURCE, RuntimeEventRaw, RuntimeEventRawSource, ThreadItem, ThreadMessageItem, TurnTokenUsageStatus,
 };
+use std::cell::Cell;
 
 const THREAD_ID: &str = "t1";
 

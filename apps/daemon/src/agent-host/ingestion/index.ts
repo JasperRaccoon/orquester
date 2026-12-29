@@ -22,23 +22,21 @@
 
 import {
   DEFAULT_INTERACTION_MODE,
-  HISTORICAL_RAW_SOURCE,
+  isHistoricalRuntimeEvent,
   isToolLifecycleItemType,
-  slimActivityPayload,
   type AgentAdapterId,
   type DomainEvent,
   type RuntimeEvent,
   type ThreadActivityItem,
-  type ThreadMessageRole,
   type ThreadSessionState
 } from "@orquester/api/agent-chat";
 
 import type { Clock, IdGen } from "../adapter.ts";
 import type { AppendableDomainEvent, Ingestion, LivenessRegistry } from "../services.ts";
-import { systemClock } from "../orchestration/runtime-seams.ts";
+import { systemClock, systemIdGen } from "../orchestration/runtime-seams.ts";
 import { runtimeEventToActivities } from "./activities.ts";
 import { DeltaBufferSet, type BufferFlush } from "./buffer.ts";
-import { COALESCE_WINDOW_MS, MAX_PENDING_UPDATES, coalesceToolUpdates } from "./coalesce.ts";
+import { COALESCE_WINDOW_MS, MAX_PENDING_UPDATES, coalesceToolUpdates, slimActivity } from "./coalesce.ts";
 import {
   ownedBaseKey,
   proposedPlanActivityId,
@@ -111,8 +109,6 @@ export interface IngestionOptions {
   placeholderCheckpoint?: (input: {
     threadId: string;
     turnId: string;
-    eventId: string;
-    createdAt: string;
   }) => { turnCount: number } | null | undefined;
   /**
    * `auth.status` and `account.rate-limits.updated` are **not thread
@@ -196,14 +192,10 @@ interface ThreadState {
   /** turnId → every message id the turn has opened. */
   turnMessageIds: Map<string, Set<string>>;
   /**
-   * turnId → the assistant message ids that reached the log WITH TEXT during
-   * that live turn. Unlike `projected` it survives `finalizeMessage`: a prompt
-   * can close a message before its `item.completed` arrives (OpenCode flushes a
-   * text part's closing snapshot after the tool call that follows it), and the
-   * completion's `detail` then stood in as if nothing had streamed — the bubble
-   * printed its text twice. T3 asks its projection the same question
-   * (`ProviderRuntimeIngestion.ts`: fallback only onto a missing or empty
-   * message). Dropped with its turn in `finalizeTurn`.
+   * turnId → the assistant message ids whose text reached the log in that live
+   * turn. Survives `finalizeMessage`, because a prompt can close a message
+   * before its `item.completed` arrives (OpenCode), whose `detail` must not be
+   * appended again. Dropped in `finalizeTurn`.
    */
   turnDeliveredMessageIds: Map<string, Set<string>>;
   /**
@@ -265,21 +257,6 @@ interface ThreadState {
   chain: Promise<void>;
 }
 
-function defaultIdGen(): IdGen {
-  let counter = 0;
-  const mint = (prefix: string): string => {
-    counter += 1;
-    return `${prefix}${Date.now().toString(36)}-${counter.toString(36)}-${Math.random()
-      .toString(36)
-      .slice(2, 10)}`;
-  };
-  return {
-    eventId: () => mint("evt_"),
-    messageId: (prefix: string) => mint(prefix),
-    uuid: () => mint("")
-  };
-}
-
 /**
  * A segment belongs to a turn, a role **and an owner**. A subagent's blocks
  * arrive on the parent's stream, inside the parent's turn: keyed by turn and
@@ -310,7 +287,7 @@ function ownerOf(event: { agentId?: string }): string | undefined {
 
 export function createIngestion(options: IngestionOptions): Ingestion {
   const clock = options.clock ?? systemClock;
-  const ids = options.idGen ?? defaultIdGen();
+  const ids = options.idGen ?? systemIdGen;
   const logger = options.logger;
 
   const threads = new Map<string, ThreadState>();
@@ -325,11 +302,19 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       return existing;
     }
     const context = safeContext(threadId);
+    const buffer = (deliver: (flush: BufferFlush) => void): DeltaBufferSet =>
+      new DeltaBufferSet({
+        now: () => clock.now().getTime(),
+        onTimerFlush: (flush) => {
+          deliver(flush);
+          void commit(threadId, state);
+        }
+      });
     const state: ThreadState = {
       session: context?.session ?? { status: "idle", activeTurnId: null },
       ...(context?.adapter !== undefined ? { adapter: context.adapter } : {}),
-      messages: undefined as unknown as DeltaBufferSet,
-      toolOutput: undefined as unknown as DeltaBufferSet,
+      messages: buffer((flush) => emitMessageDelta(threadId, state, flush)),
+      toolOutput: buffer((flush) => emitToolOutput(threadId, state, flush)),
       segments: new Map(),
       turnMessageIds: new Map(),
       turnDeliveredMessageIds: new Map(),
@@ -341,7 +326,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       assistantPhaseByItemId: new Map(),
       messageKind: new Map(),
       plans: new Map(),
-      planPacer: undefined as unknown as DeltaBufferSet,
+      planPacer: buffer((flush) => emitBufferedPlan(threadId, state, flush.key, null)),
       taskTitles: new Map(),
       outputMeta: new Map(),
       outbox: [],
@@ -349,28 +334,6 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       coalesceTimer: null,
       chain: Promise.resolve()
     };
-    const now = () => clock.now().getTime();
-    state.messages = new DeltaBufferSet({
-      now,
-      onTimerFlush: (flush) => {
-        emitMessageDelta(threadId, state, flush);
-        void commit(threadId, state);
-      }
-    });
-    state.toolOutput = new DeltaBufferSet({
-      now,
-      onTimerFlush: (flush) => {
-        emitToolOutput(threadId, state, flush);
-        void commit(threadId, state);
-      }
-    });
-    state.planPacer = new DeltaBufferSet({
-      now,
-      onTimerFlush: (flush) => {
-        emitBufferedPlan(threadId, state, flush.key, null);
-        void commit(threadId, state);
-      }
-    });
     threads.set(threadId, state);
     return state;
   }
@@ -439,17 +402,6 @@ export function createIngestion(options: IngestionOptions): Ingestion {
   }
 
   /**
-   * True for an event projected from the provider's OWN transcript
-   * (`AgentAdapter.projectHistory`) rather than decoded from a live
-   * frame. It describes something that already happened, so it must not move
-   * the session, feed the liveness registry, mint a checkpoint or raise
-   * attention — only rebuild the timeline.
-   */
-  function isHistorical(event: RuntimeEvent): boolean {
-    return event.raw?.source === HISTORICAL_RAW_SOURCE;
-  }
-
-  /**
    * The text of a replayed message item. `data.text` wins over `detail`
    * because an adapter may elide `detail` for the row label while keeping the
    * whole message in `data` — Claude does exactly that
@@ -477,17 +429,11 @@ export function createIngestion(options: IngestionOptions): Ingestion {
    * drift apart.
    *
    * The phase is Codex's `agentMessage` phase
-   * (`apps/daemon/test/fixtures/codex/README.md` observation 18:
-   * `"final_answer"` vs `"commentary"` — the running "I'll do X next"
-   * narration), read from `data.phase` on every path. Codex's live normaliser
-   * sends it there and mirrors it into `detail` (`adapters/codex/items.ts`);
-   * its history projection sends it only there, because a replayed row's
-   * `detail` IS the text (`adapters/codex/history.ts`). Every other producer
-   * puts text in `detail` too — OpenCode's live completion, every history row
-   * — so `detail` is the marker only when it names the phase `data.phase`
-   * carries. Guessing the phase from `detail` filed a resumed thread's
-   * commentary as its answer, and swallowed a reply whose whole text was
-   * "commentary" as a marker.
+   * (`apps/daemon/test/fixtures/codex/README.md` observation 18), read from
+   * `data.phase` on every path. Codex's live normaliser mirrors it into
+   * `detail`; its history projection does not, because a replayed row's `detail`
+   * IS the text, as every other producer's is. So `detail` is the marker only
+   * when it names the phase `data.phase` carries.
    */
   function assistantPhase(payload: { detail?: string; data?: unknown }): {
     phase: "answer" | "commentary" | null;
@@ -560,14 +506,11 @@ export function createIngestion(options: IngestionOptions): Ingestion {
   function messageKindFields(
     state: ThreadState,
     messageId: string,
-    role: ThreadMessageRole
+    role: MessageStreamRole
   ): { reasoningKind?: "text" | "summary"; messageKind?: "answer" | "commentary" } {
     if (role === "reasoning") {
       const reasoningKind = reasoningKindOfMessageId(messageId);
       return reasoningKind !== undefined ? { reasoningKind } : {};
-    }
-    if (role !== "assistant") {
-      return {};
     }
     return { messageKind: state.messageKind.get(messageId) ?? "answer" };
   }
@@ -952,14 +895,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     for (const key of segmentKeys) {
       state.segments.delete(key);
     }
-    finalizePlansForTurn(threadId, state, turnId, input);
-    // Nothing keyed on this turn can still be written to, so the dedupe and
-    // phase bookkeeping for it goes with it.
-    for (const [messageId, messageTurnId] of [...state.messageTurn]) {
-      if (messageTurnId === turnId) {
-        forgetMessage(state, turnId, messageId);
-      }
-    }
+    finalizePlan(threadId, state, `plan:${threadId}:turn:${turnId}`, turnId, input.cause);
     state.turnDeliveredMessageIds.delete(turnId);
   }
 
@@ -1068,20 +1004,6 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     );
   }
 
-  function finalizePlansForTurn(
-    threadId: string,
-    state: ThreadState,
-    turnId: string,
-    input: { cause: RuntimeEvent | null }
-  ): void {
-    const prefix = `plan:${threadId}:turn:${turnId}`;
-    for (const planId of [...state.plans.keys()]) {
-      if (planId === prefix) {
-        finalizePlan(threadId, state, planId, turnId, input.cause);
-      }
-    }
-  }
-
   // -------------------------------------------------------------------------
   // The public surface
   // -------------------------------------------------------------------------
@@ -1089,19 +1011,18 @@ export function createIngestion(options: IngestionOptions): Ingestion {
   async function ingest(incoming: RuntimeEvent): Promise<void> {
     // First, before a warning could quote it: a secret never goes further.
     const event = options.secrets ? options.secrets.redactEvent(incoming) : incoming;
-    let state: ThreadState | null = null;
+    if (
+      event === null ||
+      typeof event !== "object" ||
+      typeof event.type !== "string" ||
+      typeof event.threadId !== "string" ||
+      event.threadId.length === 0
+    ) {
+      logger?.warn("agent-chat/ingestion: unusable runtime event", event);
+      return;
+    }
+    const state = stateFor(event.threadId);
     try {
-      if (
-        event === null ||
-        typeof event !== "object" ||
-        typeof event.type !== "string" ||
-        typeof event.threadId !== "string" ||
-        event.threadId.length === 0
-      ) {
-        logger?.warn("agent-chat/ingestion: unusable runtime event", event);
-        return;
-      }
-      state = stateFor(event.threadId);
       translate(event.threadId, state, event);
     } catch (error) {
       // A malformed provider event is surfaced, never dropped by a
@@ -1109,36 +1030,23 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       const message =
         error instanceof Error ? error.message : `ingestion failed: ${String(error)}`;
       logger?.warn("agent-chat/ingestion: translate failed", error);
-      const threadId =
-        typeof (event as RuntimeEvent | undefined)?.threadId === "string"
-          ? (event as RuntimeEvent).threadId
-          : null;
-      if (threadId !== null) {
-        const warned = state ?? stateFor(threadId);
-        const occurredAt =
-          typeof (event as RuntimeEvent).createdAt === "string"
-            ? (event as RuntimeEvent).createdAt
-            : clock.nowIso();
-        emitActivity(warned, threadId, null, {
-          kind: "activity",
-          id: ids.eventId(),
-          tone: "info",
-          activityKind: "runtime.warning",
-          summary: truncateDetail(`Ingestion could not decode a provider event: ${message}`, 120),
-          payload: {
-            message: truncateDetail(message),
-            detail: { eventType: (event as RuntimeEvent).type ?? null }
-          },
-          turnId: null,
-          createdAt: occurredAt,
-          updatedAt: occurredAt
-        });
-        state = warned;
-      }
+      const occurredAt = typeof event.createdAt === "string" ? event.createdAt : clock.nowIso();
+      emitActivity(state, event.threadId, null, {
+        kind: "activity",
+        id: ids.eventId(),
+        tone: "info",
+        activityKind: "runtime.warning",
+        summary: truncateDetail(`Ingestion could not decode a provider event: ${message}`, 120),
+        payload: {
+          message: truncateDetail(message),
+          detail: { eventType: event.type }
+        },
+        turnId: null,
+        createdAt: occurredAt,
+        updatedAt: occurredAt
+      });
     }
-    if (state !== null) {
-      await commit(event.threadId, state);
-    }
+    await commit(event.threadId, state);
   }
 
   function translate(threadId: string, state: ThreadState, event: RuntimeEvent): void {
@@ -1148,7 +1056,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
 
     // History is replayed through the same translator, but it is NOT live: it
     // rebuilds the timeline and touches nothing else.
-    if (isHistorical(event)) {
+    if (isHistoricalRuntimeEvent(event)) {
       translateHistorical(threadId, state, event, now, eventTurnId);
       return;
     }
@@ -1415,10 +1323,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     const taskTitle =
       event.type === "task.completed" ? state.taskTitles.get(event.payload.taskId) : undefined;
     if (event.type === "task.completed") {
-      // the remembered description exists to title exactly this event,
-      // so its life ends here. Without the delete a long session accumulates
-      // one entry per subagent task for as long as the thread is open — the
-      // map was only ever cleared when the whole thread was forgotten.
+      // The description exists to title exactly this event, so its life ends here.
       state.taskTitles.delete(event.payload.taskId);
     }
     const activities = runtimeEventToActivities(event, {
@@ -1593,17 +1498,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
    * row keeps its full payload on disk and is slimmed on the way to the wire.
    */
   function maybeSlim(activity: ThreadActivityItem): ThreadActivityItem {
-    if (activity.activityKind !== "tool.updated") {
-      return activity;
-    }
-    try {
-      const slimmed = slimActivityPayload(activity.payload);
-      return slimmed === activity.payload ? activity : { ...activity, payload: slimmed };
-    } catch (error) {
-      // the store owns `slimActivityPayload`. A failure there must not cost the row.
-      logger?.warn("agent-chat/ingestion: slimActivityPayload failed", error);
-      return activity;
-    }
+    return activity.activityKind === "tool.updated" ? slimActivity(activity) : activity;
   }
 
   function handleContentDelta(
@@ -1928,9 +1823,7 @@ export function createIngestion(options: IngestionOptions): Ingestion {
     try {
       resolved = options.placeholderCheckpoint({
         threadId,
-        turnId,
-        eventId: event.eventId,
-        createdAt: now
+        turnId
       });
     } catch (error) {
       logger?.warn("agent-chat/ingestion: placeholderCheckpoint failed", error);
@@ -1945,13 +1838,9 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       ref: `provider-diff:${event.eventId}`,
       status: "missing",
       files: [],
-      // The turn's REAL anchor, or null — never a synthesised one. The
-      // `itemId` on a `turn.diff.updated` frame names the diff item, not an
-      // assistant message, so `assistant:<diffItemId>` would name a message
-      // that never exists; the fold's `payload.assistantMessageId ??
-      // turn.assistantMessageId` would make that phantom permanent, because
-      // `stampAssistantMessage` only ever fills a null. Emitting null lets the
-      // fold keep what it stamped from the real assistant message.
+      // The turn's real anchor or null, never one built from `itemId`: that
+      // names the diff item, and the fold would keep the phantom for good. Null
+      // lets the fold keep the anchor it stamped.
       assistantMessageId: activeSegmentId(state, turnId, "assistant"),
       completedAt: now
     });
