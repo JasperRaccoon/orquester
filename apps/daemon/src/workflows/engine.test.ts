@@ -5,18 +5,10 @@ import type { RunWorkflowResponse, WorkflowRunSummary } from "@orquester/api";
 
 
 import { controlledExecutor, edge, flush, node, workflow } from "./testing/fakes.ts";
-import { createHarness, scripted } from "./testing/harness.ts";
+import { createHarness, runToEnd, scripted } from "./testing/harness.ts";
 import { WorkflowEngineError } from "./run-context.ts";
 
 const T = (id = "T") => node(id, "trigger.manual");
-
-async function runToEnd(h: ReturnType<typeof createHarness>, workflowId: string, request: Parameters<typeof h.engine.run>[1] = {}) {
-  const response = await h.engine.run(workflowId, request);
-  assert.ok(response.runId, "the run started");
-  const result = await h.engine.waitForRun(response.runId);
-  const run = (await h.engine.getRun(response.runId))!;
-  return { runId: response.runId, result, run };
-}
 
 describe("engine: the graph walk", () => {
 

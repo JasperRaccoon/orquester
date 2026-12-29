@@ -867,6 +867,7 @@
  {
   "name": "orq-root-1",
   "files": [
+   "apps/daemon/src/abortable.ts",
    "apps/daemon/src/agent-hooks.ts",
    "apps/daemon/src/daemon-config.ts",
    "apps/daemon/src/keyed-queue.ts",
@@ -877,6 +878,7 @@
    "apps/daemon/src/usage-pricing.ts"
   ],
   "tests": [
+   "apps/daemon/src/abortable.test.ts",
    "apps/daemon/src/agent-hooks.test.ts",
    "apps/daemon/src/daemon-config.test.ts",
    "apps/daemon/src/subagent-cache-ttl.test.ts",
@@ -3537,6 +3539,7 @@
    "apps/daemon/src/agent-host/index/history.bench.ts",
    "apps/daemon/src/agent-host/index/queries.bench.ts",
    "apps/daemon/src/devices/android/integration.it.ts",
+   "apps/daemon/src/devices/android/it-support.ts",
    "apps/daemon/src/devices/hosts/box/android-integration.it.ts",
    "apps/daemon/src/devices/hosts/box/simslim.it.ts",
    "apps/daemon/src/devices/hosts/box/stream-integration.it.ts",
@@ -3551,6 +3554,7 @@
    "apps/daemon/src/evals/tool-use/runtime.test.ts",
    "apps/daemon/src/evals/tool-use/shell-sim.ts",
    "apps/daemon/src/evals/tool-use/stub.ts",
+   "apps/daemon/src/fs-testing.ts",
    "apps/daemon/src/git.bench.ts",
    "apps/daemon/src/knowledge/routes-data.testing.ts",
    "apps/daemon/src/knowledge/search/search.bench.ts",
@@ -3558,6 +3562,7 @@
    "apps/daemon/src/server-testing.ts",
    "apps/daemon/src/usage-sources.bench.ts",
    "apps/daemon/src/usage-tokens.bench.ts",
+   "apps/daemon/src/workflows/testing/rejects.ts",
    "apps/daemon/src/workflows/testing/scratch.ts",
    "apps/daemon/src/ws-data.ts",
    "apps/daemon/src/ws-testing.ts",

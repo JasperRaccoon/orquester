@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { WorkflowError } from "./errors.ts";
 import { WorkflowSecretsService } from "./secrets.ts";
+import { rejects } from "./testing/rejects.ts";
 import { scratch } from "./testing/scratch.ts";
 
 function makeSecrets(file: string) {
@@ -11,10 +11,6 @@ function makeSecrets(file: string) {
   const logger = { warn: (...a: unknown[]) => void lines.push(a.join(" ")), error: (...a: unknown[]) => void lines.push(a.join(" ")) };
   const secrets = new WorkflowSecretsService({ file, logger });
   return { secrets, lines };
-}
-
-async function rejectsWith(promise: Promise<unknown>, status: number, code: string): Promise<void> {
-  await assert.rejects(promise, (error: unknown) => error instanceof WorkflowError && error.status === status && error.code === code);
 }
 
 test("values are stored 0600 (also after an existing file was looser) and never listed", async () => {
@@ -75,10 +71,10 @@ test("names and values are validated: 400 SECRET_INVALID", async () => {
   const { secrets } = makeSecrets(join(dir, "workflow-secrets.json"));
   await secrets.load();
   for (const name of ["lower", "1ABC", "A-B", "", `A${"B".repeat(64)}`]) {
-    await rejectsWith(secrets.set(name, "value"), 400, "SECRET_INVALID");
+    await rejects(secrets.set(name, "value"), 400, "SECRET_INVALID");
   }
-  await rejectsWith(secrets.set("BIG", "x".repeat(64 * 1024 + 1)), 400, "SECRET_INVALID");
-  await rejectsWith(secrets.set("NOT_TEXT", 42 as never), 400, "SECRET_INVALID");
+  await rejects(secrets.set("BIG", "x".repeat(64 * 1024 + 1)), 400, "SECRET_INVALID");
+  await rejects(secrets.set("NOT_TEXT", 42 as never), 400, "SECRET_INVALID");
   await secrets.set("EXACT", "x".repeat(64 * 1024));
   assert.deepEqual(secrets.names(), ["EXACT"]);
 });
@@ -104,7 +100,7 @@ test("an unreadable path makes the store read-only (503) and preserves existing 
   await writeFile(sentinel, "original");
   const { secrets } = makeSecrets(file);
   await secrets.load();
-  await rejectsWith(secrets.set("A_B", "value"), 503, "WORKFLOWS_UNAVAILABLE");
+  await rejects(secrets.set("A_B", "value"), 503, "WORKFLOWS_UNAVAILABLE");
   await secrets.deleteForWorkflow("wf-1");
   assert.equal(await readFile(sentinel, "utf8"), "original");
 });

@@ -12,7 +12,7 @@ import {
   node,
   workflow
 } from "./testing/fakes.ts";
-import { createHarness, restartable, scripted, type Harness } from "./testing/harness.ts";
+import { createHarness, restartable, runToEnd, scripted, type Harness } from "./testing/harness.ts";
 import { loopTemplate, previousSessionId } from "./agent/loop-turn.ts";
 import { createGateExecutor } from "./nodes/gate.ts";
 
@@ -39,14 +39,6 @@ async function limitGate(h: Harness, runId: string): Promise<WorkflowGateState> 
   const waiting = Object.values(run?.gates ?? {}).filter((gate) => gate.source === "loop_limit" && isGateWaiting(gate));
   assert.equal(waiting.length, 1, `one waiting loop-limit gate: ${JSON.stringify(run?.gates)}`);
   return waiting[0]!;
-}
-
-async function runToEnd(h: Harness, workflowId: string, request: Parameters<Harness["engine"]["run"]>[1] = {}) {
-  const response = await h.engine.run(workflowId, request);
-  assert.ok(response.runId, "the run started");
-  const result = await h.engine.waitForRun(response.runId);
-  const run = (await h.engine.getRun(response.runId))!;
-  return { runId: response.runId, result, run };
 }
 
 /** A reviewer whose n-th pass (1-based) answers `outcomes[n - 1]` (the last one after that), with a summary. */

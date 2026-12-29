@@ -3,10 +3,10 @@ import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { CreateWorkflowRequest, Workflow, WorkflowSummary } from "@orquester/api";
-import { WorkflowError } from "./errors.ts";
 import { publishWorkflowEvents, WorkflowService } from "./service.ts";
 import { buildWorkflowSummary } from "./summary.ts";
 import { createWorkflowRequest } from "./testing/fakes.ts";
+import { rejects } from "./testing/rejects.ts";
 import { scratch } from "./testing/scratch.ts";
 
 function quietLogger() {
@@ -32,18 +32,6 @@ function requestWithErrors(overrides: Partial<CreateWorkflowRequest> = {}): Crea
     edges: [{ source: "t", target: "s" }],
     ...overrides
   });
-}
-
-async function rejects(promise: Promise<unknown>, status: number, code: string): Promise<WorkflowError> {
-  try {
-    await promise;
-  } catch (error) {
-    assert.ok(error instanceof WorkflowError, `expected a WorkflowError, got ${String(error)}`);
-    assert.equal(error.status, status, error.message);
-    assert.equal(error.code, code, error.message);
-    return error;
-  }
-  assert.fail(`expected ${code}`);
 }
 
 test("create → read back; persisted atomically at 0600; a reload lists it", async () => {

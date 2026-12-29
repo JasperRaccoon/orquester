@@ -1,5 +1,7 @@
 // Automated workflows — an engine wired to in-memory fakes, for tests.
 
+import assert from "node:assert/strict";
+
 import type { UsageResponse, Workflow, WorkflowsEventType } from "@orquester/api";
 
 import type { DaemonApi } from "../../mcp/daemon-api.ts";
@@ -123,6 +125,15 @@ export function createHarness(options: HarnessOptions = {}): Harness {
     notified,
     eventsOf: (type) => events.filter((event) => event.type === type).map((event) => event.payload as Record<string, unknown>)
   };
+}
+
+/** Starts a run and waits for its end. */
+export async function runToEnd(h: Harness, workflowId: string, request: Parameters<Harness["engine"]["run"]>[1] = {}) {
+  const response = await h.engine.run(workflowId, request);
+  assert.ok(response.runId, "the run started");
+  const result = await h.engine.waitForRun(response.runId);
+  const run = (await h.engine.getRun(response.runId))!;
+  return { runId: response.runId, result, run };
 }
 
 /** Engines over the same "disk": stop one, boot the next (a restart). What a test replaces in `shared`, the next boot takes. */

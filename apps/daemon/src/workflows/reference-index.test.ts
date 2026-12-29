@@ -18,12 +18,12 @@ import {
   type WorkflowPatchOp,
   type WorkflowReferencesResponse
 } from "@orquester/api";
-import { WorkflowError } from "./errors.ts";
 import { WorkflowReferenceIndex } from "./reference-index.ts";
 import { FileRunStore } from "./run-store.ts";
 import { registerWorkflowRoutes } from "./routes.ts";
 import { WorkflowSecretsService } from "./secrets.ts";
 import { WorkflowService } from "./service.ts";
+import { rejects } from "./testing/rejects.ts";
 
 const roots: string[] = [];
 const flushers: { flush(): Promise<void> }[] = [];
@@ -143,18 +143,6 @@ async function service(file: string): Promise<WorkflowService> {
   flushers.push(store);
   await store.load();
   return store;
-}
-
-async function rejects(promise: Promise<unknown>, status: number, code: string): Promise<WorkflowError> {
-  try {
-    await promise;
-  } catch (error) {
-    assert.ok(error instanceof WorkflowError, String(error));
-    assert.equal(error.status, status, error.message);
-    assert.equal(error.code, code, error.message);
-    return error;
-  }
-  assert.fail(`expected ${code}`);
 }
 
 test("the store keeps the index through create, patch, replace, duplicate and delete; a reload rebuilds the same answers from disk", async () => {
