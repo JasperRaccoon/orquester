@@ -8,7 +8,6 @@ rt.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 async-trait.workspace = true
-bytes.workspace = true
 fastify.workspace = true
 indexmap.workspace = true
 orq-agent-chat-2.workspace = true

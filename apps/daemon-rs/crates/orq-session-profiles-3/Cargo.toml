@@ -21,7 +21,6 @@ orq-agent-profile-adapters-1.workspace = true
 orq-agent-profile-adapters-3.workspace = true
 orq-agent-profile-adapters-4.workspace = true
 orq-agent-profile-infra-1.workspace = true
-orq-agent-profile-infra-2.workspace = true
 orq-api-5.workspace = true
 orq-api-agent-chat-13.workspace = true
 orq-config-3.workspace = true

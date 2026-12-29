@@ -8,7 +8,6 @@ license = "MIT"
 node-tz.workspace = true
 rt-core.workspace = true
 rt-js.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 indexmap.workspace = true
 regress.workspace = true

@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 orq-mcp-catalog-1.workspace = true
 orq-mcp-tools-1.workspace = true

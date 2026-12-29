@@ -13,7 +13,6 @@ orq-api-2.workspace = true
 orq-api-3.workspace = true
 orq-api-4.workspace = true
 orq-api-agent-chat-13.workspace = true
-orq-api-workflows-2.workspace = true
 orq-api-workflows-5.workspace = true
 
 [dev-dependencies]

@@ -11,10 +11,6 @@ rt-fs.workspace = true
 rt-process.workspace = true
 rt-http.workspace = true
 rt-zlib.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-futures.workspace = true
-async-trait.workspace = true
 
 [dev-dependencies]
 

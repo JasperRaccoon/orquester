@@ -200,7 +200,6 @@ version = "0.0.0"
 dependencies = [
  "indexmap",
  "rt",
- "serde",
  "serde_json",
  "tokio",
  "ws",
@@ -1244,7 +1243,6 @@ dependencies = [
  "async-trait",
  "flate2",
  "indexmap",
- "libc",
  "libloading",
  "regress",
  "rt-core",
@@ -1393,7 +1391,6 @@ dependencies = [
  "orq-boxes-remote-1",
  "orq-config-3",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -1532,7 +1529,6 @@ dependencies = [
  "orq-boxes-1",
  "orq-session-profiles-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -1661,7 +1657,6 @@ dependencies = [
  "orq-agent-host-support-2",
  "orq-agent-profile-infra-2",
  "orq-api-1",
- "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-boxes-1",
  "orq-root-1",
@@ -1729,7 +1724,6 @@ dependencies = [
  "orq-boxes-1",
  "orq-github-links-1",
  "orq-root-1",
- "orq-root-3",
  "orq-session-profiles-1",
  "orq-session-profiles-3",
  "rt",
@@ -1784,7 +1778,6 @@ dependencies = [
  "orq-session-profiles-1",
  "orq-session-profiles-3",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -1802,7 +1795,6 @@ dependencies = [
  "orq-api-agent-chat-13",
  "orq-session-profiles-3",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -1822,7 +1814,6 @@ dependencies = [
  "orq-adapter-opencode-2",
  "orq-adapter-opencode-5",
  "orq-adapters-1",
- "orq-agent-host-1",
  "orq-agent-host-boxes-1",
  "orq-agent-host-ingestion-2",
  "orq-agent-host-orchestration-1",
@@ -1832,7 +1823,6 @@ dependencies = [
  "orq-html-preview-1",
  "orq-mcp-3",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -1849,7 +1839,6 @@ dependencies = [
  "orq-contracts-1",
  "orq-root-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -1924,7 +1913,6 @@ dependencies = [
  "orq-root-3",
  "orq-root-5",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -2013,7 +2001,6 @@ dependencies = [
  "orq-adapter-claude-2",
  "orq-adapter-claude-3",
  "orq-adapter-claude-4",
- "orq-adapter-claude-5",
  "orq-adapter-claude-6",
  "orq-adapter-codex-3",
  "orq-adapter-codex-4",
@@ -2171,7 +2158,6 @@ dependencies = [
  "orq-agent-host-orchestration-2",
  "orq-api-agent-chat-13",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -2205,7 +2191,6 @@ dependencies = [
  "orq-agent-host-support-2",
  "orq-api-agent-chat-13",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -2234,7 +2219,6 @@ dependencies = [
 name = "orq-agent-host-orchestration-4"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "indexmap",
  "orq-adapters-1",
  "orq-agent-host-1",
@@ -2253,7 +2237,6 @@ dependencies = [
  "orq-api-agent-chat-13",
  "orq-config-3",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -2290,7 +2273,6 @@ dependencies = [
  "orq-agent-host-support-1",
  "orq-api-agent-chat-13",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -2307,7 +2289,6 @@ dependencies = [
  "orq-mcp-catalog-2",
  "orq-session-tools-1",
  "rt",
- "serde",
  "serde_json",
  "zod",
 ]
@@ -2380,7 +2361,6 @@ dependencies = [
  "orq-agent-profile-infra-1",
  "orq-boxes-remote-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -2396,9 +2376,7 @@ dependencies = [
  "orq-api-5",
  "orq-root-5",
  "rt",
- "serde",
  "serde_json",
- "yaml-js",
 ]
 
 [[package]]
@@ -2437,7 +2415,6 @@ dependencies = [
  "orq-api-5",
  "orq-config-3",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -2493,7 +2470,6 @@ dependencies = [
  "orq-api-5",
  "orq-config-3",
  "rt",
- "serde",
  "serde_json",
  "toml-patch",
 ]
@@ -2507,8 +2483,6 @@ dependencies = [
  "orq-agent-profile-infra-2",
  "orq-api-5",
  "rt",
- "serde",
- "serde_json",
  "zip-js",
 ]
 
@@ -2522,7 +2496,6 @@ dependencies = [
  "orq-config-3",
  "rt",
  "serde",
- "serde_json",
  "yaml-js",
 ]
 
@@ -2583,7 +2556,6 @@ name = "orq-api-4"
 version = "0.0.0"
 dependencies = [
  "indexmap",
- "orq-api-3",
  "orq-api-agent-chat-1",
  "orq-api-agent-chat-10",
  "orq-api-agent-chat-2",
@@ -2608,7 +2580,6 @@ dependencies = [
  "orq-api-3",
  "orq-api-4",
  "orq-api-agent-chat-13",
- "orq-api-workflows-2",
  "orq-api-workflows-5",
  "rt",
  "serde",
@@ -2664,12 +2635,10 @@ version = "0.0.0"
 dependencies = [
  "orq-api-agent-chat-11",
  "orq-api-agent-chat-2",
- "orq-api-agent-chat-3",
  "orq-api-agent-chat-4",
  "orq-api-agent-chat-5",
  "orq-api-agent-chat-9",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -2766,7 +2735,6 @@ dependencies = [
  "orq-api-agent-chat-2",
  "orq-api-agent-chat-4",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -2880,7 +2848,6 @@ dependencies = [
  "futures",
  "indexmap",
  "mcp-sdk",
- "orq-adapters-2",
  "orq-agent-chat-2",
  "orq-agent-host-session-tools-1",
  "orq-agent-host-session-tools-2",
@@ -3017,7 +2984,6 @@ dependencies = [
  "orq-boxes-client-1",
  "orq-boxes-temporary-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -3059,7 +3025,6 @@ dependencies = [
  "orq-secret-files-1",
  "orq-secret-files-2",
  "rt",
- "serde",
  "serde_json",
  "ws",
 ]
@@ -3184,7 +3149,6 @@ dependencies = [
  "orq-root-1",
  "orq-root-3",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -3193,10 +3157,8 @@ name = "orq-boxes-temporary-1"
 version = "0.0.0"
 dependencies = [
  "async-trait",
- "futures",
  "indexmap",
  "orq-api-5",
- "orq-api-agent-chat-13",
  "orq-boxes-1",
  "orq-boxes-client-1",
  "orq-boxes-remote-1",
@@ -3204,7 +3166,6 @@ dependencies = [
  "orq-contracts-1",
  "orq-root-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -3267,9 +3228,6 @@ dependencies = [
  "async-trait",
  "indexmap",
  "orq-api-5",
- "orq-api-agent-chat-13",
- "orq-boxes-1",
- "orq-config-3",
  "rt",
  "serde",
  "serde_json",
@@ -3382,7 +3340,6 @@ dependencies = [
  "indexmap",
  "orq-api-5",
  "orq-boxes-1",
- "orq-boxes-lends-1",
  "orq-boxes-service-2",
  "orq-boxes-temporary-1",
  "orq-config-3",
@@ -3423,7 +3380,6 @@ name = "orq-devices-hosts-2"
 version = "0.0.0"
 dependencies = [
  "async-trait",
- "bytes",
  "fastify",
  "indexmap",
  "orq-agent-chat-2",
@@ -3464,7 +3420,6 @@ dependencies = [
  "orq-devices-hosts-2",
  "orq-root-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -3488,7 +3443,6 @@ dependencies = [
  "orq-boxes-sync-1",
  "orq-boxes-temporary-1",
  "orq-config-3",
- "orq-contracts-1",
  "orq-devices-1",
  "orq-devices-2",
  "orq-devices-3",
@@ -3519,7 +3473,6 @@ dependencies = [
  "orq-api-5",
  "orq-providers-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -3538,7 +3491,6 @@ dependencies = [
  "orq-agent-chat-1",
  "orq-agent-host-boxes-1",
  "orq-agent-host-checkpoints-1",
- "orq-agent-host-orchestration-1",
  "orq-agent-host-orchestration-2",
  "orq-agent-host-session-tools-2",
  "orq-agent-host-support-1",
@@ -3551,7 +3503,6 @@ dependencies = [
  "orq-config-3",
  "orq-contracts-1",
  "orq-knowledge-linking-1",
- "orq-mcp-5",
  "orq-providers-1",
  "orq-root-2",
  "orq-root-3",
@@ -3630,7 +3581,6 @@ dependencies = [
  "async-trait",
  "indexmap",
  "mcp-sdk",
- "orq-api-4",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-chat-client-1",
@@ -3644,7 +3594,6 @@ dependencies = [
  "orq-mcp-3",
  "orq-mcp-7",
  "orq-mcp-catalog-1",
- "orq-mcp-catalog-2",
  "orq-mcp-tools-6",
  "orq-root-3",
  "orq-session-profiles-1",
@@ -3684,7 +3633,6 @@ dependencies = [
  "orq-knowledge-search-1",
  "orq-knowledge-transfer-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -3819,7 +3767,6 @@ dependencies = [
 name = "orq-mcp-4"
 version = "0.0.0"
 dependencies = [
- "futures",
  "indexmap",
  "orq-agent-chat-2",
  "orq-api-5",
@@ -3993,7 +3940,6 @@ dependencies = [
  "orq-mcp-tools-5",
  "orq-mcp-tools-6",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -4005,7 +3951,6 @@ dependencies = [
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-api-workflows-2",
- "orq-config-3",
  "orq-contracts-1",
  "orq-mcp-1",
  "orq-mcp-2",
@@ -4021,7 +3966,6 @@ dependencies = [
 name = "orq-mcp-tools-1"
 version = "0.0.0"
 dependencies = [
- "futures",
  "indexmap",
  "orq-agent-profile-infra-1",
  "orq-api-5",
@@ -4042,7 +3986,6 @@ dependencies = [
 name = "orq-mcp-tools-2"
 version = "0.0.0"
 dependencies = [
- "futures",
  "indexmap",
  "mcp-sdk",
  "orq-api-5",
@@ -4066,7 +4009,6 @@ dependencies = [
 name = "orq-mcp-tools-3"
 version = "0.0.0"
 dependencies = [
- "futures",
  "indexmap",
  "orq-agent-chat-2",
  "orq-api-5",
@@ -4096,7 +4038,6 @@ dependencies = [
  "orq-api-agent-chat-13",
  "orq-config-3",
  "orq-contracts-1",
- "orq-devices-1",
  "orq-mcp-1",
  "orq-mcp-2",
  "orq-mcp-3",
@@ -4189,7 +4130,6 @@ dependencies = [
  "orq-root-3",
  "orq-root-5",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -4234,7 +4174,6 @@ dependencies = [
  "futures",
  "indexmap",
  "orq-api-5",
- "orq-api-agent-chat-13",
  "orq-config-3",
  "orq-root-1",
  "orq-workflows-1",
@@ -4415,8 +4354,6 @@ dependencies = [
  "orq-root-3",
  "orq-root-7",
  "rt",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -4429,7 +4366,6 @@ dependencies = [
  "orq-config-3",
  "orq-root-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -4468,7 +4404,6 @@ dependencies = [
  "orq-root-1",
  "orq-root-3",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -4507,7 +4442,6 @@ dependencies = [
  "orq-root-5",
  "orq-session-profiles-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -4527,7 +4461,6 @@ dependencies = [
  "orq-agent-profile-adapters-3",
  "orq-agent-profile-adapters-4",
  "orq-agent-profile-infra-1",
- "orq-agent-profile-infra-2",
  "orq-api-5",
  "orq-api-agent-chat-13",
  "orq-config-3",
@@ -4558,7 +4491,6 @@ name = "orq-storage-1"
 version = "0.0.0"
 dependencies = [
  "async-trait",
- "bytes",
  "fastify",
  "futures",
  "indexmap",
@@ -4634,7 +4566,6 @@ dependencies = [
  "orq-workflows-gates-1",
  "orq-workflows-nodes-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -4737,7 +4668,6 @@ dependencies = [
  "orq-workflows-agent-1",
  "orq-workflows-agent-2",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -4755,7 +4685,6 @@ dependencies = [
  "orq-workflows-2",
  "orq-workflows-gates-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -4800,7 +4729,6 @@ dependencies = [
  "orq-workflows-2",
  "orq-workflows-testing-1",
  "rt",
- "serde",
  "serde_json",
 ]
 
@@ -5129,8 +5057,6 @@ dependencies = [
 name = "rt"
 version = "0.0.0"
 dependencies = [
- "async-trait",
- "futures",
  "rt-core",
  "rt-fs",
  "rt-http",
@@ -5138,15 +5064,12 @@ dependencies = [
  "rt-macros",
  "rt-process",
  "rt-zlib",
- "serde",
- "serde_json",
 ]
 
 [[package]]
 name = "rt-core"
 version = "0.0.0"
 dependencies = [
- "async-trait",
  "futures",
  "indexmap",
  "libc",
@@ -5154,7 +5077,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "tokio-util",
 ]
 
 [[package]]
@@ -5234,7 +5156,6 @@ dependencies = [
 name = "rt-macros"
 version = "0.0.0"
 dependencies = [
- "proc-macro2",
  "quote",
  "syn 2.0.119",
 ]
@@ -5243,10 +5164,8 @@ dependencies = [
 name = "rt-process"
 version = "0.0.0"
 dependencies = [
- "bytes",
  "futures",
  "idna",
- "indexmap",
  "libc",
  "nix",
  "rt-core",
@@ -5710,7 +5629,6 @@ dependencies = [
  "rt-core",
  "rt-js",
  "ryu-js",
- "serde",
  "serde_json",
 ]
 

@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 rt.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 orq-api-agent-chat-11.workspace = true
 orq-api-agent-chat-4.workspace = true
@@ -14,7 +13,6 @@ orq-api-agent-chat-9.workspace = true
 
 [dev-dependencies]
 orq-api-agent-chat-2.workspace = true
-orq-api-agent-chat-3.workspace = true
 
 [lints]
 workspace = true

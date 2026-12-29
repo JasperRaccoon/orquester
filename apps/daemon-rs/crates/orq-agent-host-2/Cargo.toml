@@ -41,7 +41,6 @@ futures.workspace = true
 orq-adapter-claude-2.workspace = true
 orq-adapter-claude-3.workspace = true
 orq-adapter-claude-4.workspace = true
-orq-adapter-claude-5.workspace = true
 orq-adapter-claude-6.workspace = true
 orq-adapter-codex-3.workspace = true
 orq-adapter-codex-4.workspace = true

@@ -27,11 +27,9 @@ orq-workflows-agent-2.workspace = true
 
 [dev-dependencies]
 mcp-sdk.workspace = true
-orq-api-4.workspace = true
 orq-knowledge-search-2.workspace = true
 orq-mcp-3.workspace = true
 orq-mcp-catalog-1.workspace = true
-orq-mcp-catalog-2.workspace = true
 orq-mcp-tools-6.workspace = true
 orq-root-3.workspace = true
 

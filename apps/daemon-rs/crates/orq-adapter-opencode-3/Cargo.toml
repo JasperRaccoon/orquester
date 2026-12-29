@@ -27,7 +27,6 @@ async-trait.workspace = true
 tokio.workspace = true
 orq-agent-profile-infra-1.workspace = true
 orq-root-1.workspace = true
-orq-root-3.workspace = true
 orq-session-profiles-1.workspace = true
 orq-session-profiles-3.workspace = true
 
