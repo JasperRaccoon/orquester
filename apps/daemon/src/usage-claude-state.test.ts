@@ -30,12 +30,14 @@ async function claudeHome(t: test.TestContext): Promise<string> {
   return home;
 }
 
-function endpoint(t: test.TestContext, answers: Array<{ status: number; body?: unknown; retryAfter?: string }>) {
+function endpoint(t: test.TestContext, answers: Array<{ status: number; body?: unknown; retryAfter?: string; asked?: () => void; release?: Promise<void> }>) {
   const calls: number[] = [];
   let clock = () => NOW;
   const fetchImpl = (async () => {
     calls.push(clock());
     const answer = answers.shift() ?? { status: 500 };
+    answer.asked?.();
+    await answer.release;
     return {
       ok: answer.status >= 200 && answer.status < 300,
       status: answer.status,
@@ -178,6 +180,27 @@ test("another login in the same home starts without the previous one's reading a
   // Signed out: the last reading stays.
   await writeFile(join(home, ".claude.json"), "{}");
   assert.equal((await make(NOW + 8 * MIN)())?.weekly?.percent, 2);
+});
+
+test("an answer that arrives after another login signed in is not taken for that login's", async (t) => {
+  const home = await claudeHome(t);
+  const signIn = (accountUuid: string) => writeFile(join(home, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid } }));
+  let asked!: () => void;
+  let release!: () => void;
+  const asking = new Promise<void>((resolve) => (asked = resolve));
+  endpoint(t, [
+    { status: 200, body: usageBody(10, 90), asked, release: new Promise((resolve) => (release = resolve)) },
+    { status: 200, body: usageBody(1, 2) }
+  ]);
+  const source = createClaudeSource({ userhome: home, claudeHome: home, now: () => NOW });
+  await signIn("u-1");
+  const first = source();
+  await asking;
+  await signIn("u-2");
+  assert.equal((await source())?.weekly?.percent, 2);
+  release();
+  await first;
+  assert.equal((await source())?.weekly?.percent, 2);
 });
 
 test("a 429's Retry-After survives a restart and the last reading is served greyed meanwhile", async (t) => {

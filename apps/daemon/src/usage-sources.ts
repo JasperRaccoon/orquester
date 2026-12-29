@@ -209,6 +209,11 @@ export function createClaudeSource(opts: {
     if (expired || !oauth?.accessToken) return serve();
 
     record = { ...record, lastFetchAt: now };
+    const asked = record.account;
+    // An answer that arrives after the home changed to another login is not about that one.
+    const settle = (answer: Partial<ClaudeUsageRecord>): void => {
+      if (asked === undefined || asked === record.account) save({ ...record, ...answer });
+    };
     try {
       const res = await fetch(CLAUDE_USAGE_URL, {
         headers: {
@@ -222,24 +227,24 @@ export function createClaudeSource(opts: {
       if (res.status === 429) {
         // Floor at the endpoint's own window, persisted: a restart must not re-ask.
         const wait = Math.min(retryAfterMs(res, CLAUDE_USAGE_MIN_INTERVAL_MS), CLAUDE_MAX_RETRY_AFTER_MS);
-        save({ ...record, retryAt: now + wait, failed: true });
+        settle({ retryAt: now + wait, failed: true });
         opts.logger?.warn?.("usage: claude usage endpoint rate-limited (429); backing off");
         return serve();
       }
       if (!res.ok) {
-        save({ ...record, retryAt: now + 60_000, failed: true }); // brief backoff on 5xx/other
+        settle({ retryAt: now + 60_000, failed: true }); // brief backoff on 5xx/other
         return serve();
       }
       const agent = parseClaudeUsage(await res.json(), creds, now);
       if (agent.available) {
-        save({ ...record, lastGood: { ...agent, asOf: new Date(now).toISOString() }, retryAt: 0, failed: false });
+        settle({ lastGood: { ...agent, asOf: new Date(now).toISOString() }, retryAt: 0, failed: false });
         return serve();
       }
-      save(record);
+      settle({});
       return serve(); // 200 but unparseable → still signed in, no number yet
     } catch (err) {
       opts.logger?.warn?.(`usage: claude fetch failed: ${String(err)}`);
-      save({ ...record, retryAt: now + 60_000, failed: true });
+      settle({ retryAt: now + 60_000, failed: true });
       return serve();
     }
   };

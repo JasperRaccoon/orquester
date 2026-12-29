@@ -443,7 +443,7 @@ struct Usage {
 }
 #[async_trait(?Send)]
 impl UsageReadings for Usage {
-    async fn snapshot(&self, force: bool) -> UsageResponse {
+    async fn snapshot(self: Rc<Self>, force: bool) -> UsageResponse {
         self.calls.borrow_mut().push(force);
         let session = Some(UsageWindow { percent: 51.0, ..Default::default() });
         UsageResponse { agents: vec![AgentUsage { id: "claude".into(), available: true, session, ..Default::default() }] }

@@ -245,6 +245,7 @@ impl ClaudeUsageSource {
         let Some(access_token) = access_token.filter(|_| !expired) else { return serve() };
 
         self.record.borrow_mut().last_fetch_at = now;
+        let account = self.record.borrow().account.clone();
         let asked: Result<()> = async {
             let init = RequestInit {
                 headers: [
@@ -258,34 +259,40 @@ impl ClaudeUsageSource {
                 ..Default::default()
             };
             let res = rt::fetch(CLAUDE_USAGE_URL, init).await?;
-            let held = || self.record.borrow().clone();
             if res.status() == 429 {
                 // Floor at the endpoint's own window, persisted: a restart must not re-ask.
                 let wait = retry_after_ms(&res, CLAUDE_USAGE_MIN_INTERVAL_MS).min(CLAUDE_MAX_RETRY_AFTER_MS as f64);
-                self.save(ClaudeUsageRecord { retry_at: now as f64 + wait, failed: true, ..held() });
+                self.settle(&account, |held| ClaudeUsageRecord { retry_at: now as f64 + wait, failed: true, ..held });
                 self.warn("usage: claude usage endpoint rate-limited (429); backing off");
                 return Ok(());
             }
             if !res.ok() {
-                self.save(ClaudeUsageRecord { retry_at: (now + 60_000) as f64, failed: true, ..held() }); // brief backoff on 5xx/other
+                self.settle(&account, |held| ClaudeUsageRecord { retry_at: (now + 60_000) as f64, failed: true, ..held }); // brief backoff on 5xx/other
                 return Ok(());
             }
             let agent = parse_claude_usage(&res.json().await?, &creds, now);
             if agent.available {
                 let last_good = Some(AgentUsage { as_of: Some(date::iso(now)), ..agent });
-                self.save(ClaudeUsageRecord { last_good, retry_at: 0.0, failed: false, ..held() });
+                self.settle(&account, |held| ClaudeUsageRecord { last_good, retry_at: 0.0, failed: false, ..held });
                 return Ok(());
             }
-            self.save(held());
+            self.settle(&account, |held| held);
             Ok(()) // 200 but unparseable: still signed in, no number yet
         }
         .await;
         if let Err(err) = asked {
             self.warn(&format!("usage: claude fetch failed: {err}"));
-            let held = self.record.borrow().clone();
-            self.save(ClaudeUsageRecord { retry_at: (now + 60_000) as f64, failed: true, ..held });
+            self.settle(&account, |held| ClaudeUsageRecord { retry_at: (now + 60_000) as f64, failed: true, ..held });
         }
         serve()
+    }
+
+    /// Takes the endpoint's answer for `account`. One that arrives after the home changed to another login is not about that one.
+    fn settle(&self, account: &Option<String>, answer: impl FnOnce(ClaudeUsageRecord) -> ClaudeUsageRecord) {
+        let held = self.record.borrow().clone();
+        if account.is_none() || *account == held.account {
+            self.save(answer(held));
+        }
     }
 
     fn save(&self, next: ClaudeUsageRecord) {

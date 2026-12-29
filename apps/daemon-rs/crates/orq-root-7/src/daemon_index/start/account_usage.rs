@@ -17,7 +17,7 @@ use orq_root_5::usage::UsageService;
 use rt::fs::{self, WatchOptions};
 use rt::path::join;
 use rt::time::{Timer, now_ms, set_timeout};
-use rt::{Result, console, env, spawn};
+use rt::{Result, console, env};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -183,7 +183,7 @@ pub(super) fn watch_transcripts(userhome: &str, usage: &Rc<UsageService>, usage_
             }
             let (usage, usage_tokens) = (usage.clone(), usage_tokens.clone());
             let timer = set_timeout(5_000, move || {
-                spawn(async move { usage.recompute().await }).detach();
+                usage.recompute().detach();
                 usage_tokens.request_recompute();
             });
             *debounce.borrow_mut() = Some(timer.unref());

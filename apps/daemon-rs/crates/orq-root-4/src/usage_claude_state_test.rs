@@ -13,7 +13,7 @@ use rt::fetch::{FetchOverrideGuard, Response, ResponseInit, fetch_fn, override_f
 use rt::fs::{RmOptions, sync};
 use rt::json::Value;
 use rt::testing::{TempDir, temp_dir};
-use rt::{date, json};
+use rt::{Deferred, date, json};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -39,12 +39,14 @@ struct Answer {
     status: u16,
     body: Value,
     retry_after: Option<&'static str>,
+    /// Resolved once the request is made, and what the answer then waits for.
+    held: Option<(Deferred<()>, Deferred<()>)>,
 }
 fn ok(body: Value) -> Answer {
-    Answer { status: 200, body, retry_after: None }
+    Answer { status: 200, body, retry_after: None, held: None }
 }
 fn limited(retry_after: &'static str) -> Answer {
-    Answer { status: 429, body: json!({}), retry_after: Some(retry_after) }
+    Answer { status: 429, body: json!({}), retry_after: Some(retry_after), held: None }
 }
 struct Endpoint {
     calls: Rc<Cell<usize>>,
@@ -56,10 +58,16 @@ fn endpoint(answers: impl IntoIterator<Item = Answer>) -> Endpoint {
     let count = calls.clone();
     let fetch = override_fetch(fetch_fn(move |_, _| {
         count.set(count.get() + 1);
-        let answer = answers.borrow_mut().pop_front().unwrap_or(Answer { status: 500, body: json!({}), retry_after: None });
+        let answer = answers.borrow_mut().pop_front().unwrap_or(Answer { status: 500, body: json!({}), retry_after: None, held: None });
         let headers: Vec<_> = answer.retry_after.iter().map(|after| ("retry-after", *after)).collect();
         let response = Response::new(answer.body.to_string(), ResponseInit { status: answer.status, headers: headers.into(), ..Default::default() });
-        async move { response }
+        async move {
+            if let Some((asked, release)) = answer.held {
+                asked.resolve(());
+                release.promise().await;
+            }
+            response
+        }
     }));
     Endpoint { calls, _fetch: fetch }
 }
@@ -223,6 +231,27 @@ async fn another_login_starts_without_the_previous_reading() {
     // Signed out: the last reading stays.
     home.write(".claude.json", "{}");
     assert_eq!(weekly(8 * MIN).await, Some(2.0));
+}
+
+/// an answer that arrives after another login signed in is not taken for that login's
+#[rt::test]
+async fn an_answer_for_the_previous_login_is_dropped() {
+    let home = claude_home();
+    let sign_in = |account: &str| {
+        home.write(".claude.json", json!({ "oauthAccount": { "accountUuid": account } }).to_string());
+    };
+    let (asked, release) = (Deferred::new(), Deferred::new());
+    let _api = endpoint([Answer { held: Some((asked.clone(), release.clone())), ..ok(usage_body(10, 90)) }, ok(usage_body(1, 2))]);
+    let source = source(&home, &Rc::new(Cell::new(start())), None);
+    sign_in("u-1");
+    let reading = source.clone();
+    let first = rt::spawn(async move { reading.read().await.unwrap() });
+    asked.promise().await;
+    sign_in("u-2");
+    assert_eq!(percent(&source.read().await.unwrap().unwrap().weekly), Some(2.0));
+    release.resolve(());
+    first.await;
+    assert_eq!(percent(&source.read().await.unwrap().unwrap().weekly), Some(2.0));
 }
 
 /// a 429's Retry-After survives a restart and the last reading is served greyed meanwhile

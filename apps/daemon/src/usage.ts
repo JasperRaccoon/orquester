@@ -18,6 +18,9 @@ export class UsageService {
   private hash = "";
   private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
+  private running?: Promise<void>;
+  /** The reading that follows the running one. */
+  private queued?: Promise<void>;
   private firstReadingDone!: () => void;
   private readonly firstReading = new Promise<void>((resolve) => {
     this.firstReadingDone = resolve;
@@ -42,7 +45,22 @@ export class UsageService {
     clearTimeout(timer);
   }
 
-  async recompute(): Promise<void> {
+  /** Reads every enabled agent. One reading at a time: asked for while one runs, a fresh one follows it, shared by all who asked. */
+  recompute(): Promise<void> {
+    if (!this.running) {
+      this.running = this.read().finally(() => (this.running = undefined));
+      return this.running;
+    }
+    this.queued ??= this.running
+      .catch(() => undefined)
+      .then(() => {
+        this.queued = undefined;
+        return this.recompute();
+      });
+    return this.queued;
+  }
+
+  private async read(): Promise<void> {
     const prefs = await this.deps.getPrefs();
     const agents: AgentUsage[] = [];
     if (usageAgentEnabled(prefs, "claude")) {

@@ -3,7 +3,7 @@ use orq_api_5::api_pkg::{AgentUsage, UsageResponse};
 use orq_config_3::config_pkg::{UsagePrefs, usage_agent_enabled};
 use rt::events::Emitter;
 use rt::time::{Timer, set_timeout, timeout};
-use rt::{Deferred, LocalBoxFuture, Result};
+use rt::{Deferred, LocalBoxFuture, Promise, Result};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -38,6 +38,10 @@ pub struct UsageService {
     hash: RefCell<String>,
     timer: RefCell<Option<Timer>>,
     stopped: Cell<bool>,
+    /// The last reading started; settled once it ended.
+    running: RefCell<Option<Promise<()>>>,
+    /// The reading that follows the running one.
+    queued: RefCell<Option<Promise<()>>>,
     first_reading: Deferred<()>,
 }
 impl UsageService {
@@ -49,6 +53,8 @@ impl UsageService {
             hash: RefCell::default(),
             timer: RefCell::default(),
             stopped: Cell::new(false),
+            running: RefCell::default(),
+            queued: RefCell::default(),
             first_reading: Deferred::new(),
         })
     }
@@ -59,8 +65,30 @@ impl UsageService {
         timeout(timeout_ms, self.first_reading.promise()).await;
     }
 
-    /// Reads every enabled agent, one after another, and emits `changed` when the reading differs.
-    pub async fn recompute(&self) {
+    /// Reads every enabled agent. Starts now; one reading at a time: asked for while one runs, a fresh one follows it, shared by all who
+    /// asked.
+    pub fn recompute(self: &Rc<Self>) -> Promise<()> {
+        let this = self.clone();
+        let running = self.running.borrow().clone().filter(|running| !running.is_settled());
+        let Some(running) = running else {
+            let run = rt::spawn(async move { this.read().await });
+            self.running.replace(Some(run.clone()));
+            return run;
+        };
+        if let Some(queued) = self.queued.borrow().as_ref() {
+            return queued.clone();
+        }
+        let next = rt::spawn(async move {
+            running.await;
+            this.queued.take();
+            this.recompute().await;
+        });
+        self.queued.replace(Some(next.clone()));
+        next
+    }
+
+    /// One agent after another; emits `changed` when the reading differs.
+    async fn read(&self) {
         let prefs = (self.deps.get_prefs)().await;
         let mut agents: Vec<AgentUsage> = Vec::new();
         if usage_agent_enabled(&prefs, "claude") {
@@ -81,7 +109,7 @@ impl UsageService {
     }
 
     /// The last reading; a new one with `force`.
-    pub async fn snapshot(&self, force: bool) -> UsageResponse {
+    pub async fn snapshot(self: &Rc<Self>, force: bool) -> UsageResponse {
         if force {
             self.recompute().await;
         }

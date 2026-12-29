@@ -1052,7 +1052,7 @@ pub async fn start_daemon(options: StartDaemonOptions) -> Result<RunningDaemon> 
             let (usage, pending) = (usage.clone(), live_recompute.clone());
             let timer = set_timeout(1_000, move || {
                 *pending.borrow_mut() = None;
-                spawn(async move { usage.recompute().await }).detach();
+                usage.recompute().detach();
             });
             *live_recompute.borrow_mut() = Some(timer.unref());
             Ok(())

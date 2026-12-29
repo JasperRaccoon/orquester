@@ -16,7 +16,7 @@ use orq_agent_profile_2::agent_profile::daemon_mcp::McpCandidate;
 use orq_agent_profile_2::agent_profile::routes::{AgentProfilePreviewReads, AgentProfileRouteService};
 use orq_agent_profile_2::agent_profile::service::AgentProfileService;
 use orq_api_5::api_pkg::{
-    AccountSummary, AccountTestResult, AgentAccount, AgentAccountsResponse, AgentProfileAgentId, BrowserKeyKind, BrowserNavAction,
+    AccountSummary, AccountTestResult, AgentAccount, AgentAccountsResponse, AgentProfileAgentId, DaemonMcpReplaced, BrowserKeyKind, BrowserNavAction,
     BrowserPointerButton, BrowserPointerKind, BrowserSummary, BrowserTouchKind, BrowserTouchPoint, BrowserViewportMode,
     ChatThreadUsageResponse, ClaudeOAuthLinkStatus, CreateAccountRequest, DesktopActionResponse, ForkSessionResponse, OpenResult, OwnerSummary,
     RegistryActionResult, RegistryEntry, RegistryResponse, RepoSummary, SessionSummary, SetAgentAccountDefaultsRequest, UsageResponse, UsageTokensResponse,
@@ -416,13 +416,13 @@ impl TodoLists for TodoListManager {
 /// What the routes call of [`UsageService`].
 #[async_trait(?Send)]
 pub trait UsageReadings {
-    async fn snapshot(&self, force: bool) -> UsageResponse;
+    async fn snapshot(self: Rc<Self>, force: bool) -> UsageResponse;
 }
 
 #[async_trait(?Send)]
 impl UsageReadings for UsageService {
-    async fn snapshot(&self, force: bool) -> UsageResponse {
-        Self::snapshot(self, force).await
+    async fn snapshot(self: Rc<Self>, force: bool) -> UsageResponse {
+        Self::snapshot(&self, force).await
     }
 }
 
@@ -732,15 +732,15 @@ impl DesktopActionPort for DesktopActions {
 #[async_trait(?Send)]
 pub trait AgentProfiles: AgentProfileRouteService + AgentProfilePreviewReads {
     /// The MCP server `id` as the daemon-pointing check reads it.
-    async fn mcp_candidate(&self, _agent: AgentProfileAgentId, _id: &str) -> Result<Option<McpCandidate>> {
+    async fn mcp_candidate(&self, _agent: AgentProfileAgentId, _id: &str, _replaced: &DaemonMcpReplaced) -> Result<Option<McpCandidate>> {
         missing("services.agentProfile.mcpCandidate")
     }
 }
 
 #[async_trait(?Send)]
 impl AgentProfiles for AgentProfileService {
-    async fn mcp_candidate(&self, agent: AgentProfileAgentId, id: &str) -> Result<Option<McpCandidate>> {
-        Self::mcp_candidate(self, agent, id).await
+    async fn mcp_candidate(&self, agent: AgentProfileAgentId, id: &str, replaced: &DaemonMcpReplaced) -> Result<Option<McpCandidate>> {
+        Self::mcp_candidate(self, agent, id, replaced).await
     }
 }
 
