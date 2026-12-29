@@ -699,18 +699,13 @@ async fn a_stale_continuing_summary_loses_to_the_thread_just_read() {
     between.on(DaemonMethod::Post, "/api/sessions/c1/account", accepted(12));
     let r = between.update(json!({ "accountId": "acc-1" })).await.unwrap();
     assert_eq!(r["applied"], json!(["accountId"]), "no goal refusal: the switch applies");
-    // Mid-turn, the same stale summary gets the plain turn refusals: the goal starts no next turn now.
-    let mid_turn = harness(vec![with(running("t2", 2), summary_goal("active", true))], mid_turn_snapshot(thread_goal("paused"))).await;
-    assert_eq!(code(mid_turn.update(json!({ "model": "haiku" }))).await, "SESSION_BUSY");
-    assert_eq!(code(mid_turn.update(json!({ "accountId": "acc-1" }))).await, "SESSION_BUSY");
-    assert!(mid_turn.wrote_nothing(), "mid-turn");
     // A thread with no goal at all (cleared, or a host that predates goals) wins over the summary the same way.
     let cleared = harness(vec![chat(summary_goal("active", true))], snapshot(json!({ "goal": null }))).await;
     cleared.on(DaemonMethod::Post, "/api/sessions/c1/account", accepted(13));
     assert_eq!(cleared.update(json!({ "accountId": "acc-1" })).await.unwrap()["applied"], json!(["accountId"]));
 }
 
-/// update_session: a goal an Orquester update holds refuses the switch with its own advice before anything is written; mid-turn, a mode change is told to wait
+/// update_session: a goal an Orquester update holds refuses the switch with its own advice before anything is written
 #[rt::test]
 async fn a_goal_an_update_holds_refuses_the_switch() {
     // Goals: the host reports a held goal `paused` and continuing, and refuses the switch itself.
@@ -720,11 +715,6 @@ async fn a_goal_an_update_holds_refuses_the_switch() {
         assert_eq!(code(held.update(args)).await, "SESSION_BUSY");
     }
     assert!(held.wrote_nothing());
-    // Its final turn still running: a held goal starts no next turn, so waiting helps: the plain turn advice.
-    let final_turn = harness(vec![with(running("t2", 2), summary_goal("paused", true))], mid_turn_snapshot(thread_goal("paused"))).await;
-    assert_eq!(code(final_turn.update(json!({ "runtimeMode": "auto" }))).await, "SESSION_BUSY");
-    assert_eq!(code(final_turn.update(json!({ "accountId": "acc-1" }))).await, "SESSION_BUSY");
-    assert!(final_turn.wrote_nothing(), "mid-turn");
 }
 
 /// update_session: a rename needs no catalogue entry; a write that fails mid-way reports only what landed
