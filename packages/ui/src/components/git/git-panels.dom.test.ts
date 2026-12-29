@@ -209,6 +209,32 @@ describe("GitView", () => {
       mock.timers.reset();
     }
   });
+
+  it("fetches in the background again after a fetch that is never answered", async () => {
+    const { useAppStore } = await import("../../store/app");
+    useAppStore.setState({ connectionStatus: "connected" });
+    const gitFetch = mock.fn(() => new Promise<never>(() => undefined));
+    const api = {
+      gitStatus: async (): Promise<GitStatusResponse> => ({
+        isRepo: true, branch: "main", detached: false, upstream: "origin/main", ahead: 0, behind: 0, lastFetched: null, files: []
+      }),
+      gitBranches: async () => ({ current: "main", branches: [] }),
+      gitStashes: async () => [],
+      gitWorkingDiff: async () => ({ isRepo: true, diff: "", truncated: false, untracked: [] }),
+      gitFetch,
+      openEvents: () => () => {}
+    };
+    mock.timers.enable({ apis: ["setInterval", "Date"] });
+    try {
+      await render(api, createElement(GitView, { projectPath: "/repo" }));
+      await act(async () => mock.timers.tick(60_000));
+      assert.equal(gitFetch.mock.callCount(), 1, "a slow fetch is waited for");
+      await act(async () => mock.timers.tick(60_000));
+      assert.equal(gitFetch.mock.callCount(), 2);
+    } finally {
+      mock.timers.reset();
+    }
+  });
 });
 
 describe("HistoryPanel", () => {
