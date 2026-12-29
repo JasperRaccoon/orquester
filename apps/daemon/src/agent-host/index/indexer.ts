@@ -1212,7 +1212,7 @@ export function createThreadIndexer(input: {
     sql.deleteMessageFts.run(rowid);
     sql.insertMessageFts.run(
       rowid,
-      capText(text),
+      capText(text, MAX_INDEXED_TEXT_CHARS),
       threadId,
       messageId,
       toStringOrNull(payload.turnId),
@@ -1542,7 +1542,7 @@ function activityText(activity: Record<string, unknown>): string {
       parts.push(trimmed);
     }
   }
-  return capText(parts.join("\n"));
+  return capText(parts.join("\n"), MAX_INDEXED_TEXT_CHARS);
 }
 
 /**
@@ -1560,20 +1560,19 @@ function isHiddenGoalRow(kind: string, payload: unknown): boolean {
 }
 
 /**
- * The head of `text` an FTS row indexes: {@link MAX_INDEXED_TEXT_CHARS} UTF-16
- * code units — one fewer when the cut would leave the high half of a
- * surrogate pair as the last unit. A lone surrogate is not text: SQLite's
- * UTF-8 stores it as replacement characters, which a snippet then shows. Only
- * the unit at the cut is looked at, never the whole body (no `Array.from`
- * over 128 K code units to find a boundary one comparison finds).
+ * The first `max` UTF-16 code units of `text` — one fewer when the cut would
+ * leave the high half of a surrogate pair as the last unit. A lone surrogate
+ * is not text: SQLite's UTF-8 stores it as replacement characters, which a
+ * snippet then shows. Only the unit at the cut is looked at, never the whole
+ * body (no `Array.from` over 128 K code units to find a boundary one
+ * comparison finds).
  */
-function capText(text: string): string {
-  if (text.length <= MAX_INDEXED_TEXT_CHARS) {
+export function capText(text: string, max: number): string {
+  if (text.length <= max) {
     return text;
   }
-  const last = text.charCodeAt(MAX_INDEXED_TEXT_CHARS - 1);
-  const splitsPair = last >= 0xd800 && last <= 0xdbff;
-  return text.slice(0, splitsPair ? MAX_INDEXED_TEXT_CHARS - 1 : MAX_INDEXED_TEXT_CHARS);
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
 }
 
 // ---------------------------------------------------------------------------
@@ -1696,7 +1695,7 @@ function toInflightPrompt(value: unknown, cursor: Cursor): InflightPrompt | null
   return { messageId, seq, byteOffset };
 }
 
-function isCount(value: unknown): value is number {
+export function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 

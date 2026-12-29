@@ -5,7 +5,7 @@
 //!
 //! Nothing here trusts a row's shape: the file is a cache another build may have written, so every column is checked before it reaches a
 //! caller.
-use super::indexer::MAX_INDEXED_TEXT_CHARS;
+use super::indexer::{MAX_INDEXED_TEXT_CHARS, cap_text};
 use super::sqlite::SqliteDatabase;
 use super::{
     ActivitySeqBeforeInput, IndexedItemPosition, IndexedPrompt, IndexedPromptsPage, IndexedTurn, LatestSeqs, LatestSeqsQuery, PromptsInput,
@@ -490,14 +490,14 @@ impl ThreadIndexQueries {
 
     fn prompt_entry(&self, thread_id: &str, candidate: PromptCandidate, text: &str) -> Result<ThreadPromptEntry> {
         let opened = self.turn_opened_by(thread_id, &candidate.message_id)?;
-        let shown = head_of(text, THREAD_PROMPT_TEXT_MAX_CHARS);
+        let shown = cap_text(text, THREAD_PROMPT_TEXT_MAX_CHARS);
         Ok(ThreadPromptEntry {
             message_id: candidate.message_id,
             turn_ordinal: opened.as_ref().map(|turn| turn.ordinal),
             rewindable: opened.as_ref().map(|turn| self.rewindable(thread_id, turn)).transpose()?,
             turn_id: opened.map(|turn| turn.turn_id).or(candidate.turn_id),
             truncated: shown.len() < text.len(),
-            text: shown.to_owned(),
+            text: shown.into_owned(),
             created_at: candidate.created_at,
             seq: candidate.seq,
         })
@@ -508,19 +508,6 @@ impl ThreadIndexQueries {
 fn clamp_prompts_limit(limit: f64) -> i64 {
     let requested = limit.floor();
     if requested.is_finite() { requested.clamp(1.0, THREAD_PROMPTS_MAX_LIMIT as f64) as i64 } else { THREAD_PROMPTS_DEFAULT_LIMIT }
-}
-
-/// The first `max` UTF-16 units of `text`, one fewer when the cut would leave the high half of a surrogate pair as the last unit
-/// (`cap_text`'s rule).
-fn head_of(text: &str, max: usize) -> &str {
-    let mut units = 0;
-    for (at, char) in text.char_indices() {
-        units += char.len_utf16();
-        if units > max {
-            return &text[..at];
-        }
-    }
-    text
 }
 
 /// The prompt list's cursor, opaque on the wire: `base64url(JSON {t, s})`, unpadded: the thread, and the seq of the oldest prompt the

@@ -847,7 +847,7 @@ impl ThreadIndexer {
         self.sql.delete_message_fts.run(rowid)?;
         self.sql.insert_message_fts.run((
             rowid,
-            cap_text(text),
+            cap_text(text, MAX_INDEXED_TEXT_CHARS),
             &memory.thread_id,
             message_id,
             turn_id,
@@ -1432,7 +1432,7 @@ fn activity_text(activity: &ThreadActivityItem) -> String {
             parts.push(trimmed);
         }
     }
-    cap_text(&parts.join("\n")).into_owned()
+    cap_text(&parts.join("\n"), MAX_INDEXED_TEXT_CHARS).into_owned()
 }
 
 /// A `goal.updated` row the timeline hides (a `progress` tick). It reads "Goal progress" every time, so full-text indexing it
@@ -1442,17 +1442,17 @@ fn is_hidden_goal_row(kind: &str, payload: &Value) -> bool {
     kind == GOAL_ACTIVITY_KIND && parse_goal_updated_payload(payload).is_some_and(|goal_row| is_hidden_goal_change(goal_row.change))
 }
 
-/// The head of `text` an FTS row indexes: [`MAX_INDEXED_TEXT_CHARS`] UTF-16 code units, one fewer when the cut would leave the high half of a
-/// surrogate pair as the last unit, or the U+FFFD a Rust string holds in the place of a lone half (a pair a chunk boundary split there). A
-/// lone surrogate is not text, and a snippet would show it.
-fn cap_text(text: &str) -> Cow<'_, str> {
+/// The first `max` UTF-16 code units of `text`, one fewer when the cut would leave the high half of a surrogate pair as the last unit, or the
+/// U+FFFD a Rust string holds in the place of a lone half (a pair a chunk boundary split there). A lone surrogate is not text, and a snippet
+/// would show it.
+pub(super) fn cap_text(text: &str, max: usize) -> Cow<'_, str> {
     // No text has more units than bytes.
-    if text.len() <= MAX_INDEXED_TEXT_CHARS || str16::len(text) <= MAX_INDEXED_TEXT_CHARS {
+    if text.len() <= max || str16::len(text) <= max {
         return text.into();
     }
-    let last = str16::char_code_at(text, MAX_INDEXED_TEXT_CHARS - 1);
+    let last = str16::char_code_at(text, max - 1);
     let splits_pair = last.is_some_and(|last| (0xd800..=0xdbff).contains(&last) || last == 0xfffd);
-    str16::slice(text, 0, MAX_INDEXED_TEXT_CHARS as i64 - i64::from(splits_pair))
+    str16::slice(text, 0, max as i64 - i64::from(splits_pair))
 }
 
 // `threads.inflight`

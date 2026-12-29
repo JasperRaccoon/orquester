@@ -26,7 +26,7 @@ import type {
   SpanningMessage,
   ThreadIndex
 } from "./index.ts";
-import { MAX_INDEXED_TEXT_CHARS } from "./indexer.ts";
+import { MAX_INDEXED_TEXT_CHARS, capText, isCount } from "./indexer.ts";
 import type { SqliteDatabase } from "./sqlite.ts";
 
 /** {@link ThreadIndex}'s reads; a failed one throws, and `prompt` answers null for an absent prompt. */
@@ -245,7 +245,7 @@ export function createThreadIndexQueries(db: SqliteDatabase): ThreadIndexQueries
 
   function promptEntry(threadId: string, candidate: PromptCandidate, text: string): ThreadPromptEntry {
     const opened = turnOpenedBy(threadId, candidate.messageId);
-    const shown = headOf(text, THREAD_PROMPT_TEXT_MAX_CHARS);
+    const shown = capText(text, THREAD_PROMPT_TEXT_MAX_CHARS);
     return {
       messageId: candidate.messageId,
       turnId: opened?.turnId ?? candidate.turnId,
@@ -608,19 +608,6 @@ function clampPromptsLimit(limit: number): number {
 }
 
 /**
- * The first `max` UTF-16 units of `text` — one fewer when the cut would
- * leave the high half of a surrogate pair as the last unit (`capText`'s
- * rule).
- */
-function headOf(text: string, max: number): string {
-  if (text.length <= max) {
-    return text;
-  }
-  const last = text.charCodeAt(max - 1);
-  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
-}
-
-/**
  * The prompt list's cursor, opaque on the wire: `base64url(JSON {t, s})`,
  * unpadded — the thread, and the seq of the oldest prompt the previous page
  * held; the next page is what lies strictly below it. A log seq never moves
@@ -825,10 +812,6 @@ function toIndexedTurn(value: unknown): IndexedTurn | null {
     firstByte,
     endByte
   };
-}
-
-function isCount(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
