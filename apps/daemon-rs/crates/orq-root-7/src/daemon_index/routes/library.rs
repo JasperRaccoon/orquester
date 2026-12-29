@@ -79,6 +79,10 @@ fn register_todos(ctx: &Rc<ServerContext>) {
         on(ctx, |ctx, request, reply| async move {
             let body = body(&request);
             let create = async {
+                let todos = present(&ctx.services.todos, "create")?;
+                if let Some(manager) = todos.clone().manager() {
+                    manager.require_writable()?;
+                }
                 let (scope, ref_key) = (text(&body, "scope").unwrap_or(""), text(&body, "refKey").unwrap_or(""));
                 // A missing scope or project is the service's own refusal, before the name is read.
                 let name = if body["name"].is_null() { Ok(None) } else { todo_text(&body, "name") };
@@ -86,7 +90,7 @@ fn register_todos(ctx: &Rc<ServerContext>) {
                     Err(error) if matches!(scope, "workspace" | "project") && !ref_key.is_empty() => return Err(error),
                     name => name.ok().flatten(),
                 };
-                present(&ctx.services.todos, "create")?.create(scope, ref_key, name.as_deref()).await
+                todos.create(scope, ref_key, name.as_deref()).await
             };
             match create.await {
                 Ok(record) => reply.code(201).send(Payload::json(&record)),

@@ -55,6 +55,21 @@ async fn the_to_do_routes_answer_the_services_status_under_one_code() {
     app.close().await.unwrap();
 }
 
+/// an index that cannot be read refuses every change until the next start
+#[rt::test]
+async fn a_read_only_to_do_index_refuses_a_create_before_its_name_is_read() {
+    let root = temp_dir("orquester-todo-routes-");
+    // A directory in the file's place: every read fails, for root too.
+    sync::mkdir(&root.join("todos.json"), Default::default()).unwrap();
+    let todos = TodoListManager::new(root.join("todos.json"), Some(rt::console::silent()));
+    todos.load().await;
+    let app = server(&root, Services { todos: Some(todos), ..Services::default() }, LOCAL);
+    let refused = send(&app, "POST", TODOS, json!({ "scope": "project", "refKey": "w", "name": 5 })).await;
+    let message = "The to-do lists file could not be read, so nothing can be changed until the daemon restarts.";
+    assert_refused(&refused, 503, "TODO_ERROR", message);
+    app.close().await.unwrap();
+}
+
 /// a push subscription needs keys that are text and a public endpoint
 #[rt::test]
 async fn a_push_subscription_needs_its_keys_and_a_public_endpoint_and_goes_by_that_endpoint() {
