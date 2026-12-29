@@ -65,13 +65,14 @@ use orq_config_3::config_pkg::{
     StoredBox, agent_chat_thread_ssh_dir, agent_chat_thread_ssh_key_path, machine_ssh_key_path, managed_ssh_config_dir, managed_ssh_config_path,
     managed_ssh_known_hosts_path, ssh_proxy_socket_path,
 };
+use orq_root_1::shell_quote::shell_word;
 use rt::crypto::random_hex;
 use rt::events::Subscription;
 use rt::fs::{self, MkdirOptions, RmOptions, WriteFileOptions};
 use rt::process::{ExecException, ExecFileOptions, exec_file};
 use rt::promise::tick;
 use rt::time::{Timer, set_timeout};
-use rt::{Error, LocalBoxFuture, Promise, Result, date, path, re};
+use rt::{Error, LocalBoxFuture, Promise, Result, date, path};
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
@@ -205,11 +206,6 @@ type Placements = Rc<RefCell<IndexMap<String, Rc<Placement>>>>;
 
 fn key_of(box_id: &str, thread_id: Option<&str>) -> String {
     format!("{box_id}/{}", thread_id.unwrap_or("*"))
-}
-
-/// One POSIX shell word, for the commands shown to agents.
-fn shell_word(value: &str) -> String {
-    if re!(r"^[A-Za-z0-9_./:@%+=-]+$").test(value) { value.to_owned() } else { format!("'{}'", value.replace('\'', r"'\''")) }
 }
 
 fn within() -> BoxRequestOptions {

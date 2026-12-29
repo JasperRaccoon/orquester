@@ -9,6 +9,7 @@ use orq_agent_host_orchestration_1::registry_pkg::resume_args_for;
 use orq_api_5::api_pkg::{AgentEventRequest, CreateSessionRequest, RegistryEntry, RegistryKind, SessionActivity, SessionStatus, SessionSummary};
 use orq_config_3::config_pkg::{SESSION_RECORD_SCHEMA, SessionRecord, SessionsConfig, create_default_sessions_config, parse_sessions_config};
 use orq_html_preview_1::plugins::session_env::{session_node_options, session_node_preload};
+use orq_root_1::shell_quote::shell_word;
 use orq_root_5::tmux::{
     NewSessionOptions, TerminalSize, Tmux, session_command_shell, session_env_base, session_env_command, session_path, tmux_available, tmux_version_ok,
 };
@@ -667,13 +668,6 @@ pub fn resume_launch_args(entry: &RegistryEntry, conversation_id: Option<&str>) 
     resume_args_for(&entry.id, id)
 }
 
-fn shell_quote(s: &str) -> String {
-    if rt::re!(r"^[a-zA-Z0-9_./:@%+=-]+$").test(s) {
-        return s.to_owned();
-    }
-    format!("'{}'", s.replace('\'', r"'\''"))
-}
-
 fn is_env_name(key: &str) -> bool {
     rt::re!(r"^[A-Za-z_][A-Za-z0-9_]*$").test(key)
 }
@@ -707,7 +701,7 @@ impl AddonEnvLaunch {
 /// which must not show in an argv. With nothing to apply, `launch` as it is.
 pub async fn write_addon_env_launch_script(launch: LaunchCommand, env: &Env, unset: &[String]) -> Result<AddonEnvLaunch> {
     let exports: Vec<_> = (env.iter().filter(|(key, value)| is_env_name(key) && !value.contains('\0')))
-        .map(|(key, value)| format!("export {key}={}", shell_quote(value)))
+        .map(|(key, value)| format!("export {key}={}", shell_word(value)))
         .collect();
     let unsets: Vec<_> = unset.iter().filter(|key| is_env_name(key)).map(|key| format!("unset {key}")).collect();
     let LaunchCommand { bin, args } = launch;
@@ -721,7 +715,7 @@ pub async fn write_addon_env_launch_script(launch: LaunchCommand, env: &Env, uns
 
     let dir = fs::mkdtemp(&path::join(&[&os::tmpdir(), "orquester-launch-"])).await?;
     let script = path::join(&[&dir, "launch.sh"]);
-    let command: Vec<_> = [&bin].into_iter().chain(&args).map(|word| shell_quote(word)).collect();
+    let command: Vec<_> = [&bin].into_iter().chain(&args).map(|word| shell_word(word)).collect();
     let head = ["#!/bin/sh", "script_dir=${0%/*}", "rm -f -- \"$0\"", "rmdir \"$script_dir\" 2>/dev/null || true"].map(str::to_owned);
     let lines: Vec<_> = head.into_iter().chain(unsets).chain(exports).chain([format!("exec {}", command.join(" ")), String::new()]).collect();
     if let Err(error) = fs::write_file_with(&script, lines.join("\n"), WriteFileOptions { mode: 0o600, ..Default::default() }).await {

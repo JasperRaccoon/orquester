@@ -7,6 +7,7 @@ use super::exec::{ExecFn, ExecOptions};
 use super::executor::{DetachedSpawn, DeviceExecutor, is_local_port_free, local_executor};
 use super::procs::{ProcStat, delay, descendants_of};
 use indexmap::IndexSet;
+use orq_root_1::shell_quote::shell_word;
 use rt::abort::AbortSignal;
 use rt::process::{SIGKILL, SIGTERM, Signal};
 use rt::time::now_ms;
@@ -136,18 +137,6 @@ rt::string_enum! {
     }
 }
 
-/// POSIX shell quoting for `sg kvm -c` (its only form; the arguments carry no secrets).
-pub fn shell_quote(args: &[impl AsRef<str>]) -> String {
-    let quoted: Vec<String> = args
-        .iter()
-        .map(|arg| {
-            let arg = arg.as_ref();
-            if rt::re!(r"^[A-Za-z0-9_./:=@%+-]+$").test(arg) { arg.to_owned() } else { format!("'{}'", arg.replace('\'', r"'\''")) }
-        })
-        .collect();
-    quoted.join(" ")
-}
-
 /// A program and its arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KvmCommand {
@@ -159,8 +148,8 @@ pub struct KvmCommand {
 pub fn kvm_command(mode: KvmMode, binary: &str, args: &[String]) -> KvmCommand {
     match mode {
         KvmMode::Sg => {
-            let words: Vec<&str> = std::iter::once(binary).chain(args.iter().map(String::as_str)).collect();
-            KvmCommand { command: "sg".into(), args: vec!["kvm".into(), "-c".into(), format!("exec {}", shell_quote(&words))] }
+            let words: Vec<String> = std::iter::once(binary).chain(args.iter().map(String::as_str)).map(shell_word).collect();
+            KvmCommand { command: "sg".into(), args: vec!["kvm".into(), "-c".into(), format!("exec {}", words.join(" "))] }
         }
         KvmMode::Direct => KvmCommand { command: binary.to_owned(), args: args.to_vec() },
     }
