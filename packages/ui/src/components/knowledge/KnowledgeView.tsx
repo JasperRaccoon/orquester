@@ -26,6 +26,7 @@ import { useIsDesktop } from "../../hooks/use-media-query";
 import { useElementWidth } from "../../hooks/use-element-width";
 import { useBackClose } from "../../hooks/use-back-close";
 import { knowledgeGraphApi, type KnowledgeGraphApi } from "../../lib/knowledge/graph-api";
+import { errorStatus } from "../../lib/error-text";
 import { downloadBlob } from "../../lib/files";
 import { importKnowledgeGraph, knowledgeStore, loadKnowledge, loadKnowledgeGraphs, selectKnowledgeGraph, useKnowledgeState } from "../../lib/knowledge/store";
 import type { ApiClient } from "../../lib/api-client";
@@ -143,7 +144,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
   // A daemon with graphs but without graph files has no such route: it answers 404 (or 415, an
   // upload's raw body having no parser there), and never one of the plugin's own refusals.
   const transferError = (error: unknown): string => {
-    const status = (error as { status?: unknown } | null)?.status;
+    const status = errorStatus(error);
     return (status === 404 || status === 415) && knowledgeErrorCode(error) === null
       ? "This server's Orquester does not export or import graphs yet. Update it first."
       : knowledgeErrorText(error);
@@ -247,6 +248,18 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
   );
 };
 
+/** Over the view: a read that failed while the rest can be used, with a retry of everything. */
+const ReadFailed: React.FC<{ what: string; error: unknown; client: ApiClient | null }> = ({ what, error, client }) => (
+  <div className="flex shrink-0 items-center gap-3 px-4 pt-2">
+    <ErrorLine className="min-w-0 flex-1">
+      Could not read {what}: {knowledgeErrorText(error)}
+    </ErrorLine>
+    <Button size="sm" variant="ghost" onClick={() => client && void loadKnowledge(client).catch(() => undefined)}>
+      <RefreshCw size={12} /> Retry
+    </Button>
+  </div>
+);
+
 interface KnowledgeGraphBodyProps {
   /** The whole client: the plugin's own reads (a retry reads the graphs too). */
   client: ApiClient | null;
@@ -269,6 +282,8 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
   const statusError = useKnowledgeState((s) => s.statusError);
   const collections = useKnowledgeState((s) => s.collections);
   const collectionsError = useKnowledgeState((s) => s.collectionsError);
+  // Without the list there is no selector, and the default graph is shown whichever was open last.
+  const graphsError = useKnowledgeState((s) => (s.graphs === null ? s.graphsError : null));
 
   const [view, setView] = useState<ViewMode>("graph");
   const [selection, setSelection] = useState<KnowledgeSelection | null>(null);
@@ -498,14 +513,8 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
     const collectionList = collections?.collections ?? [];
     body = (
       <>
-        {collectionsError !== null && collections === null && (
-          <div className="flex shrink-0 items-center gap-3 px-4 pt-2">
-            <ErrorLine className="min-w-0 flex-1">Could not read the collections: {knowledgeErrorText(collectionsError)}</ErrorLine>
-            <Button size="sm" variant="ghost" onClick={() => client && void loadKnowledge(client).catch(() => undefined)}>
-              <RefreshCw size={12} /> Retry
-            </Button>
-          </div>
-        )}
+        {graphsError !== null && <ReadFailed what="the list of graphs" error={graphsError} client={client} />}
+        {collectionsError !== null && collections === null && <ReadFailed what="the collections" error={collectionsError} client={client} />}
         {/* Not clipped: the graph search's results may reach past it, over the status bar. */}
         <div className="relative flex min-h-0 flex-1">
           {/* A container of its own, so a view beside an open item lays out by the width it is left. Over the

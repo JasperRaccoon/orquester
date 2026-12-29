@@ -38,6 +38,7 @@ let createRoot: typeof import("react-dom/client").createRoot;
 let useAppStore: typeof import("../../store/app").useAppStore;
 let knowledgeStore: typeof import("../../lib/knowledge/store").knowledgeStore;
 let resetKnowledge: typeof import("../../lib/knowledge/store").resetKnowledge;
+let loadKnowledge: typeof import("../../lib/knowledge/store").loadKnowledge;
 let KnowledgeView: typeof import("./KnowledgeView").KnowledgeView;
 let KnowledgeGraphUpdateDialog: typeof import("./KnowledgeGraphUpdateDialog").KnowledgeGraphUpdateDialog;
 
@@ -47,7 +48,7 @@ before(async () => {
   ({ act } = await import("react-dom/test-utils"));
   ({ createRoot } = await import("react-dom/client"));
   ({ useAppStore } = await import("../../store/app"));
-  ({ knowledgeStore, resetKnowledge } = await import("../../lib/knowledge/store"));
+  ({ knowledgeStore, loadKnowledge, resetKnowledge } = await import("../../lib/knowledge/store"));
   ({ KnowledgeView } = await import("./KnowledgeView"));
   ({ KnowledgeGraphUpdateDialog } = await import("./KnowledgeGraphUpdateDialog"));
 });
@@ -1238,6 +1239,25 @@ describe("the Knowledge view", () => {
         assert.doesNotMatch(updateDialog().textContent!, /Last updated from it/);
         await click(buttonNamed("Cancel"));
       });
+    });
+
+    it("says when the graphs could not be read, and Retry brings their selector", async () => {
+      let refused = true;
+      const api = graphsApi({
+        listKnowledgeGraphs: async () => {
+          if (refused) throw Object.assign(new Error("500"), { status: 500, body: { code: "KNOWLEDGE_ERROR", message: "The graphs file is busy." } });
+          return graphs();
+        }
+      });
+      useAppStore.setState({ api: api as never, plugins: [knowledgePlugin(true)] });
+      await loadKnowledge(api as never).catch(() => undefined);
+      await act(async () => root.render(createElement(KnowledgeView, { focus: null, active: true, Canvas: StubCanvas })));
+      await settle();
+      assert.match(text(), /Could not read the list of graphs: The graphs file is busy\./);
+      refused = false;
+      await click(buttonNamed("Retry"));
+      assert.doesNotMatch(text(), /Could not read/);
+      assert.match(trigger().textContent!, /Main/);
     });
 
     it("a daemon without graphs has no selector", async () => {

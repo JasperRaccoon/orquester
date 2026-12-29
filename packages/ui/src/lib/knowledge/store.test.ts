@@ -432,6 +432,22 @@ describe("the knowledge store with several graphs", () => {
     assert.equal(state().status?.entries, 5);
   });
 
+  it("keeps why the graphs could not be read, and clears it with the next good read", async () => {
+    const fake = graphsApi();
+    const read = fake.api.listKnowledgeGraphs;
+    const failure = Object.assign(new Error("Internal"), { status: 500 });
+    fake.api.listKnowledgeGraphs = async () => {
+      throw failure;
+    };
+    await assert.rejects(loadKnowledge(fake.api), failure);
+    assert.equal(state().graphsError, failure);
+    assert.equal(state().status?.entries, 2, "the default graph is shown meanwhile");
+    fake.api.listKnowledgeGraphs = read;
+    await loadKnowledge(fake.api);
+    assert.equal(state().graphsError, null);
+    assert.equal(state().graphId, MAIN);
+  });
+
   it("knows a daemon without the route from a refusal of its own", () => {
     assert.equal(isMissingRoute({ status: 404, body: { message: "Route GET:/api/knowledge/similarity-graph not found", error: "Not Found", statusCode: 404 } }), true);
     assert.equal(isMissingRoute({ status: 404 }), true);

@@ -62,6 +62,7 @@ import {
 import type { BinaryBody } from "../transporter";
 import { knowledgeGraphApi, type KnowledgeGraphApi, type KnowledgeGraphClient } from "./graph-api";
 import { parseKnowledgeChangedEvent, parseKnowledgeStatus, type ImportKnowledgeGraphResult } from "./validate";
+import { errorStatus } from "../error-text";
 import { listenerSet } from "../listeners";
 
 /** The routes this store calls — `ApiClient` satisfies it; tests pass a fake. */
@@ -107,6 +108,8 @@ export interface KnowledgeState {
   graphRevision: number;
   /** Every graph; null until first read on this connection, and for good on a daemon that predates graphs. */
   graphs: KnowledgeGraphsResponse | null;
+  /** Why the last read of the graphs failed (cleared by the next good one, which a daemon that predates graphs also gives). */
+  graphsError: unknown;
   /**
    * The graph the Knowledge tab shows (what `status`, `collections` and the revisions above are of);
    * null: the daemon's default graph (the list not read yet, or a daemon that predates graphs).
@@ -123,6 +126,7 @@ const INITIAL: KnowledgeState = {
   changedEntryIds: null,
   graphRevision: 0,
   graphs: null,
+  graphsError: null,
   graphId: null
 };
 
@@ -292,8 +296,7 @@ async function loadShownGraph(api: KnowledgeApi): Promise<void> {
  * routes made themselves (`KNOWLEDGE_NOT_FOUND`, …) carries one.
  */
 export function isMissingRoute(error: unknown): boolean {
-  const status = (error as { status?: unknown } | null)?.status;
-  if (status !== 404) return false;
+  if (errorStatus(error) !== 404) return false;
   const body = (error as { body?: unknown }).body;
   const inner = body && typeof body === "object" ? ((body as { error?: unknown }).error ?? body) : null;
   const code = inner && typeof inner === "object" ? (inner as { code?: unknown }).code : undefined;
@@ -304,7 +307,8 @@ export function isMissingRoute(error: unknown): boolean {
  * Read the graphs through the whole client and settle which one is shown: the one shown now while
  * it still exists, else the one remembered for this connection, else the daemon's default. A
  * daemon that predates graphs (no such route) leaves `graphs` null and shows its one knowledge
- * base. Answers whether the graph shown changed. Rejects with any other failure.
+ * base. Answers whether the graph shown changed. Rejects with any other failure (also kept in
+ * `graphsError`).
  */
 export async function loadKnowledgeGraphs(api: KnowledgeApi): Promise<boolean> {
   adopt(api);
@@ -317,7 +321,10 @@ export async function loadKnowledgeGraphs(api: KnowledgeApi): Promise<boolean> {
     graphs = await whole.listKnowledgeGraphs();
   } catch (error) {
     if (gen !== generation || mine !== seq.graphs) return false;
-    if (!isMissingRoute(error)) throw error;
+    if (!isMissingRoute(error)) {
+      knowledgeStore.setState({ graphsError: error });
+      throw error;
+    }
     graphs = null;
   }
   if (gen !== generation || mine !== seq.graphs) return false;
@@ -325,7 +332,7 @@ export async function loadKnowledgeGraphs(api: KnowledgeApi): Promise<boolean> {
   const exists = (id: string | null): id is string => id !== null && graphs !== null && graphs.graphs.some((graph) => graph.id === id);
   const remembered = rememberedGraphId();
   const graphId = graphs === null ? null : exists(before) ? before : exists(remembered) ? remembered : graphs.defaultGraphId;
-  knowledgeStore.setState({ graphs });
+  knowledgeStore.setState({ graphs, graphsError: null });
   if (graphId === before) return false;
   show(graphId);
   return true;
