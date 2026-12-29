@@ -31,6 +31,7 @@ use orq_agent_chat_4::agent_chat::summary::{SummaryBroadcaster, SummaryPush};
 use orq_agent_chat_5::agent_chat::service::{
     AgentChatService, AgentChatServiceOptions, ChatLaunchEnv, ChatSessionProfiles, CreateAgentChatRequest,
 };
+use orq_agent_host_index_1::agent_host::boxes::testing::write_executable;
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_config::ThreadLaunchConfig;
 use orq_agent_host_orchestration_1::agent_host::orchestration::launch_profile::{
     DaemonLaunchProfileClientOptions, create_daemon_launch_profile_client,
@@ -186,8 +187,8 @@ impl World {
         root.write("home/work/project/.mcp.json", stringify(&json!({ "mcpServers": { "repo-mcp": { "command": "repo-mcp" } } })));
 
         let (node, fake) = (rt::process::node_path(), fixture_path("agent-isolation/testing/fake-codex-seed.mjs"));
-        let codex_bin = root.write("bin/codex", format!("#!/bin/sh\nexec '{node}' '{fake}' \"$@\"\n"));
-        fs::sync::chmod(&codex_bin, 0o755).unwrap();
+        let codex_bin = root.join("codex");
+        write_executable(&codex_bin, &format!("#!/bin/sh\nexec '{node}' '{fake}' \"$@\"\n"));
 
         Rc::new(Self { appdir: root.join("appdir"), project: at(&["work", "project"]), homes, codex_bin: RefCell::new(Some(codex_bin)), root })
     }

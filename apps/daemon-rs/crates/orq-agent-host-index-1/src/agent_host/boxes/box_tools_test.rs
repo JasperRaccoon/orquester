@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/agent-host/boxes/box-tools.test.ts
-use super::testing::{hide_host_bin_dirs, recording_sync, recording_tokens};
+use super::testing::{hide_host_bin_dirs, recording_sync, recording_tokens, write_executable};
 use crate::agent_host::index::testing::test_logger;
 use orq_agent_host_boxes_1::agent_host::boxes::{
     AgentHostBoxes, AgentHostBoxesOptions, BoxConnector, BoxLaunch, BoxLaunchAgent, BoxLaunchInput, create_agent_host_boxes,
@@ -48,12 +48,9 @@ impl NpmlessBox {
 /// `npm` in the shims dir (one whose `install` drops the CLI under the prefix), or fails with `mise_error`.
 fn box_without_npm(mise_error: Option<&str>) -> NpmlessBox {
     let home = temp_dir("box-tools-");
-    let write = |path: &str, body: &str| {
-        let path = home.write(path, format!("#!/bin/sh\n{body}\n"));
-        sync::chmod(&path, 0o755).unwrap();
-    };
-    let (stubs, shims) = (home.join("stubs"), home.join(".local/share/mise/shims"));
-    for dir in [&stubs, &shims] {
+    let write = |path: &str, body: &str| write_executable(&home.join(path), &format!("#!/bin/sh\n{body}\n"));
+    let (stubs, shims, mise_bin) = (home.join("stubs"), home.join(".local/share/mise/shims"), home.join(".local/bin"));
+    for dir in [&stubs, &shims, &mise_bin] {
         sync::mkdir(dir, rt::fs::MkdirOptions::RECURSIVE).unwrap();
     }
     let log = home.write("calls.log", "");
@@ -164,8 +161,8 @@ async fn a_chats_launch_in_a_box_whose_system_is_orquesters_to_change_gets_libat
 async fn a_link_that_drops_while_the_agent_cli_is_looked_up_runs_the_launch_again() {
     for arg in ["-lc", "command -v \"$1\""] {
         let npmless = box_without_npm(None);
-        let codex = npmless.home.write("stubs/codex", "#!/bin/sh\n");
-        sync::chmod(&codex, 0o755).unwrap();
+        let codex = npmless.home.join("stubs/codex");
+        write_executable(&codex, "#!/bin/sh\n");
         // A dropped link ends a command that is not detached as SIGHUP.
         npmless.replace_first(arg, "kill -HUP $$");
         assert_eq!(launch_codex(&npmless.connection).await.bin, codex);
@@ -190,8 +187,7 @@ async fn a_login_path_probe_that_failed_is_asked_again_by_the_next_chat_and_one_
 #[rt::test]
 async fn a_boxs_git_takes_the_login_path_a_later_probe_reports_after_one_that_failed() {
     let npmless = box_without_npm(None);
-    let git = npmless.home.write("stubs/git", "#!/bin/sh\necho own git\n");
-    sync::chmod(&git, 0o755).unwrap();
+    write_executable(&npmless.home.join("stubs/git"), "#!/bin/sh\necho own git\n");
     npmless.replace_first("-lc", "exit 1");
     let (boxes, box_) = (boxes_of(&npmless.connection), thread_box(&npmless.connection));
     boxes.git_runner(&box_).await.unwrap();

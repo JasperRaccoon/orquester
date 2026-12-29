@@ -19,6 +19,7 @@ use orq_agent_host_boxes_1::agent_host::adapter::{
     StopSessionOptions, UserInputResponseOptions,
 };
 use orq_agent_host_boxes_1::agent_host::adapter_testing::adapter_context;
+use orq_agent_host_index_1::agent_host::boxes::testing::write_executable;
 use orq_agent_host_ingestion_2::agent_host::ingestion::test_harness::{FakeClock, RecordingLiveness, RecordingSink, counter_id_gen, settle};
 use orq_agent_host_ingestion_2::agent_host::ingestion::{IngestionOptions, create_ingestion};
 use orq_agent_host_orchestration_1::agent_host::orchestration::fork::with_fork_handoff;
@@ -388,8 +389,8 @@ async fn an_autocompact_limit_is_the_processs_threshold() {
     // A `grok` that answers the probe's one-shot commands and hands the rest to the mock ACP peer.
     let dir = temp_dir("grok-limit-");
     let answers = "  --version) echo \"grok 1.0.77 (abc) [stable]\"; exit 0 ;;\n  models*|*inspect*) exit 1 ;;";
-    let bin = dir.write("grok", format!("#!/bin/sh\ncase \"$*\" in\n{answers}\nesac\nexec \"{}\" \"$@\"\n", mock()));
-    fs::chmod(&bin, 0o755).unwrap();
+    let bin = dir.join("grok");
+    write_executable(&bin, &format!("#!/bin/sh\ncase \"$*\" in\n{answers}\nesac\nexec \"{}\" \"$@\"\n", mock()));
     let r = rig_with(RigOptions { bin: Some(Some(bin)), ..Default::default() }).await;
     let limits = IndexMap::from([("grok-4.6".to_owned(), 300_000)]);
     r.open(StartSessionInput { auto_compact_limits: Some(limits), ..r.input() }).await.unwrap();
@@ -418,8 +419,8 @@ fn inspecting_grok(dir: &TempDir) -> String {
         format!(r#"exec "{}" "{}" "$@""#, node_path(), mock()),
         String::new(),
     ];
-    let bin = dir.write("grok", lines.join("\n"));
-    fs::chmod(&bin, 0o755).unwrap();
+    let bin = dir.join("grok");
+    write_executable(&bin, &lines.join("\n"));
     bin
 }
 
