@@ -40,7 +40,6 @@ async fn probe(flags: &[&str], timeout_ms: i64) -> OpencodeTestHomeProbe {
         opencode_bin: rt::process::node_path(),
         scratch_dir: root.join("scratch"),
         args: [fake.as_str()].iter().chain(flags).map(|arg| arg.to_string()).collect(),
-        path: None,
         timeout_ms: Some(timeout_ms),
     })
     .await;

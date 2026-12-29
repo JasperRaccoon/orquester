@@ -27,13 +27,12 @@ backfills its state DB from every rollout under `sessions/`. That takes tens of
 seconds or more, and Codex answers nothing until it finishes. `seedCodexHome`
 first creates `sessions/` as an empty real directory. It then runs `codex
 app-server` through `initialize`, closes stdin (Codex exits cleanly; it is
-killed if it lingers) and atomically links `sessions/` to the shared target.
+killed if it lingers) and replaces `sessions/` with a link to the shared target.
 Observed on a temp home: `state_5.sqlite` (`CODEX_STATE_DB_FILE`) exists when
 `initialize` answers. If that file is missing afterwards, the call fails, so a
-DB rename in a Codex upgrade is noticed. `codexStateDbPresent` tells callers to
-re-seed. A missing DB with an existing link means unlink, seed, then relink. A
-non-empty real `sessions/` is never replaced. Concurrent calls for the same home
-share one run, so two processes never start before the first `initialize`.
+DB rename in a Codex upgrade is noticed. It seeds a new home only: an existing
+`sessions/` is refused. `codexStateDbPresent` tells callers that a home has to
+be prepared anew.
 
 **Grok exclusions (`grok.ts`).** Grok's `[skills] ignore` skips real
 entries of an ignored directory but follows symlinked ones, and
@@ -84,11 +83,10 @@ sign-in, a closed npm registry; ~3 s). It never throws and removes its scratch.
 **Claude local plugin (`claude-plugin.ts`).** A profile chat drops the
 user setting source, so its skills and commands arrive as one generated local
 plugin: `.claude-plugin/plugin.json`, `skills/<name>/` and
-`commands/<name>.md`. The plugin is built in a staging directory and swapped in
-whole. Claude names a plugin skill `<plugin>:<dir>`. It names a plugin command
+`commands/<name>.md`. Claude names a plugin skill `<plugin>:<dir>`. It names a plugin command
 `<plugin>:<sub>:<stem>`, so `git/pr` becomes `<plugin>:git:pr`. The SDK `skills`
 allow-list matches an exact name or a `:<entry>` suffix.
-`generateClaudeLocalPlugin` returns the qualified ids as `allowlist`. Plugin
+`generateClaudeLocalPlugin` returns the qualified ids as that list. Plugin
 commands must be on that list, or they vanish from the model's listing.
 
 **Claude names (`claude-names.ts`).** A profile chat's `skills`

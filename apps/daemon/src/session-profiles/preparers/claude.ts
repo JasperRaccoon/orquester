@@ -208,7 +208,7 @@ async function prepareClaude(ctx: SessionProfilePrepareContext<"claude">): Promi
       commands
     });
     localPlugin = { path: LOCAL_PLUGIN_DIR, name };
-    allowlist.unshift(...generated.allowlist);
+    allowlist.unshift(...generated);
   }
 
   const mcpServerNames = Object.keys(mcpServers);

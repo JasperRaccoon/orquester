@@ -1,4 +1,4 @@
-//! orq-adapter-codex-3: port of 17 TypeScript modules (see plan/PORTMAP.tsv): the Codex adapter's transport, decisions, goal and
+//! orq-adapter-codex-3: port of 18 TypeScript modules (see plan/PORTMAP.tsv): the Codex adapter's transport, decisions, goal and
 //! usage trackers, OpenCode's wire shapes and session state, and `agent-isolation/`.
 //!
 //! `generated/protocol` is written by `node crates/orq-adapter-codex-1/generate.mjs orq-adapter-codex-3`; do not edit it by hand.

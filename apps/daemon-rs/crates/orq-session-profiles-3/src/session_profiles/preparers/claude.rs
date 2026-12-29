@@ -189,7 +189,7 @@ async fn prepare_claude(ctx: &SessionProfilePrepareContext) -> rt::Result<Claude
         })
         .await?;
         local_plugin = Some(ClaudePreparedLocalPlugin { path: LOCAL_PLUGIN_DIR.to_owned(), name, extra: Map::new() });
-        allowlist.splice(0..0, generated.allowlist);
+        allowlist.splice(0..0, generated);
     }
 
     let mcp_server_names: Vec<String> = json::keys(&mcp_servers).into_iter().map(str::to_owned).collect();

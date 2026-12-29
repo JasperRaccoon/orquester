@@ -13,15 +13,13 @@
 //! Being undocumented, the variable is probed against the installed binary ([`probe_opencode_test_home`]) and a caller refuses a
 //! profile launch when `~/.opencode` holds config ([`opencode_home_config_items`]) and the probe did not prove the override
 //! effective.
-use orq_agent_host_session_tools_1::agent_host::support::spawn::{SpawnProviderChildOptions, describe_exit, spawn_provider_child};
-use orq_agent_host_support_2::agent_host::support::deadline::{DeadlineOptions, with_deadline};
+use super::cli_output::cli_output;
+use orq_agent_host_session_tools_1::agent_host::support::spawn::SpawnProviderChildOptions;
 use rt::fs::{self, MkdirOptions, RmOptions};
 use rt::path::join;
 use rt::sort::sort;
-use rt::{Env, Result, json, str16};
+use rt::{Env, Result, json};
 use serde_json::Value;
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
 
 /// The variable that moves the home OpenCode reads `.opencode` from (OpenCode 1.18.34).
 pub const OPENCODE_TEST_HOME_ENV: &str = "OPENCODE_TEST_HOME";
@@ -78,7 +76,6 @@ impl OpencodeTestHomeProbe {
 }
 
 const DEFAULT_PROBE_TIMEOUT_MS: i64 = 60_000;
-const PROBE_MAX_BYTES: usize = 8 * 1024 * 1024;
 const CANARY: &str = "orquester-test-home-canary";
 /// A closed port: OpenCode's plugin-dependency install fails at once, offline.
 const CLOSED_REGISTRY: &str = "http://127.0.0.1:9/";
@@ -91,8 +88,6 @@ pub struct ProbeOpencodeTestHomeOptions {
     pub scratch_dir: String,
     /// Prepended to `debug config` (a test runs a fake through `node`).
     pub args: Vec<String>,
-    /// PATH for the runs; the daemon's by default.
-    pub path: Option<String>,
     /// 60 s by default.
     pub timeout_ms: Option<i64>,
 }
@@ -114,13 +109,13 @@ pub async fn probe_opencode_test_home(options: ProbeOpencodeTestHomeOptions) -> 
 
 /// Why the variable is not effective, `None` when it is.
 async fn run_probe(options: ProbeOpencodeTestHomeOptions) -> Result<Option<String>> {
-    let ProbeOpencodeTestHomeOptions { opencode_bin, scratch_dir, args, path, timeout_ms } = options;
+    let ProbeOpencodeTestHomeOptions { opencode_bin, scratch_dir, args, timeout_ms } = options;
     let home = join(&[&scratch_dir, "home"]);
     let empty = join(&[&scratch_dir, "empty"]);
     fs::mkdir(&join(&[&home, ".opencode", "command"]), MkdirOptions::RECURSIVE.mode(0o700)).await?;
     fs::mkdir(&empty, MkdirOptions::RECURSIVE.mode(0o700)).await?;
     fs::write_file(&join(&[&home, ".opencode", "command", &format!("{CANARY}.md")]), "---\ndescription: canary\n---\ncanary\n").await?;
-    let path = path.or_else(|| rt::env::get("PATH")).unwrap_or_default();
+    let path = rt::env::get("PATH").unwrap_or_default();
     let run = |label: &str, extra: Option<(&str, &str)>| {
         let base = join(&[&scratch_dir, label]);
         let env: Env = [
@@ -169,45 +164,8 @@ async fn run_probe(options: ProbeOpencodeTestHomeOptions) -> Result<Option<Strin
 
 /// `opencode debug config` → the keys of its `command` object, or the error's text.
 async fn debug_config_commands(options: SpawnProviderChildOptions, timeout_ms: i64) -> std::result::Result<Vec<String>, String> {
-    let child = spawn_provider_child(options).map_err(|error| format!("opencode debug config could not start: {}", error.message()))?;
-    child.stdin.end();
-    let stdout: Rc<RefCell<Vec<u8>>> = Rc::default();
-    let stdout_bytes = Rc::new(Cell::new(0));
-    let stderr: Rc<RefCell<String>> = Rc::default();
-    let (out, bytes) = (stdout.clone(), stdout_bytes.clone());
-    child.stdout.on_data(move |chunk| {
-        if bytes.get() < PROBE_MAX_BYTES {
-            out.borrow_mut().extend_from_slice(chunk);
-        }
-        bytes.set(bytes.get() + chunk.len());
-    });
-    let err = stderr.clone();
-    child.stderr.on_data(move |chunk| {
-        let mut err = err.borrow_mut();
-        err.push_str(&rt::stream::text(chunk));
-        let kept = str16::slice_from(&err, -2048).into_owned();
-        *err = kept;
-    });
-    let (exited, expired) = (child.exited.clone(), child.clone());
-    let deadline = DeadlineOptions::new("opencode debug config", timeout_ms).on_timeout(move || expired.kill().detach());
-    let reason = match with_deadline(async move { Ok(exited.await) }, deadline).await {
-        Ok(reason) => reason,
-        Err(error) => {
-            child.kill().await;
-            return Err(error.message().to_owned());
-        }
-    };
-    if reason.code() != Some(0) {
-        let stderr = stderr.borrow();
-        let lines: Vec<&str> = str16::trim(&stderr).split('\n').collect();
-        let tail = lines[lines.len().saturating_sub(3)..].join("\n");
-        let tail = if tail.is_empty() { tail } else { format!(": {tail}") };
-        return Err(format!("opencode debug config {}{tail}", describe_exit(&reason)));
-    }
-    if stdout_bytes.get() > PROBE_MAX_BYTES {
-        return Err(format!("opencode debug config printed more than {PROBE_MAX_BYTES} bytes"));
-    }
-    let parsed = json::parse_bytes(&stdout.take()).map_err(|_| "opencode debug config did not print JSON".to_owned())?;
+    let output = cli_output(options, "opencode debug config", timeout_ms).await?;
+    let parsed = json::parse(&output).map_err(|_| "opencode debug config did not print JSON".to_owned())?;
     Ok(match parsed.get("command") {
         Some(Value::Object(command)) => command.keys().cloned().collect(),
         Some(Value::Array(command)) => (0..command.len()).map(|index| index.to_string()).collect(),

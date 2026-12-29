@@ -25,8 +25,7 @@
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { stringify } from "@decimalturn/toml-patch";
-import { withDeadline } from "../agent-host/support/deadline.ts";
-import { describeExit, spawnProviderChild } from "../agent-host/support/spawn.ts";
+import { cliOutput } from "./cli-output.ts";
 import { grokRuntimeConfig } from "./runtime-settings.ts";
 
 type Doc = Record<string, unknown>;
@@ -140,7 +139,6 @@ async function realpathOrNull(path: string): Promise<string | null> {
 export type GrokPluginNamesResult = { ok: true; names: string[] } | { ok: false; error: string };
 
 const DEFAULT_INSPECT_TIMEOUT_MS = 30_000;
-const INSPECT_MAX_BYTES = 8 * 1024 * 1024;
 
 /**
  * Runs `grok inspect --json` (with `env` — `GROK_HOME` set to the profile home
@@ -156,50 +154,15 @@ export async function grokDiscoveredPluginNames(options: {
   /** Arguments to `grokBin`; `["inspect", "--json"]` unless a test runs a fake. */
   args?: readonly string[];
 }): Promise<GrokPluginNamesResult> {
-  let child;
-  try {
-    child = spawnProviderChild({
-      command: options.grokBin,
-      args: options.args ?? ["inspect", "--json"],
-      env: { ...options.env },
-      cwd: options.cwd
-    });
-  } catch (error) {
-    return { ok: false, error: `grok inspect could not start: ${error instanceof Error ? error.message : String(error)}` };
-  }
-  child.stdin.end();
-  const stdout: Buffer[] = [];
-  let stdoutBytes = 0;
-  let stderr = "";
-  child.stdout.on("data", (chunk: Buffer) => {
-    if (stdoutBytes < INSPECT_MAX_BYTES) stdout.push(chunk);
-    stdoutBytes += chunk.length;
+  const report = await cliOutput({
+    command: options.grokBin,
+    args: options.args ?? ["inspect", "--json"],
+    env: options.env,
+    cwd: options.cwd,
+    label: "grok inspect --json",
+    timeoutMs: options.timeoutMs ?? DEFAULT_INSPECT_TIMEOUT_MS
   });
-  child.stderr.on("data", (chunk: Buffer) => {
-    stderr = (stderr + chunk.toString("utf8")).slice(-2048);
-  });
-  const timeoutMs = options.timeoutMs ?? DEFAULT_INSPECT_TIMEOUT_MS;
-  let reason;
-  try {
-    reason = await withDeadline(child.exited, {
-      label: "grok inspect --json",
-      timeoutMs,
-      onTimeout: () => {
-        void child.kill();
-      }
-    });
-  } catch (error) {
-    await child.kill();
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  }
-  const tail = stderr.trim().split("\n").slice(-3).join("\n");
-  if (reason.kind !== "exit" || reason.code !== 0) {
-    return { ok: false, error: `grok inspect --json ${describeExit(reason)}${tail ? `: ${tail}` : ""}` };
-  }
-  if (stdoutBytes > INSPECT_MAX_BYTES) {
-    return { ok: false, error: `grok inspect --json printed more than ${INSPECT_MAX_BYTES} bytes` };
-  }
-  return parsePluginNames(Buffer.concat(stdout).toString("utf8"));
+  return report.ok ? parsePluginNames(report.stdout) : report;
 }
 
 /** `.plugins[].name` of an inspect report (exact strings; non-string names skipped). */

@@ -21,8 +21,7 @@
 
 import { mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withDeadline } from "../agent-host/support/deadline.ts";
-import { describeExit, spawnProviderChild } from "../agent-host/support/spawn.ts";
+import { cliOutput } from "./cli-output.ts";
 
 /** The variable that moves the home OpenCode reads `.opencode` from (OpenCode 1.18.34). */
 export const OPENCODE_TEST_HOME_ENV = "OPENCODE_TEST_HOME";
@@ -79,7 +78,6 @@ async function isFile(path: string): Promise<boolean> {
 export type OpencodeTestHomeProbe = { effective: true } | { effective: false; reason: string };
 
 const DEFAULT_PROBE_TIMEOUT_MS = 60_000;
-const PROBE_MAX_BYTES = 8 * 1024 * 1024;
 const CANARY = "orquester-test-home-canary";
 /** A closed port: OpenCode's plugin-dependency install fails at once, offline. */
 const CLOSED_REGISTRY = "http://127.0.0.1:9/";
@@ -97,8 +95,6 @@ export async function probeOpencodeTestHome(options: {
   scratchDir: string;
   /** Prepended to `debug config` (a test runs a fake through `node`). */
   args?: readonly string[];
-  /** PATH for the runs; the daemon's by default. */
-  path?: string;
   timeoutMs?: number;
 }): Promise<OpencodeTestHomeProbe> {
   const { scratchDir } = options;
@@ -111,7 +107,7 @@ export async function probeOpencodeTestHome(options: {
     const run = async (label: string, extra: Record<string, string>): Promise<{ ok: true; commands: string[] } | { ok: false; error: string }> => {
       const base = join(scratchDir, label);
       const env: Record<string, string> = {
-        PATH: options.path ?? process.env.PATH ?? "",
+        PATH: process.env.PATH ?? "",
         HOME: home,
         TMPDIR: scratchDir,
         XDG_CONFIG_HOME: join(base, "config"),
@@ -153,52 +149,18 @@ async function debugConfigCommands(options: {
   cwd: string;
   timeoutMs?: number;
 }): Promise<{ ok: true; commands: string[] } | { ok: false; error: string }> {
-  let child;
-  try {
-    child = spawnProviderChild({
-      command: options.opencodeBin,
-      args: [...(options.args ?? []), "debug", "config"],
-      env: options.env,
-      cwd: options.cwd
-    });
-  } catch (error) {
-    return { ok: false, error: `opencode debug config could not start: ${error instanceof Error ? error.message : String(error)}` };
-  }
-  child.stdin.end();
-  const stdout: Buffer[] = [];
-  let stdoutBytes = 0;
-  let stderr = "";
-  child.stdout.on("data", (chunk: Buffer) => {
-    if (stdoutBytes < PROBE_MAX_BYTES) stdout.push(chunk);
-    stdoutBytes += chunk.length;
+  const output = await cliOutput({
+    command: options.opencodeBin,
+    args: [...(options.args ?? []), "debug", "config"],
+    env: options.env,
+    cwd: options.cwd,
+    label: "opencode debug config",
+    timeoutMs: options.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS
   });
-  child.stderr.on("data", (chunk: Buffer) => {
-    stderr = (stderr + chunk.toString("utf8")).slice(-2048);
-  });
-  const timeoutMs = options.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
-  let reason;
-  try {
-    reason = await withDeadline(child.exited, {
-      label: "opencode debug config",
-      timeoutMs,
-      onTimeout: () => {
-        void child.kill();
-      }
-    });
-  } catch (error) {
-    await child.kill();
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  }
-  const tail = stderr.trim().split("\n").slice(-3).join("\n");
-  if (reason.kind !== "exit" || reason.code !== 0) {
-    return { ok: false, error: `opencode debug config ${describeExit(reason)}${tail ? `: ${tail}` : ""}` };
-  }
-  if (stdoutBytes > PROBE_MAX_BYTES) {
-    return { ok: false, error: `opencode debug config printed more than ${PROBE_MAX_BYTES} bytes` };
-  }
+  if (!output.ok) return output;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(Buffer.concat(stdout).toString("utf8"));
+    parsed = JSON.parse(output.stdout);
   } catch {
     return { ok: false, error: "opencode debug config did not print JSON" };
   }
