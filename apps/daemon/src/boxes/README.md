@@ -81,8 +81,8 @@ Known behaviour and provider limits:
   plugin's own files, so in a box chat they run inside the box, with the box's network, tools and
   environment.
 - **Thunder Compute cannot rent boxes.** Its create call takes no startup script, user data,
-  env or name, so `orq-agent` cannot start unattended (`kinds` is empty). The provider can still
-  be connected, priced and cleaned up.
+  env or name, so `orq-agent` cannot start unattended (`kinds` is empty). The provider is
+  not listed and has no offers.
 - **TensorDock is Linux + GPU only.** Its Windows image runs no first-boot script and there is
   no snapshot API for a prepared image.
 - **Scaleway and UpCloud offer no Windows boxes.** Their Windows images run no cloud-init or

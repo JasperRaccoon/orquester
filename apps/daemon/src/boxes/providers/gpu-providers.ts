@@ -8,7 +8,7 @@
  * | vast.ai | container | `onstart` = `stagedPosixScript` (≤ 4048 chars) + env | label | live (offer search) |
  * | RunPod | container | ENTRYPOINT (`containerCommand`) + env | name + env | live (catalog) |
  * | Hyperstack | VM | cloud-init `user_data` | name + label | live (pricebook), table fallback |
- * | Thunder Compute | container | none possible — no kinds (see `thunder.ts`) | name | live (public pricing) |
+ * | Thunder Compute | container | none possible — no kinds (see `thunder.ts`) | name | none |
  * | CloudRift | VM | `cloudinit_commands` line | name + tag | live (instance types) |
  * | Massed Compute | VM | launch `command` line | name | live (inventory) |
  * | Jarvislabs | container | uploaded startup script | name | live (server meta), table fallback |
