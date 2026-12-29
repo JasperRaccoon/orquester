@@ -400,6 +400,22 @@ fn a_quoted_launch_sentence_is_not_a_launch() {
     }
 }
 
+/// "a launch tool_result that beats the task's start keeps its file on the start row"
+#[test]
+fn an_early_launch_result_keeps_its_file_on_the_start_row() {
+    let normalizer = normalizer();
+    begin(&normalizer, "turn-1");
+    launch_bash(&normalizer, json!({ "command": "pnpm test", "run_in_background": true }));
+    let output_file = format!("/tmp/{SHELL_TASK_ID}.output");
+    let text = format!(
+        "Command running in background with ID: {SHELL_TASK_ID}. Output is being written to: {output_file}. You will be notified when it \
+         completes."
+    );
+    feed(&normalizer, launch_result(&text));
+    let started = feed(&normalizer, shell_started(json!({ "is_backgrounded": true })));
+    assert_eq!(start_of(&started).linkage.output_file, Some(output_file));
+}
+
 /// "tails a command the CLI itself moved to the background"
 #[test]
 fn a_command_the_cli_moved_to_the_background_is_tailed() {
@@ -771,6 +787,22 @@ fn held_and_aliased_frames_both_carry_the_owner() {
     feed(&normalizer, old(nested_bash("toolu_2", "pwd")));
     let aliased = feed(&normalizer, old(nested_ok("toolu_2", "/w\n")));
     assert_eq!(output_deltas(&aliased), [("command_output", Some("toolu_2"), Some("turn-1"), Some("task-r"))]);
+}
+
+/// "a resumed agent's call that beats its task's start is replayed by that start, ahead of its result"
+#[test]
+fn a_call_that_beats_its_tasks_start_is_replayed_by_it() {
+    let normalizer = normalizer();
+    begin(&normalizer, "turn-1");
+    let resumed = json!({ "parent_tool_use_id": "toolu_old", "task_description": "Survey the packages" });
+    let held = feed(&normalizer, with(nested_bash("toolu_1", "ls"), &resumed));
+    assert!(of_type(&held, "item.started").is_empty(), "the call waits for its owner");
+
+    let started = feed(&normalizer, agent_started(json!({})));
+    let rows: Vec<_> = started.iter().map(|event| (event.event_type().as_str(), event.agent_id.as_deref())).collect();
+    assert_eq!(rows, [("task.started", None), ("item.started", AGENT)]);
+    let done = feed(&normalizer, with(nested_ok("toolu_1", "one\n"), &resumed));
+    assert_eq!(output_deltas(&done), [("command_output", Some("toolu_1"), Some("turn-1"), AGENT)]);
 }
 
 /// "a depth-2 agent's output carries the innermost agent, as the call's rows do"

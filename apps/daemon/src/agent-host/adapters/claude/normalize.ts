@@ -2023,14 +2023,12 @@ export class ClaudeNormalizer {
         !workflowAgent &&
         this.applyStepListToolResult(tool, readToolUseResult(message))
       ) {
-        const plan = this.planStepsFromStepList();
-        if (plan.length > 0) {
-          events.push({
-            ...this.base({ turnId: this.activeTurnId }),
-            type: "turn.plan.updated",
-            payload: { plan }
-          });
-        }
+        // An empty plan goes out too: it takes the last one off the screen.
+        events.push({
+          ...this.base({ turnId: this.activeTurnId }),
+          type: "turn.plan.updated",
+          payload: { plan: this.planStepsFromStepList() }
+        });
       }
 
       this.inFlightTools.delete(index);
@@ -2751,12 +2749,13 @@ export class ClaudeNormalizer {
         ? undefined
         : (verbatimPrompt(message.prompt) ?? verbatimPrompt(launchInput?.prompt));
 
-    // A `Workflow` call's result can beat its run's start edge: what it
-    // already said about the run is kept.
+    // A `Workflow` call's or a background Bash's result can beat the start
+    // edge: what it already said about the task is kept.
     const known = this.taskAgents.get(message.task_id);
     this.taskAgents.set(message.task_id, {
       ...(known?.runHandles !== undefined ? { runHandles: known.runHandles } : {}),
       ...(known?.phases !== undefined ? { phases: known.phases } : {}),
+      ...(known?.outputFile !== undefined ? { outputFile: known.outputFile } : {}),
       taskId: message.task_id,
       ...(message.tool_use_id !== undefined ? { toolUseId: message.tool_use_id } : {}),
       ...(message.description !== undefined
@@ -2780,11 +2779,10 @@ export class ClaudeNormalizer {
       ...(foregroundShell ? { suppressed: true } : {})
     });
 
-    const events = this.flushPendingNested();
-    if (suppressed) {
-      return events;
-    }
-    events.push(...this.surfaceTask(message.task_id, raw, prompt));
+    const events = suppressed ? [] : this.surfaceTask(message.task_id, raw, prompt);
+    // After the task is live: only a live task can own the frames that name it
+    // by its description.
+    events.push(...this.flushPendingNested());
     return events;
   }
 
@@ -3109,7 +3107,9 @@ export class ClaudeNormalizer {
       member.fingerprint = fingerprint;
 
       const linkage = this.workflowMemberLinkage(coordinatorTaskId, entry);
-      const base = this.base({ turnId: this.activeTurnId, raw });
+      // Built per row: a row's event id is its key in the thread, so two rows
+      // that shared one would replace each other.
+      const base = () => this.base({ turnId: this.activeTurnId, raw });
       const attempt = entry.attempt ?? 1;
       // A new attempt — or a slot running again after it settled, from a CLI
       // that did not count the attempt — is a new launch.
@@ -3126,7 +3126,7 @@ export class ClaudeNormalizer {
           run.tailed.delete(entry.agentId);
         }
         events.push({
-          ...base,
+          ...base(),
           type: "task.started",
           payload: {
             taskId: member.taskId,
@@ -3160,7 +3160,7 @@ export class ClaudeNormalizer {
         events.push(...this.closeInFlightToolsOf(member.taskId, raw));
         const summary = status === "completed" ? entry.resultPreview : entry.error;
         events.push({
-          ...base,
+          ...base(),
           type: "task.completed",
           payload: {
             taskId: member.taskId,
@@ -3173,7 +3173,7 @@ export class ClaudeNormalizer {
         continue;
       }
       events.push({
-        ...base,
+        ...base(),
         type: "task.progress",
         payload: {
           taskId: member.taskId,
@@ -3811,6 +3811,7 @@ export class ClaudeNormalizer {
       if (!Array.isArray(rows)) {
         return false;
       }
+      const hadSteps = this.stepList.size > 0;
       this.stepList.clear();
       for (const entry of rows) {
         if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
@@ -3829,7 +3830,7 @@ export class ClaudeNormalizer {
           blockedBy: new Set(readStringArray(row.blockedBy))
         });
       }
-      return this.stepList.size > 0;
+      return hadSteps || this.stepList.size > 0;
     }
 
     if (tool.toolName === "TaskCreate") {
@@ -3859,6 +3860,13 @@ export class ClaudeNormalizer {
     const entry = this.stepList.get(taskId);
     if (!entry) {
       return false;
+    }
+    if (tool.input.status === "deleted") {
+      this.stepList.delete(taskId);
+      for (const other of this.stepList.values()) {
+        other.blockedBy.delete(taskId);
+      }
+      return true;
     }
     let changed = false;
     const subject = trimmedString(tool.input.subject);

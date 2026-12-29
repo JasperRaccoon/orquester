@@ -225,18 +225,18 @@ impl ClaudeNormalizer {
         };
         {
             let mut agents = self.task_agents.borrow_mut();
-            // A `Workflow` call's result can beat its run's start edge: what it already said about the run is kept.
+            // A `Workflow` call's or a background Bash's result can beat the start edge: what it already said about the task is kept.
             if let Some(known) = agents.get(task_id) {
                 agent.run_handles = known.run_handles.clone();
                 agent.phases = known.phases.clone();
+                agent.output_file = known.output_file.clone();
             }
             agents.insert(task_id.to_owned(), agent);
         }
 
-        let mut events = self.flush_pending_nested();
-        if !suppressed {
-            events.extend(self.surface_task(task_id, raw, prompt));
-        }
+        let mut events = if suppressed { Vec::new() } else { self.surface_task(task_id, raw, prompt) };
+        // After the task is live: only a live task can own the frames that name it by its description.
+        events.extend(self.flush_pending_nested());
         events
     }
 

@@ -228,6 +228,39 @@ describe("claude normaliser — fixture replay", () => {
     assert.ok(stepListItems.every((event) => event.payload.itemType === "dynamic_tool_call"));
   });
 
+  it("a deleted step leaves the plan, and a list that became empty clears it", () => {
+    const { normalizer, feed } = feedable();
+    normalizer.beginTurn({ turnId: "turn-1" });
+    const plansAfter = (name: string, input: object, result: object) => {
+      feed({
+        type: "stream_event",
+        uuid: "u",
+        session_id: "s",
+        parent_tool_use_id: null,
+        event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_step", name, input } }
+      });
+      const answered = feed({
+        type: "user",
+        uuid: "u",
+        session_id: "s",
+        parent_tool_use_id: null,
+        message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_step", content: "ok" }] },
+        tool_use_result: result
+      });
+      return allOf(answered, "turn.plan.updated").map((event) => event.payload.plan);
+    };
+    plansAfter("TaskCreate", { subject: "Read" }, { task: { id: "1", subject: "Read" } });
+    plansAfter("TaskCreate", { subject: "Fix", blockedBy: ["1"] }, { task: { id: "2", subject: "Fix" } });
+    assert.deepEqual(plansAfter("TaskUpdate", { taskId: "1", status: "deleted" }, { success: true, taskId: "1" }), [
+      [{ step: "Fix", status: "pending" }]
+    ]);
+    assert.deepEqual(plansAfter("TaskUpdate", { taskId: "2", status: "deleted" }, { success: true, taskId: "2" }), [[]]);
+
+    plansAfter("TaskCreate", { subject: "Test" }, { task: { id: "3", subject: "Test" } });
+    assert.deepEqual(plansAfter("TaskList", {}, { tasks: [] }), [[]]);
+    assert.deepEqual(plansAfter("TaskList", {}, { tasks: [] }), [], "a list that was empty already is no news");
+  });
+
   it("10: an interrupt settles the turn as interrupted without a diagnostic banner", () => {
     const { events } = replayClaudeFixture("10-interrupt-mid-turn.ndjson");
     const completed = allOf(events, "turn.completed")[0]?.payload;
@@ -1451,6 +1484,22 @@ describe("claude normaliser — a background shell carries its command and its o
     }
   });
 
+  it("a launch tool_result that beats the task's start keeps its file on the start row", () => {
+    const { normalizer, feed } = feedable();
+    normalizer.beginTurn({ turnId: "turn-1" });
+    feed(bashLaunchFrame({ command: "pnpm test", run_in_background: true }));
+    feed(
+      launchToolResultFrame(
+        `Command running in background with ID: ${SHELL_TASK_ID}. Output is being written to: /tmp/${SHELL_TASK_ID}.output. You will be notified when it completes.`
+      )
+    );
+    const started = feed(taskStartedFrame({ is_backgrounded: true }));
+    assert.equal(
+      payloadOf(started.find((event) => event.type === "task.started")).outputFile,
+      `/tmp/${SHELL_TASK_ID}.output`
+    );
+  });
+
   it("tails a command the CLI itself moved to the background", () => {
     const changes: BackgroundShellChange[] = [];
     const { normalizer, feed } = feedable({ onBackgroundShell: (change) => changes.push(change) });
@@ -2292,6 +2341,25 @@ describe("claude normaliser — a subagent's call output carries the call's owne
     assert.deepEqual(
       outputDeltas(aliased).map((event) => [event.itemId, event.agentId]),
       [["toolu_2", "task-r"]]
+    );
+  });
+
+  it("a resumed agent's call that beats its task's start is replayed by that start, ahead of its result", () => {
+    const { normalizer, feed } = feedable();
+    normalizer.beginTurn({ turnId: "turn-1" });
+    const resumed = { task_description: "Survey the packages" };
+    const held = feed({ ...nestedToolUseFrame("toolu_1", "Bash", { command: "ls" }, "toolu_old"), ...resumed });
+    assert.deepEqual(allOf(held, "item.started"), [], "the call waits for its owner");
+
+    const started = feed(agentStartedFrame());
+    assert.deepEqual(
+      started.map((event) => [event.type, event.agentId]),
+      [["task.started", undefined], ["item.started", AGENT_TASK_ID]]
+    );
+    const done = feed({ ...nestedToolResultFrame("toolu_1", "one\n", { parent: "toolu_old" }), ...resumed });
+    assert.deepEqual(
+      outputDeltas(done).map((event) => [event.itemId, event.agentId]),
+      [["toolu_1", AGENT_TASK_ID]]
     );
   });
 

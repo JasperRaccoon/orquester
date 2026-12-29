@@ -72,7 +72,7 @@ impl ClaudeNormalizer {
 
     /// One snapshot's member rows. Each slot gets a `task.started` for every attempt (its prompt heads that attempt in the drill-in), then a
     /// `task.progress` carrying its state whenever something about it changed, and one `task.completed` once the attempt is over. Unchanged slots
-    /// write nothing. As in TS, one slot's rows of one snapshot share ONE envelope, event id included.
+    /// write nothing.
     pub(super) fn workflow_member_events(
         &self,
         coordinator_task_id: &str,
@@ -104,7 +104,8 @@ impl ClaudeNormalizer {
             }
 
             let linkage = self.workflow_member_linkage(coordinator_task_id, entry);
-            let base = self.active_base(Some(raw.clone()));
+            // Built per row: a row's event id is its key in the thread, so two rows that shared one would replace each other.
+            let base = || self.active_base(Some(raw.clone()));
             let attempt = entry.attempt.unwrap_or(1);
             let launched = {
                 let mut member = member.borrow_mut();
@@ -131,7 +132,7 @@ impl ClaudeNormalizer {
                     is_backgrounded: None,
                     prompt: entry.prompt_preview.clone(),
                 };
-                events.push(RuntimeEvent::new(base.clone(), RuntimeEventBody::TaskStarted(payload)));
+                events.push(RuntimeEvent::new(base(), RuntimeEventBody::TaskStarted(payload)));
             }
             self.tail_workflow_agent(coordinator_task_id, &member);
 
@@ -158,7 +159,7 @@ impl ClaudeNormalizer {
                 };
                 let payload =
                     TaskCompletedPayload { linkage, summary: summary.clone(), usage, ..TaskCompletedPayload::new(task_id, outcome) };
-                events.push(RuntimeEvent::new(base, RuntimeEventBody::TaskCompleted(payload)));
+                events.push(RuntimeEvent::new(base(), RuntimeEventBody::TaskCompleted(payload)));
                 continue;
             }
             let payload = TaskProgressPayload {
@@ -171,7 +172,7 @@ impl ClaudeNormalizer {
                 status: Some(status),
                 error: entry.error.clone(),
             };
-            events.push(RuntimeEvent::new(base, RuntimeEventBody::TaskProgress(payload)));
+            events.push(RuntimeEvent::new(base(), RuntimeEventBody::TaskProgress(payload)));
         }
         events
     }

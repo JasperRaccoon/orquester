@@ -146,11 +146,9 @@ impl ClaudeNormalizer {
             events.push(RuntimeEvent::new(self.tool_base(&tool, raw()), completed));
 
             if !is_error && !workflow_agent && self.apply_step_list_tool_result(&tool, read_tool_use_result(message)) {
-                let plan = self.plan_steps_from_step_list();
-                if !plan.is_empty() {
-                    let payload = TurnPlanUpdatedPayload { explanation: None, plan };
-                    events.push(RuntimeEvent::new(self.active_base(None), RuntimeEventBody::TurnPlanUpdated(payload)));
-                }
+                // An empty plan goes out too: it takes the last one off the screen.
+                let payload = TurnPlanUpdatedPayload { explanation: None, plan: self.plan_steps_from_step_list() };
+                events.push(RuntimeEvent::new(self.active_base(None), RuntimeEventBody::TurnPlanUpdated(payload)));
             }
 
             self.in_flight_tools.borrow_mut().shift_remove(&index);

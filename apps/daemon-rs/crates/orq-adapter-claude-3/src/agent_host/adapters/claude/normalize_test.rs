@@ -243,6 +243,44 @@ mod fixture_replay {
         assert!(items.iter().all(|payload| payload.item_type == CanonicalItemType::DynamicToolCall));
     }
 
+    /// a deleted step leaves the plan, and a list that became empty clears it
+    #[test]
+    fn a_deleted_step_leaves_the_plan() {
+        let normalizer = new_normalizer();
+        begin(&normalizer, "turn-1");
+        let plans_after = |name: &str, input: Value, result: Value| -> Vec<Value> {
+            feed(
+                &normalizer,
+                json!({
+                    "type": "stream_event", "uuid": "u", "session_id": "s", "parent_tool_use_id": null,
+                    "event": {
+                        "type": "content_block_start", "index": 0,
+                        "content_block": { "type": "tool_use", "id": "toolu_step", "name": name, "input": input }
+                    }
+                }),
+            );
+            let answered = feed(
+                &normalizer,
+                json!({
+                    "type": "user", "uuid": "u", "session_id": "s", "parent_tool_use_id": null,
+                    "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "toolu_step", "content": "ok" }] },
+                    "tool_use_result": result
+                }),
+            );
+            answered.iter().filter_map(|event| Some(json::to_value(&event.as_turn_plan_updated()?.payload.plan))).collect()
+        };
+        plans_after("TaskCreate", json!({ "subject": "Read" }), json!({ "task": { "id": "1", "subject": "Read" } }));
+        plans_after("TaskCreate", json!({ "subject": "Fix", "blockedBy": ["1"] }), json!({ "task": { "id": "2", "subject": "Fix" } }));
+        let delete = |id: &str| plans_after("TaskUpdate", json!({ "taskId": id, "status": "deleted" }), json!({ "success": true, "taskId": id }));
+        assert_eq!(delete("1"), [json!([{ "step": "Fix", "status": "pending" }])]);
+        assert_eq!(delete("2"), [json!([])]);
+
+        plans_after("TaskCreate", json!({ "subject": "Test" }), json!({ "task": { "id": "3", "subject": "Test" } }));
+        assert_eq!(plans_after("TaskList", json!({}), json!({ "tasks": [] })), [json!([])]);
+        let again = plans_after("TaskList", json!({}), json!({ "tasks": [] }));
+        assert!(again.is_empty(), "a list that was empty already is no news");
+    }
+
     /// 10: an interrupt settles the turn as interrupted without a diagnostic banner
     #[test]
     fn f10_an_interrupt_settles_the_turn_as_interrupted() {
