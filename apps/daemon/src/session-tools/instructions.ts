@@ -1,19 +1,12 @@
 /**
  * The "Orquester" instruction block of the in-chat `orquester` server:
- * composed PER THREAD by the manifest (`manifest.ts`) — a fixed part, for a
- * chat inside an automated workflow the line saying approvals are not available, and (Knowledge
- * Graph plugin) for a chat that can see at least one knowledge collection the knowledge line
- * naming them, (boxes) the machines line while the box tools are advertised, and (Device
- * simulators plugin) the devices line while the device tools are advertised, and (GPT Image plugin)
- * the images line while `generate_image` is advertised, and (machines) the machines line while a machine is
- * visible to agents. Every chat tool is
- * on in every chat, so nothing here names tools that are off. Detail stays in tool descriptions.
- * Without boxes or devices, the worst case stays under 2 048 bytes, plus exactly
- * {@link KNOWLEDGE_LINE_MAX_BYTES} when the knowledge line is present (asserted by
- * `instructions.test.ts`; {@link KNOWLEDGE_GRAPHS_LINE_MAX_BYTES} for a chat that searches several
- * knowledge graphs), and exactly 160 more with the images line. Boxes,
- * devices and images add their lines only while advertised. A knowledge
- * worker session gets {@link KNOWLEDGE_WORKER_INSTRUCTIONS} instead.
+ * composed PER THREAD by the manifest (`manifest.ts`) as a fixed part, then one line per field of
+ * {@link OrquesterInstructionsInput} that is on. Every chat tool is on in every chat, so nothing
+ * here names tools that are off. Detail stays in tool descriptions.
+ * Fixed part plus workflow line stay within 2 048 bytes; the images line adds at most 160, the
+ * knowledge line {@link KNOWLEDGE_LINE_MAX_BYTES} or {@link KNOWLEDGE_GRAPHS_LINE_MAX_BYTES}
+ * (asserted by `instructions.test.ts`); the other lines have no cap. A knowledge worker session
+ * gets {@link KNOWLEDGE_WORKER_INSTRUCTIONS} instead.
  *
  * Pure: the daemon composes it; the agent host only passes it on.
  */
@@ -96,10 +89,7 @@ const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
  * do not fit become "… (+N more)" — the chat finds them with knowledge_collections.
  */
 function knowledgeLine(names: readonly string[]): string | null {
-  const clean = names
-    .map((name) => [...name.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim()])
-    .filter((chars) => chars.length > 0)
-    .map((chars) => (chars.length > KNOWLEDGE_NAME_MAX_CHARS ? `${chars.slice(0, KNOWLEDGE_NAME_MAX_CHARS - 1).join("")}…` : chars.join("")));
+  const clean = names.map(cleanKnowledgeName).filter((name) => name.length > 0);
   if (clean.length === 0) return null;
   const line = (shown: number): string => {
     const listed = clean.slice(0, shown);

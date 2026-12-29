@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import Fastify from "fastify";
 import type { AgentAdapterId } from "@orquester/api/agent-chat";
@@ -29,14 +29,45 @@ async function write(path: string, text: string): Promise<void> {
   await writeFile(path, text);
 }
 
+const homesOf = (home: string): AgentHomes => ({
+  home, claudeDir: join(home, ".claude"), claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"),
+  grokHome: join(home, ".grok"), opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
+});
+
+/** The real detector behind its real route, read through the daemon's in-process API shape. */
+async function detectorApi(
+  t: TestContext,
+  opts: { bearer?: string; homes: AgentHomes; accountHomes?: Partial<Record<AgentAdapterId, { id: string; home: string }[]>>; workspaces: string; root: string }
+): Promise<DaemonApi> {
+  const detector = new DaemonMcpDetector(
+    { verifyBearer: (token) => token === opts.bearer, httpPort: () => PORT, publicOrigins: () => [], env: () => undefined },
+    {
+      homes: opts.homes,
+      accountHomes: async (agent) => opts.accountHomes?.[agent] ?? [],
+      projects: () => listProjectDirs(opts.workspaces),
+      workspacesRoot: () => opts.workspaces
+    }
+  );
+  const app = Fastify();
+  registerDaemonMcpServersRoutes(app, { detector, mode: "local" });
+  await app.ready();
+  t.after(() => app.close());
+  return {
+    fsRoot: opts.root,
+    workspacesDir: opts.workspaces,
+    async request(method: string, path: string, req?: { query?: Record<string, string> }) {
+      const query = req?.query ? `?${new URLSearchParams(req.query).toString()}` : "";
+      const res = await app.inject({ method: method as "GET", url: `${path}${query}` });
+      return { status: res.statusCode, body: res.body ? res.json() : null };
+    }
+  } as unknown as DaemonApi;
+}
+
 test("a user MCP server carrying this daemon's bearer is denied in the chat manifest of every provider (Grok: also the Claude servers it inherits, in an account home)", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-deny-e2e-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
-  const homes: AgentHomes = {
-    home, claudeDir: join(home, ".claude"), claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"), opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = homesOf(home);
   const workspaces = join(root, "workspaces");
   const project = join(workspaces, "acme", "api");
   await mkdir(project, { recursive: true });
@@ -70,28 +101,10 @@ test("a user MCP server carrying this daemon's bearer is denied in the chat mani
     }
   }));
 
-  // The real detector and route, read through the daemon's in-process API shape.
-  const detector = new DaemonMcpDetector(
-    { verifyBearer: (token) => token === BEARER, httpPort: () => PORT, publicOrigins: () => [], env: () => undefined },
-    {
-      homes,
-      accountHomes: async (agent) => (agent === "grok" ? [{ id: "acct-g", home: grokAccount }] : agent === "codex" ? [{ id: "acct-c", home: codexAccount }] : []),
-      projects: () => listProjectDirs(workspaces),
-      workspacesRoot: () => workspaces
-    }
-  );
-  const app = Fastify();
-  registerDaemonMcpServersRoutes(app, { detector, mode: "local" });
-  await app.ready();
-  t.after(() => app.close());
-  const api = {
-    fsRoot: root,
-    workspacesDir: workspaces,
-    async request(method: string, path: string) {
-      const res = await app.inject({ method: method as "GET", url: path });
-      return { status: res.statusCode, body: res.body ? res.json() : null };
-    }
-  } as unknown as DaemonApi;
+  const api = await detectorApi(t, {
+    bearer: BEARER, homes, workspaces, root,
+    accountHomes: { grok: [{ id: "acct-g", home: grokAccount }], codex: [{ id: "acct-c", home: codexAccount }] }
+  });
 
   const threads: Record<string, { agentId: AgentAdapterId; home: string }> = {
     "claude-1": { agentId: "claude", home: "system" },
@@ -129,10 +142,7 @@ test("Codex: a project-level server is denied in every home, trusted or not", as
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-deny-trust-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
-  const homes: AgentHomes = {
-    home, claudeDir: join(home, ".claude"), claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"), opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = homesOf(home);
   const workspaces = join(root, "workspaces");
   const project = join(workspaces, "acme", "api");
   await mkdir(join(project, ".git"), { recursive: true });
@@ -146,29 +156,10 @@ test("Codex: a project-level server is denied in every home, trusted or not", as
   await write(join(unreadable, "config.toml"), `[projects."${project}"\ntrust_level = "trusted"\n`);
   await write(join(homes.codexHome, "config.toml"), "");
 
-  const detector = new DaemonMcpDetector(
-    { verifyBearer: () => false, httpPort: () => PORT, publicOrigins: () => [], env: () => undefined },
-    {
-      homes,
-      accountHomes: async (agent) =>
-        agent === "codex" ? [{ id: "acct-t", home: trusting }, { id: "acct-u", home: untrusting }, { id: "acct-x", home: unreadable }] : [],
-      projects: () => listProjectDirs(workspaces),
-      workspacesRoot: () => workspaces
-    }
-  );
-  const app = Fastify();
-  registerDaemonMcpServersRoutes(app, { detector, mode: "local" });
-  await app.ready();
-  t.after(() => app.close());
-  const api = {
-    fsRoot: root,
-    workspacesDir: workspaces,
-    async request(method: string, path: string, opts?: { query?: Record<string, string> }) {
-      const query = opts?.query ? `?${new URLSearchParams(opts.query).toString()}` : "";
-      const res = await app.inject({ method: method as "GET", url: `${path}${query}` });
-      return { status: res.statusCode, body: res.body ? res.json() : null };
-    }
-  } as unknown as DaemonApi;
+  const api = await detectorApi(t, {
+    homes, workspaces, root,
+    accountHomes: { codex: [{ id: "acct-t", home: trusting }, { id: "acct-u", home: untrusting }, { id: "acct-x", home: unreadable }] }
+  });
   const refresher = new SessionToolsRefresher({
     thread: (id) => ({ agentId: "codex", home: id, projectPath: project }),
     openThreads: () => [],
@@ -192,10 +183,7 @@ test("a chat whose cwd resolves outside its project, or whose project's real pat
   const root = await realpath(await mkdtemp(join(tmpdir(), "orq-deny-escape-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const home = join(root, "home");
-  const homes: AgentHomes = {
-    home, claudeDir: join(home, ".claude"), claudeJson: join(home, ".claude.json"), codexHome: join(home, ".codex"),
-    grokHome: join(home, ".grok"), opencodeDir: join(home, ".config", "opencode"), agentsSkillsDir: join(home, ".agents", "skills")
-  };
+  const homes = homesOf(home);
   const workspaces = join(root, "workspaces");
   const project = join(workspaces, "acme", "api");
   const target = join(workspaces, "acme", "web", "deep");
@@ -215,23 +203,7 @@ test("a chat whose cwd resolves outside its project, or whose project's real pat
   // A project whose real path is outside the workspaces root.
   await symlink(outside, join(workspaces, "acme", "ext"));
 
-  const detector = new DaemonMcpDetector(
-    { verifyBearer: () => false, httpPort: () => PORT, publicOrigins: () => [], env: () => undefined },
-    { homes, accountHomes: async () => [], projects: () => listProjectDirs(workspaces), workspacesRoot: () => workspaces }
-  );
-  const app = Fastify();
-  registerDaemonMcpServersRoutes(app, { detector, mode: "local" });
-  await app.ready();
-  t.after(() => app.close());
-  const api = {
-    fsRoot: root,
-    workspacesDir: workspaces,
-    async request(method: string, path: string, opts?: { query?: Record<string, string> }) {
-      const query = opts?.query ? `?${new URLSearchParams(opts.query).toString()}` : "";
-      const res = await app.inject({ method: method as "GET", url: `${path}${query}` });
-      return { status: res.statusCode, body: res.body ? res.json() : null };
-    }
-  } as unknown as DaemonApi;
+  const api = await detectorApi(t, { homes, workspaces, root });
   const threads: Record<string, { projectPath: string; canonicalProjectPath: string; cwd: string; canonicalCwd: string }> = {
     "symlinked-cwd": { projectPath: project, canonicalProjectPath: project, cwd: join(project, "link"), canonicalCwd: target },
     "uncontained-project": {

@@ -98,28 +98,12 @@ export const KNOWLEDGE_SEARCH_TOOLS: readonly string[] = ["knowledge_search", "k
 const BOX_CHAT_TOOLS: readonly string[] = ["list_boxes", "box_lend_accounts", "box_return_accounts"];
 
 /**
- * The chat tools a thread advertises, in catalog order: all of them, less the always-Admin ones for
- * a workflow-owned chat — and (boxes) less the `boxes` toolset while no box can be rented, so no
- * chat pays for tools it cannot use, but for {@link BOX_CHAT_TOOLS} in a chat running in a box; (devices) less the `devices` toolset likewise. Knowledge Graph:
- * the `knowledge` toolset only while the plugin is on, without the entry tools
- * ({@link KNOWLEDGE_SEARCH_TOOLS}) for a chat that sees no collection, and never the worker tools; a
- * worker session gets ONLY the worker tools. GPT Image: the `images` toolset only while it can make images. Machines: the
- * `machines` toolset only while one of the owner's machines is visible to agents. Tailnet previews: the `tailnet` toolset
- * only while Tailscale on the daemon host can serve HTTPS. Secrets management: the `secrets` toolset only while
- * the plugin is on.
+ * The chat tools a thread advertises, in catalog order: none always-Admin for a workflow-owned
+ * chat, each gated toolset only while its {@link ManifestInput} flag says it is usable (so no chat
+ * pays for tools it cannot use); a worker session gets ONLY the worker tools.
  */
-function advertisedChatTools(
-  catalog: readonly AnyOrquesterTool[],
-  workflowOwned: boolean,
-  boxesAvailable = false,
-  knowledge?: ManifestKnowledge,
-  devicesAvailable = false,
-  inBox = false,
-  imagesAvailable = false,
-  machinesAvailable = false,
-  tailnetAvailable = false,
-  secretsAvailable = false
-): string[] {
+function advertisedChatTools(input: ManifestInput): string[] {
+  const { thread, catalog, knowledge } = input;
   if (knowledge?.worker === true) return catalog.filter((tool) => KNOWLEDGE_WORKER_TOOLS.includes(tool.name)).map((tool) => tool.name);
   const knowledgeTool = (tool: AnyOrquesterTool): boolean => {
     if (KNOWLEDGE_WORKER_TOOLS.includes(tool.name)) return false;
@@ -130,13 +114,13 @@ function advertisedChatTools(
   return catalog
     .filter(
       (tool) =>
-        !(workflowOwned && tool.tier === "admin") &&
-        (boxesAvailable || tool.toolset !== "boxes" || (inBox && BOX_CHAT_TOOLS.includes(tool.name))) &&
-        (devicesAvailable || tool.toolset !== "devices") &&
-        (imagesAvailable || tool.toolset !== "images") &&
-        (machinesAvailable || tool.toolset !== "machines") &&
-        (tailnetAvailable || tool.toolset !== "tailnet") &&
-        (secretsAvailable || tool.toolset !== "secrets") &&
+        !(thread.workflowOwned && tool.tier === "admin") &&
+        (input.boxesAvailable || tool.toolset !== "boxes" || (thread.inBox && BOX_CHAT_TOOLS.includes(tool.name))) &&
+        (input.devicesAvailable || tool.toolset !== "devices") &&
+        (input.imagesAvailable || tool.toolset !== "images") &&
+        (input.machinesAvailable || tool.toolset !== "machines") &&
+        (input.tailnetAvailable || tool.toolset !== "tailnet") &&
+        (input.secretsAvailable || tool.toolset !== "secrets") &&
         knowledgeTool(tool)
     )
     .map((tool) => tool.name);
@@ -193,34 +177,18 @@ function denyFor(thread: ManifestThread, servers: readonly DaemonPointingServer[
 /** The manifest of one thread. */
 export function buildSessionToolsManifest(input: ManifestInput): SessionToolsManifest {
   const knowledge = input.knowledge;
-  const tools = advertisedChatTools(
-    input.catalog,
-    input.thread.workflowOwned,
-    input.boxesAvailable === true,
-    knowledge,
-    input.devicesAvailable === true,
-    input.thread.inBox === true,
-    input.imagesAvailable === true,
-    input.machinesAvailable === true,
-    input.tailnetAvailable === true,
-    input.secretsAvailable === true
-  );
+  const tools = advertisedChatTools(input);
   const instructions =
     knowledge?.worker === true
       ? KNOWLEDGE_WORKER_INSTRUCTIONS
-      : composeOrquesterInstructions({
+      : // Each line names a tool, so it is written only where that tool is advertised.
+        composeOrquesterInstructions({
           workflowOwned: input.thread.workflowOwned,
-          // The boxes line names create_box: only where it is advertised.
           boxes: tools.includes("create_box"),
-          // The devices line names list_devices: only where it is advertised.
           devices: tools.includes("list_devices"),
-          // The images line names generate_image: only where it is advertised.
           images: tools.includes("generate_image"),
-          // The machines line names list_machines: only while a machine is visible to agents.
           machines: tools.includes("list_machines"),
-          // The secrets line names run_with_secrets: only while the plugin is on.
           secrets: tools.includes("run_with_secrets"),
-          // The line names knowledge_search: only where it is advertised.
           ...(knowledge?.enabled === true && tools.includes("knowledge_search")
             ? { knowledgeCollections: knowledge.visibleCollectionNames, ...(knowledge.graphs ? { knowledgeGraphs: knowledge.graphs } : {}) }
             : {})

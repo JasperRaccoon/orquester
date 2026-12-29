@@ -110,13 +110,8 @@ pub const KNOWLEDGE_SEARCH_TOOLS: &[&str] =
 /// The `boxes` tools a chat already running in a box is advertised even while no box can be rented.
 const BOX_CHAT_TOOLS: &[&str] = &["list_boxes", "box_lend_accounts", "box_return_accounts"];
 
-/// The chat tools a thread advertises, in catalog order: all of them, less the always-Admin ones for a workflow-owned chat, and (boxes) less the
-/// `boxes` toolset while no box can be rented, so no chat pays for tools it cannot use, but for [`BOX_CHAT_TOOLS`] in a chat running in a box;
-/// (devices) less the `devices` toolset likewise. Knowledge Graph: the `knowledge` toolset only while the plugin is on, without the entry tools
-/// ([`KNOWLEDGE_SEARCH_TOOLS`]) for a chat that sees no collection, and never the worker tools; a worker session gets ONLY the worker tools. GPT
-/// Image: the `images` toolset only while it can make images. Machines: the `machines` toolset only while one of the owner's machines is visible to
-/// agents. Tailnet previews: the `tailnet` toolset only while Tailscale on the daemon host can serve HTTPS. Secrets management: the `secrets`
-/// toolset only while the plugin is on.
+/// The chat tools a thread advertises, in catalog order: none always-Admin for a workflow-owned chat, each gated toolset only while its
+/// [`ManifestInput`] flag says it is usable (so no chat pays for tools it cannot use); a worker session gets ONLY the worker tools.
 fn advertised_chat_tools(input: &ManifestInput) -> Vec<String> {
     let names = |keep: &dyn Fn(&AnyOrquesterTool) -> bool| input.catalog.iter().filter(|tool| keep(tool)).map(|tool| tool.name.clone()).collect();
     let knowledge = input.knowledge.as_ref();
@@ -201,19 +196,14 @@ pub fn build_session_tools_manifest(input: &ManifestInput) -> SessionToolsManife
     let instructions = if knowledge.is_some_and(|knowledge| knowledge.worker) {
         KNOWLEDGE_WORKER_INSTRUCTIONS.to_string()
     } else {
-        // The line names knowledge_search: only where it is advertised.
+        // Each line names a tool, so it is written only where that tool is advertised.
         let named = knowledge.filter(|knowledge| knowledge.enabled && has("knowledge_search"));
         compose_orquester_instructions(&OrquesterInstructionsInput {
             workflow_owned: input.thread.workflow_owned,
-            // The boxes line names create_box: only where it is advertised.
             boxes: has("create_box"),
-            // The devices line names list_devices: only where it is advertised.
             devices: has("list_devices"),
-            // The images line names generate_image: only where it is advertised.
             images: has("generate_image"),
-            // The machines line names list_machines: only while a machine is visible to agents.
             machines: has("list_machines"),
-            // The secrets line names run_with_secrets: only while the plugin is on.
             secrets: has("run_with_secrets"),
             knowledge_collections: named.map(|knowledge| knowledge.visible_collection_names.clone()).unwrap_or_default(),
             knowledge_graphs: named.and_then(|knowledge| knowledge.graphs.clone()),

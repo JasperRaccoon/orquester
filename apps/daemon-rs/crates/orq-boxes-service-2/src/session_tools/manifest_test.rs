@@ -207,7 +207,7 @@ fn knowledge_gating_matrix() {
         assert!(knowledge_of(&manifest.tools).is_empty());
         assert!(!mentions_knowledge(&manifest.instructions));
     }
-    // On, Global (every collection) and a profile ticking collections: the four user tools, the line naming them.
+    // On, Global (every collection) and a profile ticking collections: the user tools, the line naming them.
     for names in [vec!["SEO", "Ads", "SaaS"], vec!["SEO"]] {
         let seen = names.iter().map(|name| name.to_string()).collect();
         let manifest = build(Some(ManifestKnowledge { visible_collection_names: seen, ..knowledge() }));

@@ -1,14 +1,10 @@
 //! Port of apps/daemon/src/session-tools/instructions.ts
 //!
-//! The "Orquester" instruction block of the in-chat `orquester` server: composed PER THREAD by the
-//! manifest (`manifest`): a fixed part, for a chat inside an automated workflow the line saying approvals are not available, and (Knowledge
-//! Graph plugin) for a chat that can see at least one knowledge collection the knowledge line naming them, (boxes) the machines line while the
-//! box tools are advertised, and (Device simulators plugin) the devices line while the device tools are advertised, and (GPT Image plugin) the
-//! images line while `generate_image` is advertised, and (machines) the machines line while a machine is visible to agents. Every chat tool is
-//! on in every chat, so nothing here names tools that are off. Detail stays in tool descriptions.
-//! Without boxes or devices, the worst case stays under 2 048 bytes, plus exactly [`KNOWLEDGE_LINE_MAX_BYTES`] when the knowledge line is
-//! present (asserted by the tests; [`KNOWLEDGE_GRAPHS_LINE_MAX_BYTES`] for a chat that searches several knowledge graphs), and exactly 160 more
-//! with the images line. Boxes, devices and images add their lines only while advertised. A knowledge worker session gets
+//! The "Orquester" instruction block of the in-chat `orquester` server: composed PER THREAD by the manifest (`manifest`) as a fixed part, then one
+//! line per field of [`OrquesterInstructionsInput`] that is on. Every chat tool is on in every chat, so nothing here names tools that are off.
+//! Detail stays in tool descriptions.
+//! Fixed part plus workflow line stay within 2 048 bytes; the images line adds at most 160, the knowledge line [`KNOWLEDGE_LINE_MAX_BYTES`] or
+//! [`KNOWLEDGE_GRAPHS_LINE_MAX_BYTES`] (asserted by the tests); the other lines have no cap. A knowledge worker session gets
 //! [`KNOWLEDGE_WORKER_INSTRUCTIONS`] instead.
 //!
 //! Pure: the daemon composes it; the agent host only passes it on.

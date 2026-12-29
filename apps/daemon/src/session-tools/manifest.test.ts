@@ -146,7 +146,7 @@ test("knowledge gating matrix: plugin off/on × Global / profile with collection
     assert.deepEqual(knowledgeOf(manifest.tools), []);
     assert.doesNotMatch(manifest.instructions, /Knowledge:|knowledge_search/);
   }
-  // On, Global (every collection) and a profile ticking collections: the four user tools, the line naming them.
+  // On, Global (every collection) and a profile ticking collections: the user tools, the line naming them.
   for (const names of [["SEO", "Ads", "SaaS"], ["SEO"]]) {
     const manifest = build(knowledge({ visibleCollectionNames: names }));
     assert.deepEqual(knowledgeOf(manifest.tools), USER_KNOWLEDGE);
