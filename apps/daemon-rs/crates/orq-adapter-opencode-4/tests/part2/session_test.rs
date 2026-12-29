@@ -295,6 +295,26 @@ async fn refused_submit_fails_the_turn() {
     assert!(!harness.of_type("runtime.error").is_empty());
 }
 
+/// a session.error before the prompt's message is seen ends the turn once, and leaves the session idle for a recycle
+#[rt::test(paused)]
+async fn failure_before_the_prompts_message_leaves_no_admission() {
+    for refused in [false, true] {
+        let harness = Harness::new();
+        let session = harness.start().await;
+        let session_id = session.session_id();
+        let submit = harness.fake.hold(format!("POST /session/{session_id}/prompt_async"), move |_| if refused { boom() } else { no_content() });
+        let sending = session.send_turn(turn("hi"));
+        submit.sent().await;
+        let error = json!({ "name": "UnknownError", "data": { "message": "Model not found" } });
+        harness.fake.push(frame("session.error", &session_id, json!({ "error": error })));
+        harness.wait_for("turn.completed").await;
+        submit.answer();
+        assert_eq!(sending.await.is_err(), refused);
+        assert_eq!(rows(&harness.of_type("turn.completed"), &["payload.errorMessage"]), ["Model not found"]);
+        assert!(session.is_idle_for_recycle());
+    }
+}
+
 // --- Slash commands ---
 
 /// Its command's user message, once the turn that sent it began; the command's body.
@@ -704,7 +724,8 @@ async fn interrupt_closes_subagents() {
 /// an interrupt with NO active turn still stops all background work
 #[rt::test(paused)]
 async fn interrupt_without_a_turn_stops_background_work() {
-    // Stop is addressed to the SESSION, not to a turn, and the client omits `turnId` whenever the session is not `running`.
+    // Stop is addressed to the SESSION: the client omits `turnId` when the session is not `running`. Every roster row must close, or the
+    // background liveness never drops to null.
     let harness = Harness::new();
     let session = harness.start().await;
     let session_id = session.session_id();
@@ -713,7 +734,7 @@ async fn interrupt_without_a_turn_stops_background_work() {
     harness.wait_for("task.started").await;
 
     // The turn settles on its own; the subagent keeps running.
-    drive_turn(&harness, &session_id, &harness.fake.last_prompt());
+    drive_turn(&harness, &session_id, &sent);
     harness.fake.push(status(&session_id, "idle"));
     harness.wait_for("turn.completed").await;
     assert!(session.has_live_subagents(), "the subagent outlived the turn");
@@ -726,7 +747,6 @@ async fn interrupt_without_a_turn_stops_background_work() {
     assert_eq!(rows(&harness.of_type("task.completed"), &["payload.taskId", "payload.status"]), ["ses_child:stopped"]);
     // It really reached the provider, not just the local roster.
     assert!(!harness.fake.paths_after(before, "POST", "/abort").is_empty(), "the session abort is still issued");
-    assert!(!sent.is_empty());
 }
 
 /// a session-scoped interrupt with nothing live is a clean no-op
@@ -782,7 +802,6 @@ fn ready() -> (String, Option<String>) {
 async fn background_answer_wakes_the_parent() {
     let harness = Harness::new();
     let (session, session_id) = woken_mid_reply(&harness).await;
-    assert_eq!(harness.turns_of("turn.started"), [FIRST]);
     let order = harness.types();
     let at = |kind: &str| order.iter().position(|other| other == kind);
     assert!(at("turn.started") < at("content.delta"), "the turn opens before any row of the reply");
@@ -881,9 +900,8 @@ async fn answer_after_a_failed_turn_still_wakes_the_parent() {
     session.interrupt_turn(Some(&stopped)).await.unwrap();
     // …then a later one that launches a background task and fails: a rate limit.
     let failing = send(&session, "two").await;
-    let prompt_id = harness.fake.last_prompt();
-    harness.fake.push_all(run_begins(&session_id, &prompt_id));
-    let info = json!({ "id": "msg_two", "role": "assistant", "parentID": prompt_id, "sessionID": session_id });
+    harness.fake.push_all(run_begins(&session_id, &failing));
+    let info = json!({ "id": "msg_two", "role": "assistant", "parentID": failing, "sessionID": session_id });
     harness.fake.push(frame("message.updated", &session_id, json!({ "info": info })));
     harness.fake.push(rate_limited(&session_id));
     assert_eq!(harness.wait_for_end(&failing).await["payload"]["state"], "failed");
@@ -900,9 +918,8 @@ async fn answer_after_a_failed_turn_still_wakes_the_parent() {
 async fn turn_fails_after_launching(harness: &Harness, session: &Session, launch: Launch<'_>) {
     let session_id = session.session_id();
     let sent = send(session, "delegate it").await;
-    let prompt_id = harness.fake.last_prompt();
-    harness.fake.push_all(run_begins(&session_id, &prompt_id));
-    let info = json!({ "id": "msg_delegating", "role": "assistant", "parentID": prompt_id, "sessionID": session_id });
+    harness.fake.push_all(run_begins(&session_id, &sent));
+    let info = json!({ "id": "msg_delegating", "role": "assistant", "parentID": sent, "sessionID": session_id });
     harness.fake.push(frame("message.updated", &session_id, json!({ "info": info })));
     harness.fake.push_all(launched(&session_id, launch));
     harness.wait_for_where("task.started", |event| event["agentId"] == launch.child_id).await;
@@ -2121,15 +2138,20 @@ async fn late_busy_ends_nothing() {
 
 // --- A reconnect clears the run evidence (`parent_busy`) ---
 
+/// Drop the event stream and wait until the session has opened its next one.
+async fn reconnect(harness: &Harness) {
+    let reconnected = harness.next_stream();
+    harness.fake.end_stream();
+    reconnected.await;
+}
+
 /// The parent at rest after a run's `busy` (its `idle` not yet seen), then the stream dropped and the session reconnected, after the production delay.
 async fn reconnected_after_busy(harness: &Harness) -> (Session, String) {
     let session = harness.start().await;
     let session_id = session.session_id();
     harness.fake.push(status(&session_id, "busy"));
     harness.drained_with(&session_id, "before the gap").await;
-    let reconnected = harness.next_stream();
-    harness.fake.end_stream();
-    reconnected.await;
+    reconnect(harness).await;
     (session, session_id)
 }
 
@@ -2161,6 +2183,45 @@ async fn busy_after_a_reconnect_opens_the_turn() {
     harness.fake.push_all([reply.ends, settles(&session_id)].concat());
     harness.wait_for("turn.completed").await;
     assert_eq!(harness.turn_ends(0), ["msg_injected:completed"]);
+}
+
+/// after a reconnect, a request list that cannot be read closes no card; one that was read closes what the server forgot
+#[rt::test(paused)]
+async fn unread_request_list_closes_no_card() {
+    let harness = Harness::new();
+    let session = session_with_parked_cards(&harness).await;
+    harness.fake.runs(&[&session.session_id()]);
+    harness.fake.boom_once("GET /permission");
+    reconnect(&harness).await;
+
+    harness.wait_for_where("user-input.resolved", |event| event["requestId"] == "que_1").await;
+    assert_eq!(closings_of(&harness, "per_1"), NOTHING, "the server never said it forgot the approval");
+}
+
+/// after a reconnect, a request asked during the gap is shown, a new child's included; an ask nobody waits on is not
+#[rt::test(paused)]
+async fn request_asked_during_the_gap_is_shown() {
+    let harness = Harness::new();
+    let session = harness.start().await;
+    let session_id = session.session_id();
+    send(&session, "run it").await;
+    harness.fake.sessions.borrow_mut().insert("ses_born".to_owned(), json!({ "id": "ses_born", "directory": "/repo", "parentID": session_id }));
+    harness.fake.runs(&[&session_id, "ses_born"]);
+    harness.fake.questions_open.replace(vec![question_ask("que_born", "ses_born")]);
+    let open = json!([permission_ask("per_orphan", "ses_idle"), permission_ask("per_gap", &session_id)]);
+    let list = harness.fake.hold("GET /permission", move |_| answer(open, 200));
+    reconnect(&harness).await;
+    list.sent().await;
+    // Asked while the list is read: the list does not name it, and it is no forgotten one.
+    harness.fake.push(asks(permission_ask("per_during", &session_id)));
+    harness.wait_for_where("request.opened", |event| event["requestId"] == "per_during").await;
+    list.answer();
+
+    harness.wait_for_where("user-input.requested", |event| event["requestId"] == "que_born").await;
+    assert_eq!(rows(&harness.of_type("request.opened"), &["requestId"]), ["per_during", "per_gap"]);
+    assert_eq!(closings_of(&harness, "per_during"), NOTHING);
+    session.respond_to_approval("per_gap", ApprovalDecision::Accept, ApprovalResponseOptions::default()).await.unwrap();
+    assert_eq!(harness.fake.body_of("POST", "/permission/per_gap/reply"), json!({ "reply": "once" }));
 }
 
 // --- A request after an interrupt: shown while its asker waits, answered once it is gone ---

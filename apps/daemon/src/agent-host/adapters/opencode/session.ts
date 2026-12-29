@@ -54,6 +54,7 @@ import {
   openPermissionCard,
   settleChildSurvival,
   type NormalizeContext,
+  type NormalizeResult,
   type NormalizerSignal,
   type OpenCodeHeldRequest
 } from "./normalize.ts";
@@ -91,6 +92,7 @@ import {
 import type { OpenCodeServerHandle } from "./server.ts";
 import { readSseFrames } from "./sse.ts";
 import {
+  addRelatedSession,
   claimPrompt,
   createSessionState,
   endInterruption,
@@ -422,7 +424,7 @@ export class OpenCodeThreadSession {
       });
       const forked = await client.post<OpenCodeSessionInfo>(openCodeRoutes.fork(adopted.id), {
         timeoutMs: AGENT_HOST_DEADLINES.sessionOpenMs,
-        body: { directory: input.cwd } satisfies ForkBody
+        body: {} satisfies ForkBody
       });
       if (forked === undefined || typeof forked.id !== "string") {
         throw new Error("OpenCode session fork returned no session payload.");
@@ -568,8 +570,6 @@ export class OpenCodeThreadSession {
 
   private base(input: {
     turnId?: string | undefined;
-    itemId?: string | undefined;
-    requestId?: string | undefined;
     /** The frame that triggered this, kept for correlation. */
     raw?: unknown;
   }): RuntimeEventBase {
@@ -578,8 +578,6 @@ export class OpenCodeThreadSession {
       threadId: this.state.threadId,
       createdAt: this.deps.ctx.clock.nowIso(),
       ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
-      ...(input.itemId !== undefined ? { itemId: input.itemId } : {}),
-      ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
       providerRefs: { providerTurnId: this.state.openCodeSessionId },
       ...(input.raw === undefined
         ? {}
@@ -597,6 +595,16 @@ export class OpenCodeThreadSession {
 
   private emit(event: RuntimeEvent): void {
     this.deps.emit(event);
+  }
+
+  /** The normaliser's answer: its rows, then what to act on. */
+  private apply(result: NormalizeResult): void {
+    for (const event of result.events) {
+      this.emit(event);
+    }
+    for (const signal of result.signals) {
+      this.handleSignal(signal);
+    }
   }
 
   /** Wait `ms` before the next attempt; the stop ends it early. */
@@ -662,7 +670,7 @@ export class OpenCodeThreadSession {
     }
   }
 
-  /** Whether any subagent is still live — the `backgroundLiveness` input. */
+  /** Whether any subagent is still live (`isIdleForRecycle`). */
   hasLiveSubagents(): boolean {
     return hasLiveChildAgents(this.state);
   }
@@ -690,7 +698,6 @@ export class OpenCodeThreadSession {
       state.pendingPermissions.size === 0 &&
       state.pendingQuestions.size === 0 &&
       state.heldRequestIds.size === 0 &&
-      state.requestRelationRetries.size === 0 &&
       this.interruptFlights.size === 0 &&
       this.descendantAborts.size === 0 &&
       !this.hasLiveSubagents()
@@ -834,6 +841,8 @@ export class OpenCodeThreadSession {
     // in it, so it is no evidence for a reply after it (`claimReply`). A live
     // run says `busy` again at its next loop iteration.
     this.state.parentBusy = false;
+    // With no turn too: a background child may have asked in the gap.
+    void this.recoverPendingRequests();
     const turnId = this.state.activeTurnId;
     if (turnId === undefined) {
       return;
@@ -843,7 +852,6 @@ export class OpenCodeThreadSession {
     } else {
       this.scheduleIdleReconciliation(turnId, { type: "server.reconnected" });
     }
-    void this.recoverPendingRequests();
   }
 
   private handleFrame(data: string): void {
@@ -862,13 +870,7 @@ export class OpenCodeThreadSession {
       messageType: raw.type,
       payload: raw
     });
-    const result = normalizeOpenCodeEvent(this.state, raw, this.normalizeContext());
-    for (const event of result.events) {
-      this.emit(event);
-    }
-    for (const signal of result.signals) {
-      this.handleSignal(signal);
-    }
+    this.apply(normalizeOpenCodeEvent(this.state, raw, this.normalizeContext()));
   }
 
   private handleSignal(signal: NormalizerSignal): void {
@@ -921,9 +923,6 @@ export class OpenCodeThreadSession {
       }
       case "ancestry-probe": {
         void this.resolveAncestry(signal.sessionId, signal.raw);
-        return;
-      }
-      case "compacted": {
         return;
       }
       case "turn-woken": {
@@ -1021,7 +1020,6 @@ export class OpenCodeThreadSession {
       raw,
       warned: false,
       dirty: false,
-      running: true,
       cancelled: false
     };
     this.state.pendingIdleReconciliation = pending;
@@ -1151,10 +1149,6 @@ export class OpenCodeThreadSession {
 
         // A native command's response only arrives once generation finished,
         // so its receipt — not a submit cap — is what proves admission.
-        if (admission.requiresMessageReceipt && !admission.accepted) {
-          await this.backoff(backoffMs(attempt, 250, 2_000));
-          continue;
-        }
         if (!admission.accepted) {
           await this.backoff(backoffMs(attempt, 250, 2_000));
           continue;
@@ -1239,8 +1233,6 @@ export class OpenCodeThreadSession {
       const tokenUsage = takeTurnTokenUsage(this.state, false);
       this.state.promptAdmission = undefined;
       this.state.activeTurnId = undefined;
-      this.state.activeAgent = undefined;
-      this.state.activeVariant = undefined;
       // What the aborted run still sends is its leftovers, as after a Stop —
       // which this replaces, if one was still lingering.
       this.state.interruptedTurnId = admission.turnId;
@@ -1280,8 +1272,6 @@ export class OpenCodeThreadSession {
     const costUsd = usage?.costUsd ?? 0;
     const tokenUsage = takeTurnTokenUsage(this.state, true);
     this.state.activeTurnId = undefined;
-    this.state.activeAgent = undefined;
-    this.state.activeVariant = undefined;
     this.endInterruptionBefore(turnId);
     this.state.lastSessionErrorMessage = undefined;
     for (const requestId of this.state.autoRepliedRequestIds) {
@@ -1307,8 +1297,8 @@ export class OpenCodeThreadSession {
     this.cancelIdleReconciliation();
     const tokenUsage = turnId !== undefined ? takeTurnTokenUsage(this.state, false) : undefined;
     this.state.activeTurnId = undefined;
-    this.state.activeAgent = undefined;
-    this.state.activeVariant = undefined;
+    // The prompt may have failed before its message was seen or its submit answered.
+    this.state.promptAdmission = undefined;
     this.state.reconcileIdleStatus = false;
     if (turnId !== undefined) {
       this.endInterruptionBefore(turnId);
@@ -1348,10 +1338,9 @@ export class OpenCodeThreadSession {
    * over and nothing of it may keep dropping the parent's output
    * (`suppressInterruptedOutput` in `normalize.ts`) — a background answer that
    * wakes the parent later included, whose reply would otherwise never be
-   * written. Every path a turn settles by calls it: only `completeTurn` used
-   * to clear these, so a later turn that failed (a rate limit, say) left the
-   * Stop's id behind for good. The interrupted turn's own settle keeps them,
-   * as does a submit the server refused (`rollbackAdmission`): no run began.
+   * written. Every path a turn settles by must call it, a failed one
+   * too. The interrupted turn's own settle keeps them, as does a submit the
+   * server refused (`rollbackAdmission`): no run began.
    */
   private endInterruptionBefore(turnId: string): void {
     if (this.state.interruptedTurnId === turnId) {
@@ -1389,13 +1378,7 @@ export class OpenCodeThreadSession {
       // the server's word on its asker like any request (`openPermissionCard`).
       this.state.autoRepliedRequestIds.delete(request.id);
       this.state.resolvedRequestIds.delete(request.id);
-      const result = openPermissionCard(this.state, request, raw, this.normalizeContext());
-      for (const event of result.events) {
-        this.emit(event);
-      }
-      for (const signal of result.signals) {
-        this.handleSignal(signal);
-      }
+      this.apply(openPermissionCard(this.state, request, raw, this.normalizeContext()));
     }
   }
 
@@ -1432,13 +1415,7 @@ export class OpenCodeThreadSession {
       }
       this.state.heldRequestIds.delete(requestId);
       if (waits) {
-        const result = openHeldRequest(this.state, held, raw, this.normalizeContext());
-        for (const event of result.events) {
-          this.emit(event);
-        }
-        for (const signal of result.signals) {
-          this.handleSignal(signal);
-        }
+        this.apply(openHeldRequest(this.state, held, raw, this.normalizeContext()));
         return;
       }
       // Nothing waits on it: no card, and its closing frame writes no row.
@@ -1468,21 +1445,10 @@ export class OpenCodeThreadSession {
    */
   private async askerWaits(held: OpenCodeHeldRequest): Promise<boolean> {
     const [listed, statuses] = await Promise.all([
-      this.client
-        .get<unknown>(
-          held.type === "permission" ? openCodeRoutes.permissions : openCodeRoutes.questions,
-          { timeoutMs: 2_000 }
-        )
-        .then(
-          (rows) => (Array.isArray(rows) ? (rows as unknown[]) : undefined),
-          () => undefined
-        ),
+      this.listRequests(held.type),
       this.readSessionStatuses()
     ]);
-    if (
-      listed !== undefined &&
-      !listed.some((row) => isRecord(row) && row.id === held.request.id)
-    ) {
+    if (listed !== undefined && !listed.some((row) => row.id === held.request.id)) {
       return false;
     }
     return statuses === undefined || runsIn(statuses, held.request.sessionID);
@@ -1543,54 +1509,92 @@ export class OpenCodeThreadSession {
     ).catch(() => undefined);
   }
 
+  /** The rows of `GET /permission` or `GET /question`, or `undefined` when the server cannot say. */
+  private async listRequests(
+    type: OpenCodeHeldRequest["type"]
+  ): Promise<Record<string, unknown>[] | undefined> {
+    return await this.client
+      .get<unknown>(type === "permission" ? openCodeRoutes.permissions : openCodeRoutes.questions, {
+        timeoutMs: 2_000
+      })
+      .then(
+        (rows) => (Array.isArray(rows) ? rows.filter(isRecord) : undefined),
+        () => undefined
+      );
+  }
+
   /**
-   * Re-open anything `GET /permission` and `GET /question` still hold that we
-   * are not tracking, and close anything we track that the server has already
-   * forgotten. Best effort; a failure only shrinks the sweep.
+   * Bring the cards in line with what `GET /permission` and `GET /question`
+   * list: a card whose request the server has forgotten is closed, and a
+   * listed ask whose frame never reached this session is handled as if it
+   * arrived now. A list that cannot be read closes and opens nothing.
    */
   private async recoverPendingRequests(): Promise<void> {
     if (this.closed) {
       return;
     }
-    try {
-      const [permissions, questions] = await Promise.all([
-        this.client
-          .get<OpenCodePermissionRequest[]>(openCodeRoutes.permissions, { timeoutMs: 2_000 })
-          .catch(() => [] as OpenCodePermissionRequest[]),
-        this.client
-          .get<OpenCodeQuestionRequest[]>(openCodeRoutes.questions, { timeoutMs: 2_000 })
-          .catch(() => [] as OpenCodeQuestionRequest[])
-      ]);
-      const livePermissions = new Set(
-        (Array.isArray(permissions) ? permissions : [])
-          .filter((request) => this.state.relatedSessionIds.has(request.sessionID))
-          .map((request) => request.id)
-      );
-      const liveQuestions = new Set(
-        (Array.isArray(questions) ? questions : [])
-          .filter((request) => this.state.relatedSessionIds.has(request.sessionID))
-          .map((request) => request.id)
-      );
-      for (const [requestId] of [...this.state.pendingPermissions]) {
-        if (!livePermissions.has(requestId)) {
-          const out = new NormalizerEmitter(this.state, this.normalizeContext());
-          emitTerminalPermission(this.state, requestId, undefined, undefined, out);
-          for (const event of out.events) {
-            this.emit(event);
-          }
-        }
+    const state = this.state;
+    // Read before the lists are: an ask that arrives meanwhile may be missing from them.
+    const trackedPermissions = [...state.pendingPermissions.keys()];
+    const trackedQuestions = [...state.pendingQuestions.keys()];
+    const [permissions, questions] = await Promise.all([
+      this.listRequests("permission"),
+      this.listRequests("question")
+    ]);
+    if (this.closed) {
+      return;
+    }
+    const forgotten = (rows: Record<string, unknown>[] | undefined, requestId: string): boolean =>
+      rows !== undefined && !rows.some((row) => row.id === requestId);
+    const out = new NormalizerEmitter(state, this.normalizeContext());
+    for (const requestId of trackedPermissions) {
+      if (forgotten(permissions, requestId)) {
+        emitTerminalPermission(state, requestId, undefined, undefined, out);
       }
-      for (const [requestId] of [...this.state.pendingQuestions]) {
-        if (!liveQuestions.has(requestId)) {
-          const out = new NormalizerEmitter(this.state, this.normalizeContext());
-          emitTerminalQuestion(this.state, requestId, undefined, undefined, out);
-          for (const event of out.events) {
-            this.emit(event);
-          }
-        }
+    }
+    for (const requestId of trackedQuestions) {
+      if (forgotten(questions, requestId)) {
+        emitTerminalQuestion(state, requestId, undefined, undefined, out);
       }
-    } catch {
-      // Recovery is best effort by construction.
+    }
+    for (const event of out.events) {
+      this.emit(event);
+    }
+
+    const missed = [
+      ...(permissions ?? []).map((properties) => ({ type: "permission.asked", properties })),
+      ...(questions ?? []).map((properties) => ({ type: "question.asked", properties }))
+    ].filter(
+      ({ properties: { id, sessionID } }) =>
+        typeof id === "string" &&
+        typeof sessionID === "string" &&
+        !state.pendingPermissions.has(id) &&
+        !state.pendingQuestions.has(id) &&
+        !state.resolvedRequestIds.has(id) &&
+        !state.emittedTerminalRequestIds.has(id)
+    );
+    if (missed.length === 0) {
+      return;
+    }
+    // An older server keeps an aborted run's ask listed (fixture 06): its
+    // session runs nothing, so nobody waits on it.
+    const statuses = await this.readSessionStatuses();
+    if (this.closed) {
+      return;
+    }
+    for (const raw of missed) {
+      if (statuses !== undefined && !runsIn(statuses, String(raw.properties.sessionID))) {
+        continue;
+      }
+      try {
+        this.apply(normalizeOpenCodeEvent(state, raw, this.normalizeContext()));
+      } catch (error) {
+        this.deps.ctx.logger.warn("opencode listed a request that cannot be shown", {
+          threadId: state.threadId,
+          requestId: raw.properties.id,
+          error: error instanceof Error ? error.message : String(error)
+        });
+      }
     }
   }
 
@@ -1627,15 +1631,8 @@ export class OpenCodeThreadSession {
     }
     if (outcome === "descendant") {
       this.ancestryAttempts.delete(key);
-      const result = normalizeOpenCodeEvent(this.state, raw, this.normalizeContext());
-      for (const event of result.events) {
-        this.emit(event);
-      }
-      for (const signal of result.signals) {
-        if (signal.kind !== "ancestry-probe") {
-          this.handleSignal(signal);
-        }
-      }
+      const { events, signals } = normalizeOpenCodeEvent(this.state, raw, this.normalizeContext());
+      this.apply({ events, signals: signals.filter((signal) => signal.kind !== "ancestry-probe") });
       return;
     }
     if (outcome === "foreign") {
@@ -1670,7 +1667,7 @@ export class OpenCodeThreadSession {
     let sessionId: string | undefined = candidate;
     for (let depth = 0; sessionId !== undefined && depth < 32; depth += 1) {
       if (this.state.relatedSessionIds.has(sessionId)) {
-        addRelated(this.state, candidate);
+        addRelatedSession(this.state, candidate);
         return "descendant";
       }
       if (seen.has(sessionId)) {
@@ -1917,7 +1914,6 @@ export class OpenCodeThreadSession {
         generation,
         turnId,
         messageId,
-        requiresMessageReceipt: nativeCommand !== undefined,
         messageObserved: false,
         busyObserved: false,
         accepted: false,
@@ -1928,8 +1924,6 @@ export class OpenCodeThreadSession {
         recovering: false
       };
       this.state.promptAdmission = admission;
-      this.state.activeAgent = agent;
-      this.state.activeVariant = variant;
       this.state.turnTokenUsage?.promptMessageIds.add(messageId);
 
       this.updateRecord(
@@ -2108,8 +2102,6 @@ export class OpenCodeThreadSession {
     const message = error instanceof Error ? error.message : String(error);
     const tokenUsage = takeTurnTokenUsage(this.state, false);
     this.state.activeTurnId = undefined;
-    this.state.activeAgent = undefined;
-    this.state.activeVariant = undefined;
     this.updateRecord({ status: "ready" }, { activeTurnId: true });
     this.emit({
       ...this.base({ turnId: admission.turnId }),
@@ -2320,8 +2312,6 @@ export class OpenCodeThreadSession {
     const tokenUsage = takeTurnTokenUsage(this.state, false);
     if (target !== undefined && this.state.activeTurnId === target) {
       this.state.activeTurnId = undefined;
-      this.state.activeAgent = undefined;
-      this.state.activeVariant = undefined;
       this.state.promptAdmission = undefined;
       this.updateRecord({ status: "ready" }, { activeTurnId: true });
       this.emit({
@@ -2564,10 +2554,7 @@ export class OpenCodeThreadSession {
         openCodeRoutes.fork(this.state.openCodeSessionId),
         {
           timeoutMs: AGENT_HOST_DEADLINES.sessionOpenMs,
-          body: {
-            messageID: firstRemoved.info.id,
-            directory: this.state.directory
-          } satisfies ForkBody
+          body: { messageID: firstRemoved.info.id } satisfies ForkBody
         }
       );
       if (fork === undefined || typeof fork.id !== "string") {
@@ -2725,13 +2712,6 @@ export class OpenCodeThreadSession {
 function runsIn(statuses: SessionStatusMap, sessionId: string): boolean {
   const status = statuses[sessionId];
   return status !== undefined && status.type !== "idle";
-}
-
-function addRelated(state: OpenCodeSessionState, sessionId: string): void {
-  state.relatedSessionIds.add(sessionId);
-  if (state.activeTurnId !== undefined && state.turnTokenUsage !== undefined) {
-    state.turnTokenUsage.hasSubagents = true;
-  }
 }
 
 /**

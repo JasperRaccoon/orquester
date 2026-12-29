@@ -59,7 +59,7 @@ type FakeMessage = { info: { id: string; role: string }; parts: unknown[] };
 
 class FakeOpenCode {
   readonly requests: RecordedRequest[] = [];
-  readonly sessions = new Map<string, { id: string; directory: string; title?: string }>();
+  readonly sessions = new Map<string, { id: string; directory: string; title?: string; parentID?: string }>();
   statusMap: Record<string, { type: string }> = {};
   messages: FakeMessage[] = [];
   forkMessages: FakeMessage[] = [];
@@ -899,6 +899,35 @@ test("a refused submit settles the turn as failed rather than leaving it running
   assert.ok(harness.events.some((event) => event.type === "runtime.error"));
 });
 
+test("a session.error before the prompt's message is seen ends the turn once, and leaves the session idle for a recycle", async () => {
+  for (const submitted of [() => new Response(null, { status: 204 }), () => new Response("boom", { status: 500 })]) {
+    const harness = makeHarness();
+    const session = await startSession(harness);
+    const answered = deferred<void>();
+    harness.fake.overrides.set(`POST /session/${session.sessionId}/prompt_async`, async () => {
+      await answered.promise;
+      return submitted();
+    });
+    const prompted = harness.fake.nextRequest("POST", "/prompt_async");
+    const sending = session
+      .sendTurn({ threadId: "thread-1", input: "hi", attachments: [], interactionMode: "default" })
+      .catch(() => undefined);
+    await prompted;
+    harness.fake.push({
+      type: "session.error",
+      properties: { sessionID: session.sessionId, error: { name: "UnknownError", data: { message: "Model not found" } } }
+    });
+    await waitFor(harness, "turn.completed");
+    answered.resolve();
+    await sending;
+    assert.deepEqual(
+      eventsOfType(harness.events, "turn.completed").map((event) => event.payload.errorMessage),
+      ["Model not found"]
+    );
+    assert.equal(session.isIdleForRecycle(), true);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Slash commands
 // ---------------------------------------------------------------------------
@@ -1448,12 +1477,7 @@ test("a child session's question rides no turn, and so does its answer; the pare
   const harness = makeHarness();
   const session = await startSession(harness);
   const sessionId = session.sessionId;
-  const turn = await session.sendTurn({
-    threadId: "thread-1",
-    input: "delegate it",
-    attachments: [],
-    interactionMode: "default"
-  });
+  const turn = await session.sendTurn({ threadId: "thread-1", input: "delegate it", attachments: [], interactionMode: "default" });
   announceChild(harness.fake, sessionId, "digging (@explore subagent)");
   await waitFor(harness, "task.started");
   harness.fake.push({
@@ -1491,12 +1515,7 @@ test("interrupting a turn closes its subagents too", async () => {
   const harness = makeHarness();
   const session = await startSession(harness);
   const sessionId = session.sessionId;
-  const turn = await session.sendTurn({
-    threadId: "thread-1",
-    input: "delegate it",
-    attachments: [],
-    interactionMode: "default"
-  });
+  const turn = await session.sendTurn({ threadId: "thread-1", input: "delegate it", attachments: [], interactionMode: "default" });
   announceChild(harness.fake, sessionId, "digging (@explore subagent)");
   await waitFor(harness, "task.started");
 
@@ -1509,27 +1528,17 @@ test("interrupting a turn closes its subagents too", async () => {
 });
 
 test("an interrupt with NO active turn still stops all background work", async () => {
-  // Stop is addressed to the SESSION, not to a turn, and the client
-  // omits `turnId` whenever the session is not `running`. Claude and Codex
-  // early-returned here; OpenCode aborted provider-side but never closed the
-  // roster rows, so `backgroundLiveness` never dropped to null and the UI's
-  // Stop stayed on "Stopping…" forever.
+  // Stop is addressed to the SESSION: the client omits `turnId` when the session is not `running`.
+  // Every roster row must close, or `backgroundLiveness` never drops to null.
   const harness = makeHarness();
   const session = await startSession(harness);
   const sessionId = session.sessionId;
-  const turn = await session.sendTurn({
-    threadId: "thread-1",
-    input: "delegate it",
-    attachments: [],
-    interactionMode: "default"
-  });
-  const messageId = (harness.fake.find("POST", "/prompt_async")?.body as { messageID: string })
-    .messageID;
+  const turn = await session.sendTurn({ threadId: "thread-1", input: "delegate it", attachments: [], interactionMode: "default" });
   announceChild(harness.fake, sessionId, "watching (@explore subagent)");
   await waitFor(harness, "task.started");
 
   // The turn settles on its own; the subagent keeps running.
-  driveTurn(harness.fake, { sessionId, userMessageId: messageId });
+  driveTurn(harness.fake, { sessionId, userMessageId: turn.turnId });
   harness.fake.push({
     type: "session.status",
     properties: { sessionID: sessionId, status: { type: "idle" } }
@@ -1551,7 +1560,6 @@ test("an interrupt with NO active turn still stops all background work", async (
     .slice(before)
     .filter((request) => request.path.endsWith("/abort"));
   assert.ok(aborts.length >= 1, "the session abort is still issued");
-  assert.equal(turn.turnId.length > 0, true);
 });
 
 test("a session-scoped interrupt with nothing live is a clean no-op", async () => {
@@ -1628,8 +1636,6 @@ test("a background answer wakes the parent: its reply runs as a turn named by th
   const harness = makeHarness();
   const { session, sessionId } = await wokenMidReply(harness);
 
-  const started = eventsOfType(harness.events, "turn.started");
-  assert.deepEqual(started.map((event) => event.turnId), ["msg_injected"]);
   const order = typesOf(harness.events);
   assert.ok(order.indexOf("turn.started") < order.indexOf("content.delta"), "the turn opens before any row of the reply");
   assert.deepEqual(
@@ -1672,12 +1678,7 @@ test("the user's message during the woken reply steers it: one turn, which the r
   const harness = makeHarness();
   const { session, sessionId } = await wokenMidReply(harness);
 
-  const steer = await session.sendTurn({
-    threadId: "thread-1",
-    input: "check b.ts too",
-    attachments: [],
-    interactionMode: "default"
-  });
+  const steer = await session.sendTurn({ threadId: "thread-1", input: "check b.ts too", attachments: [], interactionMode: "default" });
   assert.equal(steer.turnId, "msg_injected", "the server queues it into the same run");
   const messageId = (harness.fake.find("POST", "/prompt_async")?.body as { messageID: string }).messageID;
   // Its user message, then — after the first reply ends — the reply to it, in the same run.
@@ -1747,13 +1748,10 @@ test("a Stop's leftovers end once a later turn fails: a background answer after 
   await session.interruptTurn(stopped.turnId);
   // …then a later one that launches a background task and fails: a rate limit.
   const failing = await session.sendTurn({ threadId: "thread-1", input: "two", attachments: [], interactionMode: "default" });
-  const promptId = (harness.fake.requests.filter((request) => request.path.endsWith("/prompt_async")).at(-1)?.body as {
-    messageID: string;
-  }).messageID;
   pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
+    { type: "message.updated", properties: { sessionID: sessionId, info: { id: failing.turnId, role: "user", sessionID: sessionId } } },
     { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: "msg_two", role: "assistant", parentID: promptId, sessionID: sessionId } } },
+    { type: "message.updated", properties: { sessionID: sessionId, info: { id: "msg_two", role: "assistant", parentID: failing.turnId, sessionID: sessionId } } },
     {
       type: "session.error",
       properties: {
@@ -1799,13 +1797,10 @@ async function turnFailsAfterLaunching(
 ): Promise<string> {
   const sessionId = session.sessionId;
   const turn = await session.sendTurn({ threadId: "thread-1", input: "delegate it", attachments: [], interactionMode: "default" });
-  const promptId = (harness.fake.requests.filter((request) => request.path.endsWith("/prompt_async")).at(-1)?.body as {
-    messageID: string;
-  }).messageID;
   pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
+    { type: "message.updated", properties: { sessionID: sessionId, info: { id: turn.turnId, role: "user", sessionID: sessionId } } },
     { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: "msg_delegating", role: "assistant", parentID: promptId, sessionID: sessionId } } },
+    { type: "message.updated", properties: { sessionID: sessionId, info: { id: "msg_delegating", role: "assistant", parentID: turn.turnId, sessionID: sessionId } } },
     ...launches.flatMap((launch) => childLaunch({ sessionId, ...launch }))
   ]);
   await waitFor(harness, "task.started", (event) => event.agentId === launches.at(-1)?.childId);
@@ -2095,13 +2090,8 @@ test("a rewind ends a background child still running between turns: aborted, clo
   ]);
   await waitFor(harness, "turn.completed", (event) => event.turnId === turn.turnId);
   // One call finished, one still running.
-  const finished = JSON.parse(JSON.stringify(childCall("ses_bg"))) as { properties: { part: Record<string, unknown> } };
-  finished.properties.part = {
-    ...finished.properties.part,
-    id: "prt_child_done",
-    callID: "call_child_done",
-    state: { status: "completed", title: "pwd", input: { command: "pwd" }, output: "/repo\n", metadata: { output: "/repo\n" }, time: { start: 1, end: 2 } }
-  };
+  const finished = childCallNamed("ses_bg", "call_child_done") as { properties: { part: Record<string, unknown> } };
+  finished.properties.part.state = { status: "completed", title: "pwd", input: { command: "pwd" }, output: "/repo\n", metadata: { output: "/repo\n" }, time: { start: 1, end: 2 } };
   pushAll(harness.fake, [
     { type: "session.status", properties: { sessionID: "ses_bg", status: { type: "busy" } } },
     finished,
@@ -2139,13 +2129,10 @@ test("a child whose abort frames beat the Stop's own close ends stopped — its 
     const session = await startSession(harness);
     const sessionId = session.sessionId;
     const turn = await session.sendTurn({ threadId: "thread-1", input: "delegate it", attachments: [], interactionMode: "default" });
-    const promptId = (harness.fake.requests.filter((request) => request.path.endsWith("/prompt_async")).at(-1)?.body as {
-      messageID: string;
-    }).messageID;
     const [created, running] = childLaunch({ sessionId, childId: "ses_fg", callId: "call_fg", description: "list files", background: false });
     assert.ok(created && running);
     pushAll(harness.fake, [
-      { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
+      { type: "message.updated", properties: { sessionID: sessionId, info: { id: turn.turnId, role: "user", sessionID: sessionId } } },
       { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
       created,
       running,
@@ -2263,11 +2250,8 @@ async function stoppedWithChild(harness: Harness): Promise<{ session: OpenCodeTh
   const session = await startSession(harness);
   const sessionId = session.sessionId;
   const turn = await session.sendTurn({ threadId: "thread-1", input: "delegate it", attachments: [], interactionMode: "default" });
-  const promptId = (harness.fake.requests.filter((request) => request.path.endsWith("/prompt_async")).at(-1)?.body as {
-    messageID: string;
-  }).messageID;
   pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
+    { type: "message.updated", properties: { sessionID: sessionId, info: { id: turn.turnId, role: "user", sessionID: sessionId } } },
     { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
     ...childLaunch({ sessionId, childId: "ses_bg", callId: "call_bg", description: "list files", background: true })
   ]);
@@ -2423,14 +2407,11 @@ test("a NESTED subagent that survives the Stop is relaunched too: its first star
   const session = await startSession(harness);
   const sessionId = session.sessionId;
   const turn = await session.sendTurn({ threadId: "thread-1", input: "delegate it", attachments: [], interactionMode: "default" });
-  const promptId = (harness.fake.requests.filter((request) => request.path.endsWith("/prompt_async")).at(-1)?.body as {
-    messageID: string;
-  }).messageID;
   // The child launches a grandchild of its own, in the background: the
   // grandchild's `session.created`, then the CHILD's own `task` part.
   const grandchildStart = nextStartOf(harness, "ses_gc");
   pushAll(harness.fake, [
-    { type: "message.updated", properties: { sessionID: sessionId, info: { id: promptId, role: "user", sessionID: sessionId } } },
+    { type: "message.updated", properties: { sessionID: sessionId, info: { id: turn.turnId, role: "user", sessionID: sessionId } } },
     { type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } },
     ...childLaunch({ sessionId, childId: "ses_bg", callId: "call_bg", description: "list files", background: true }),
     ...childLaunch({ sessionId: "ses_bg", childId: "ses_gc", callId: "call_gc", description: "dig deeper", background: true })
@@ -3566,22 +3547,26 @@ test("after a Stop, a busy from before the stopped run's idle ends nothing: a re
 // ---------------------------------------------------------------------------
 
 /**
- * The parent at rest after a run's `busy` — its `idle` not yet seen — then
- * the stream dropped and the session reconnected. Native virtual timers advance
+ * The stream dropped and the session reconnected. Native virtual timers advance
  * until the next stream opens; the production reconnect delay runs unchanged.
  */
+async function reconnect(harness: Harness, t: test.TestContext): Promise<void> {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const reconnected = harness.fake.nextStream();
+  harness.fake.endStream();
+  await advanceTo(t, reconnected);
+}
+
+/** The parent at rest after a run's `busy` — its `idle` not yet seen — then a reconnect. */
 async function reconnectedAfterBusy(
   harness: Harness,
   t: test.TestContext
 ): Promise<{ session: OpenCodeThreadSession; sessionId: string }> {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const session = await startSession(harness);
   const sessionId = session.sessionId;
   harness.fake.push({ type: "session.status", properties: { sessionID: sessionId, status: { type: "busy" } } });
   await drainedWith(harness, sessionId, "before the gap");
-  const reconnected = harness.fake.nextStream();
-  harness.fake.endStream();
-  await advanceTo(t, reconnected);
+  await reconnect(harness, t);
   return { session, sessionId };
 }
 
@@ -3622,6 +3607,48 @@ test("a reconnect keeps what a live run says after it: a busy after the gap stil
   pushAll(harness.fake, [...reply.ends, ...runSettles(sessionId)]);
   const completed = await waitFor(harness, "turn.completed");
   assert.deepEqual([completed.turnId, completed.payload.state], [FIRST.promptId, "completed"]);
+});
+
+test("after a reconnect, a request list that cannot be read closes no card; one that was read closes what the server forgot", async (t) => {
+  const harness = makeHarness();
+  const session = await sessionWithParkedCards(harness);
+  harness.fake.statusMap = { [session.sessionId]: { type: "busy" } };
+  harness.fake.overrides.set("GET /permission", () => new Response("boom", { status: 500 }));
+  await reconnect(harness, t);
+
+  await waitFor(harness, "user-input.resolved", (event) => event.requestId === "que_1");
+  assert.deepEqual(closingsOf(harness, "per_1"), [], "the server never said it forgot the approval");
+});
+
+test("after a reconnect, a request asked during the gap is shown, a new child's included; an ask nobody waits on is not", async (t) => {
+  const harness = makeHarness();
+  const session = await startSession(harness);
+  const sessionId = session.sessionId;
+  await session.sendTurn({ threadId: "thread-1", input: "run it", attachments: [], interactionMode: "default" });
+  harness.fake.sessions.set("ses_born", { id: "ses_born", directory: "/repo", parentID: sessionId });
+  harness.fake.statusMap = { [sessionId]: { type: "busy" }, ses_born: { type: "busy" } };
+  harness.fake.questionsOpen = [questionAsk("que_born", "ses_born")];
+  const listRead = deferred<void>();
+  harness.fake.overrides.set("GET /permission", async () => {
+    await listRead.promise;
+    return json([permissionAsk("per_orphan", "ses_idle"), permissionAsk("per_gap", sessionId)]);
+  });
+  const listing = harness.fake.nextRequest("GET", "/permission");
+  await reconnect(harness, t);
+  await listing;
+  // Asked while the list is read: the list does not name it, and it is no forgotten one.
+  harness.fake.push({ type: "permission.asked", properties: permissionAsk("per_during", sessionId) });
+  await waitFor(harness, "request.opened", (event) => event.requestId === "per_during");
+  listRead.resolve();
+
+  await waitFor(harness, "user-input.requested", (event) => event.requestId === "que_born");
+  assert.deepEqual(
+    eventsOfType(harness.events, "request.opened").map((event) => event.requestId),
+    ["per_during", "per_gap"]
+  );
+  assert.deepEqual(closingsOf(harness, "per_during"), []);
+  await session.respondToApproval("per_gap", "accept");
+  assert.deepEqual(harness.fake.find("POST", "/permission/per_gap/reply")?.body, { reply: "once" });
 });
 
 // ---------------------------------------------------------------------------

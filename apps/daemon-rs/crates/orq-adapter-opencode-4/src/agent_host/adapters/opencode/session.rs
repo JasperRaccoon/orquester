@@ -20,7 +20,7 @@ use orq_adapter_codex_3::agent_host::adapters::opencode::protocol::{
 };
 use orq_adapter_codex_3::agent_host::adapters::opencode::state::{
     CreateSessionStateInput, OpenCodeAdmissionIdle, OpenCodeCancellation, OpenCodeIdleReconciliation, OpenCodePromptAdmission, OpenCodeSessionState,
-    claim_prompt, create_session_state, end_interruption, open_turn, repoint_session, take_turn_token_usage,
+    add_related_session, claim_prompt, create_session_state, end_interruption, open_turn, repoint_session, take_turn_token_usage,
 };
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::{OpenCodeClient, OpenCodeHttpError, OpenCodeRequestOptions, is_open_code_not_found};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::normalize::{
@@ -396,7 +396,7 @@ impl OpenCodeThreadSession {
                     "opencode session was created under another directory; forking",
                     Some(json!({ "threadId": thread_id, "from": adopted.directory, "to": cwd }).into()),
                 );
-                let body = ForkBody { message_id: None, directory: Some(cwd.clone()) };
+                let body = ForkBody { message_id: None };
                 let forked = client.post::<Value>(&open_code_routes::fork(&adopted.id), bounded().body(&body)).await?;
                 let forked = get_str(&forked, &["id"]).ok_or_else(|| Error::new("OpenCode session fork returned no session payload."))?;
                 client.patch::<Value>(&open_code_routes::session(forked), bounded().body(&permission)).await?;
@@ -639,7 +639,7 @@ impl OpenCodeThreadSession {
         self.emit_all(events);
     }
 
-    /// Whether any subagent is still live: the `background_liveness` input.
+    /// Whether any subagent is still live.
     pub fn has_live_subagents(&self) -> bool {
         has_live_child_agents(&self.state.borrow())
     }
@@ -662,7 +662,6 @@ impl OpenCodeThreadSession {
             && state.pending_permissions.is_empty()
             && state.pending_questions.is_empty()
             && state.held_request_ids.is_empty()
-            && state.request_relation_retries.is_empty()
             && self.interrupt_flights.borrow().is_empty()
             && self.descendant_aborts.borrow().is_empty()
             && !has_live_child_agents(&state)
@@ -787,12 +786,13 @@ impl OpenCodeThreadSession {
             state.parent_busy = false;
             (state.active_turn_id.clone(), state.prompt_admission.clone())
         };
+        // With no turn too: a background child may have asked in the gap.
+        rt::spawn(self.clone().recover_pending_requests()).detach();
         let Some(turn_id) = turn_id else { return };
         match admission {
             Some(admission) => self.recover_admission(admission),
             None => self.schedule_idle_reconciliation(&turn_id, json!({ "type": "server.reconnected" })),
         }
-        rt::spawn(self.clone().recover_pending_requests()).detach();
     }
 
     fn handle_frame(self: &Rc<Self>, data: &str) {
@@ -838,7 +838,6 @@ impl OpenCodeThreadSession {
             NormalizerSignal::AutoReplyPermission { request, raw } => rt::spawn(self.clone().auto_reply_once(request, raw)).detach(),
             NormalizerSignal::TurnFailed { message } => self.fail_active_turn(&message),
             NormalizerSignal::AncestryProbe { session_id, raw } => rt::spawn(self.clone().resolve_ancestry(session_id, raw)).detach(),
-            NormalizerSignal::Compacted => {}
             NormalizerSignal::TurnWoken { turn_id } => {
                 // The parent's reply to a prompt the server wrote itself (a background `task` call's answer) opened this turn (`claim_reply`). From
                 // here it is any turn: the machines above settle it.
@@ -937,7 +936,6 @@ impl OpenCodeThreadSession {
             raw,
             warned: false,
             dirty: false,
-            running: true,
             cancelled: false,
         }));
         self.state.borrow_mut().pending_idle_reconciliation = Some(pending.clone());
@@ -1145,7 +1143,6 @@ impl OpenCodeThreadSession {
             let token_usage = {
                 let mut state = self.state.borrow_mut();
                 let token_usage = take_turn_token_usage(&mut state, false);
-                state.prompt_admission = None;
                 close_turn(&mut state);
                 // What the aborted run still sends is its leftovers, as after a Stop, which this replaces, if one was still lingering.
                 state.interrupted_turn_id = Some(turn_id.clone());
@@ -1381,16 +1378,9 @@ impl OpenCodeThreadSession {
     /// `respond_to_user_input`), never a reject sent on their behalf without the server's word, which 1.18.32 applies to every other ask of that
     /// session too (`Permission.reply`).
     async fn asker_waits(&self, held: &OpenCodeHeldRequest) -> bool {
-        let route = match held.r#type() {
-            OpenCodeHeldRequestType::Permission => open_code_routes::PERMISSIONS,
-            OpenCodeHeldRequestType::Question => open_code_routes::QUESTIONS,
-        };
-        let listed = self.client.get::<Value>(route, OpenCodeRequestOptions::new(2_000));
-        let statuses = self.read_session_statuses();
+        let (listed, statuses) = (self.list_requests(held.r#type()), self.read_session_statuses());
         let (listed, statuses) = (listed.await, statuses.await);
-        if let Ok(Value::Array(rows)) = &listed
-            && !rows.iter().any(|row| get_str(row, &["id"]) == Some(held.request_id()))
-        {
+        if listed.is_some_and(|rows| !lists(&rows, held.request_id())) {
             return false;
         }
         statuses.is_none_or(|statuses| runs_in(&statuses, held.session_id()))
@@ -1447,33 +1437,75 @@ impl OpenCodeThreadSession {
         .await;
     }
 
-    /// Re-open anything `GET /permission` and `GET /question` still hold that we are not tracking, and close anything we track that the server has
-    /// already forgotten. Best effort; a failure only shrinks the sweep.
+    /// The rows of `GET /permission` or `GET /question`, or `None` when the server cannot say.
+    fn list_requests(&self, kind: OpenCodeHeldRequestType) -> Promise<Option<Vec<Value>>> {
+        let route = match kind {
+            OpenCodeHeldRequestType::Permission => open_code_routes::PERMISSIONS,
+            OpenCodeHeldRequestType::Question => open_code_routes::QUESTIONS,
+        };
+        let rows = self.client.get::<Value>(route, OpenCodeRequestOptions::new(2_000));
+        rt::spawn(async move {
+            match rows.await {
+                Ok(Value::Array(rows)) => Some(rows),
+                _ => None,
+            }
+        })
+    }
+
+    /// Bring the cards in line with what `GET /permission` and `GET /question` list: a card whose request the server has forgotten is closed, and a
+    /// listed ask whose frame never reached this session is handled as if it arrived now. A list that cannot be read closes and opens nothing.
     async fn recover_pending_requests(self: Rc<Self>) {
         if self.closed.get() {
             return;
         }
-        let permissions = self.client.get::<Value>(open_code_routes::PERMISSIONS, OpenCodeRequestOptions::new(2_000));
-        let questions = self.client.get::<Value>(open_code_routes::QUESTIONS, OpenCodeRequestOptions::new(2_000));
-        let (permissions, questions) = (permissions.await, questions.await);
-        // The ids this thread's sessions have open. `None`: a row that is no row ends the sweep.
-        let live = |rows: Result<Value>| -> Option<HashSet<String>> {
-            let Ok(Value::Array(rows)) = rows else { return Some(HashSet::new()) };
-            if rows.iter().any(Value::is_null) {
-                return None;
-            }
+        // Read before the lists are: an ask that arrives meanwhile may be missing from them.
+        let (tracked_permissions, tracked_questions): (Vec<String>, Vec<String>) = {
             let state = self.state.borrow();
-            let related = rows.iter().filter(|row| get_str(row, &["sessionID"]).is_some_and(|id| state.related_session_ids.contains(id)));
-            Some(related.filter_map(|row| get_str(row, &["id"]).map(str::to_owned)).collect())
+            (state.pending_permissions.keys().cloned().collect(), state.pending_questions.keys().cloned().collect())
         };
-        let (Some(live_permissions), Some(live_questions)) = (live(permissions), live(questions)) else { return };
-        let pending: Vec<String> = self.state.borrow().pending_permissions.keys().cloned().collect();
-        for request_id in pending.iter().filter(|id| !live_permissions.contains(*id)) {
+        let (permissions, questions) = (self.list_requests(OpenCodeHeldRequestType::Permission), self.list_requests(OpenCodeHeldRequestType::Question));
+        let (permissions, questions) = (permissions.await, questions.await);
+        if self.closed.get() {
+            return;
+        }
+        let forgotten = |rows: &Option<Vec<Value>>, request_id: &str| rows.as_ref().is_some_and(|rows| !lists(rows, request_id));
+        for request_id in tracked_permissions.iter().filter(|id| forgotten(&permissions, id)) {
             self.close_permission(request_id, None);
         }
-        let pending: Vec<String> = self.state.borrow().pending_questions.keys().cloned().collect();
-        for request_id in pending.iter().filter(|id| !live_questions.contains(*id)) {
+        for request_id in tracked_questions.iter().filter(|id| forgotten(&questions, id)) {
             self.close_question(request_id, None);
+        }
+
+        let missed: Vec<(String, OpenCodeRawEvent)> = {
+            let state = self.state.borrow();
+            let known = |id: &str| {
+                state.pending_permissions.contains_key(id)
+                    || state.pending_questions.contains_key(id)
+                    || state.resolved_request_ids.contains(id)
+                    || state.emitted_terminal_request_ids.contains(id)
+            };
+            let asked = |rows: Option<Vec<Value>>, kind: &'static str| {
+                rows.unwrap_or_default().into_iter().map(move |row| OpenCodeRawEvent { id: None, r#type: kind.to_owned(), properties: Some(row) })
+            };
+            let asked = asked(permissions, "permission.asked").chain(asked(questions, "question.asked"));
+            let missed = asked.filter_map(|raw| {
+                let row = raw.properties.as_ref()?;
+                let session_id = get_str(row, &["sessionID"])?.to_owned();
+                (!known(get_str(row, &["id"])?)).then_some((session_id, raw))
+            });
+            missed.collect()
+        };
+        if missed.is_empty() {
+            return;
+        }
+        // An older server keeps an aborted run's ask listed (fixture 06): its session runs nothing, so nobody waits on it.
+        let statuses = self.read_session_statuses().await;
+        if self.closed.get() {
+            return;
+        }
+        for (_, raw) in missed.iter().filter(|(session_id, _)| statuses.as_ref().is_none_or(|statuses| runs_in(statuses, session_id))) {
+            let result = normalize_open_code_event(&mut self.state.borrow_mut(), raw, &self.normalize_context());
+            self.apply(result);
         }
     }
 
@@ -1528,7 +1560,7 @@ impl OpenCodeThreadSession {
             {
                 let mut state = self.state.borrow_mut();
                 if state.related_session_ids.contains(&session_id) {
-                    add_related(&mut state, candidate);
+                    add_related_session(&mut state, candidate);
                     return SessionRoot::Descendant;
                 }
             }
@@ -1734,14 +1766,11 @@ impl OpenCodeThreadSession {
                 generation,
                 turn_id: turn_id.clone(),
                 message_id: message_id.clone(),
-                requires_message_receipt: native_command.is_some(),
                 prior_idle,
                 prior_awaiting_busy,
                 ..OpenCodePromptAdmission::default()
             }));
             state.prompt_admission = Some(admission.clone());
-            state.active_agent = agent.clone();
-            state.active_variant = variant.clone();
             if let Some(usage) = &mut state.turn_token_usage {
                 usage.prompt_message_ids.insert(message_id.clone());
             }
@@ -2029,11 +2058,7 @@ impl OpenCodeThreadSession {
         self.close_child_agents("interrupted", CloseChildAgentsScope::All);
         let token_usage = take_turn_token_usage(&mut self.state.borrow_mut(), false);
         if target.is_some() && self.state.borrow().active_turn_id.as_deref() == target {
-            {
-                let mut state = self.state.borrow_mut();
-                close_turn(&mut state);
-                state.prompt_admission = None;
-            }
+            close_turn(&mut self.state.borrow_mut());
             self.update_record(|record| {
                 record.status = ProviderSessionStatus::Ready;
                 record.active_turn_id = None;
@@ -2216,10 +2241,7 @@ impl OpenCodeThreadSession {
         let expected_count = opening.unwrap_or(target_message_index);
 
         let bounded = || OpenCodeRequestOptions::new(AGENT_HOST_DEADLINES.session_open_ms);
-        let body = ForkBody {
-            message_id: list[expected_count].id().map(str::to_owned),
-            directory: Some(self.state.borrow().directory.clone()),
-        };
+        let body = ForkBody { message_id: list[expected_count].id().map(str::to_owned) };
         let fork = self.client.post::<Value>(&open_code_routes::fork(&source_id), bounded().body(&body)).await?;
         let fork_id = get_str(&fork, &["id"]).ok_or_else(|| Error::new("OpenCode session fork returned no session payload."))?;
         // A fork the rewind cannot use is deleted, never left in OpenCode's session list as an orphan no thread owns (as `fork.rs` does).
@@ -2338,22 +2360,25 @@ fn session_ready(reason: &str) -> RuntimeEventBody {
     RuntimeEventBody::SessionStateChanged(payload)
 }
 
-/// No turn runs any more.
+/// No turn runs any more, and no prompt of one is being admitted: it may have failed before its message was seen or its submit answered.
 fn close_turn(state: &mut OpenCodeSessionState) {
     state.active_turn_id = None;
-    state.active_agent = None;
-    state.active_variant = None;
+    state.prompt_admission = None;
 }
 
 /// `turn_id` has settled, and it is not the turn a Stop interrupted: that turn's run ended before this one's began, so the Stop's leftovers are over
 /// and nothing of it may keep dropping the parent's output (`suppress_interrupted_output` in `normalize.rs`), a background answer that wakes the parent
-/// later included, whose reply would otherwise never be written. Every path a turn settles by calls it: only `complete_turn` used to clear these, so a
-/// later turn that failed (a rate limit, say) left the Stop's id behind for good. The interrupted turn's own settle keeps them, as does a submit the
-/// server refused (`rollback_admission`): no run began.
+/// later included, whose reply would otherwise never be written. Every path a turn settles by must call it, a failed one too. The interrupted turn's own
+/// settle keeps them, as does a submit the server refused (`rollback_admission`): no run began.
 fn end_interruption_before(state: &mut OpenCodeSessionState, turn_id: &str) {
     if state.interrupted_turn_id.as_deref() != Some(turn_id) {
         end_interruption(state);
     }
+}
+
+/// Whether the server's list of requests names `request_id`.
+fn lists(rows: &[Value], request_id: &str) -> bool {
+    rows.iter().any(|row| get_str(row, &["id"]) == Some(request_id))
 }
 
 /// A 404 is success: what was to be answered or ended is gone.
@@ -2406,13 +2431,6 @@ fn abort_children(client: OpenCodeClient, visited: Rc<RefCell<HashSet<String>>>,
 /// `retry` run.
 fn runs_in(statuses: &Map<String, Value>, session_id: &str) -> bool {
     statuses.get(session_id).is_some_and(|status| get_str(status, &["type"]) != Some("idle"))
-}
-
-fn add_related(state: &mut OpenCodeSessionState, session_id: &str) {
-    state.related_session_ids.insert(session_id.to_owned());
-    if let (Some(_), Some(usage)) = (&state.active_turn_id, &mut state.turn_token_usage) {
-        usage.has_subagents = true;
-    }
 }
 
 /// `entry` as a turn: `items`, then its own info and parts.
