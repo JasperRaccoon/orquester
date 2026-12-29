@@ -989,7 +989,7 @@ function demux(
         payload: {
           message,
           class: "provider_error",
-          detail: error,
+          detail: scrubFrame(error),
           ...(failure !== undefined ? failure : {})
         }
       });

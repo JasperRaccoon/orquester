@@ -152,13 +152,15 @@ describe("a collab child never hijacks the parent's turn", () => {
     const masked = { env: { PLAIN: "[redacted]" }, accessToken: "[redacted]", header: "Bearer [redacted]" };
     const events = [
       ...normaliser.notification("some/futureNotification" as never, secret),
-      ...normaliser.notification("thread/goal/updated" as never, { threadId: PARENT, turnId: null, goal: secret })
+      ...normaliser.notification("thread/goal/updated" as never, { threadId: PARENT, turnId: null, goal: secret }),
+      ...normaliser.notification("configWarning", { summary: "Bad config", details: "Bearer orq-secret-4" })
     ];
     assert.deepEqual(
       events.map((event) => event.payload),
       [
         { message: "Unrecognised codex notification: some/futureNotification", detail: masked },
-        { message: "Unrecognised codex goal", detail: masked }
+        { message: "Unrecognised codex goal", detail: masked },
+        { message: "Bad config", detail: "Bearer [redacted]" }
       ]
     );
   });

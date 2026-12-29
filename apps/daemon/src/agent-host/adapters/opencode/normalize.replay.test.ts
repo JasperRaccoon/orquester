@@ -305,6 +305,10 @@ test("a warning about an unknown event never carries the secrets the event holds
     {
       type: "session.status",
       properties: { sessionID: "ses_1", status: { type: "retry", attempt: 2, message: "busy", headers: { plain: "orq-secret-3" } } }
+    },
+    {
+      type: "session.error",
+      properties: { sessionID: "ses_1", error: { name: "APIError", data: { message: "down", responseHeaders: { "set-cookie": "orq-secret-4" } } } }
     }
   ];
   const events = frames.flatMap((frame) => normalizeOpenCodeEvent(run.state, frame, run.ctx).events);
@@ -315,6 +319,10 @@ test("a warning about an unknown event never carries the secrets the event holds
       { sessionID: "ses_1", apiKey: "[redacted]" },
       { type: "retry", attempt: 2, message: "busy", headers: { plain: "[redacted]" } }
     ]
+  );
+  assert.deepEqual(
+    eventsOfType(events, "runtime.error").map((event) => event.payload.detail),
+    [{ name: "APIError", data: { message: "down", responseHeaders: { "set-cookie": "[redacted]" } } }]
   );
 });
 

@@ -612,7 +612,9 @@ impl CodexNormaliser {
             Method::Warning | Method::GuardianWarning => warning(string(params, "message"), None),
             // There is deliberately no `config.warning` arm; surfacing it as a runtime warning is what keeps "never dropped by a
             // catch-all". It arrives BEFORE the first request, so the session must already be listening (fixtures README observation 18).
-            Method::ConfigWarning | Method::DeprecationNotice => warning(string(params, "summary"), present(params, "details").cloned()),
+            Method::ConfigWarning | Method::DeprecationNotice => {
+                warning(string(params, "summary"), present(params, "details").map(|details| scrub_frame(details, &[])))
+            }
             Method::WindowsWorldWritableWarning => warning(json::stringify(params), None),
 
             // Account.

@@ -125,6 +125,8 @@ fn a_warning_never_carries_the_events_secrets() {
     assert_eq!(payload(&unknown[0]), expected);
     let goal = notify(&normaliser, "thread/goal/updated", &json!({ "threadId": PARENT, "turnId": null, "goal": secret }));
     assert_eq!(payload(&goal[0]), json!({ "message": "Unrecognised codex goal", "detail": masked }));
+    let config = notify(&normaliser, "configWarning", &json!({ "summary": "Bad config", "details": "Bearer orq-secret-4" }));
+    assert_eq!(payload(&config[0]), json!({ "message": "Bad config", "detail": "Bearer [redacted]" }));
 }
 
 /// "a settling turn does not reap a DIFFERENT turn's items"

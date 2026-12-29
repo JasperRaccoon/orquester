@@ -963,7 +963,7 @@ export class CodexNormaliser {
             type: "runtime.warning",
             payload: {
               message: p.summary,
-              ...(p.details !== null ? { detail: p.details } : {})
+              ...(p.details !== null ? { detail: scrubFrame(p.details) } : {})
             },
             raw: raw()
           }

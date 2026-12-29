@@ -786,7 +786,7 @@ fn demux(state: &mut OpenCodeSessionState, event: OpenCodeHandledEvent, raw: &Va
             out.emit(
                 NormalizerEventBase { raw: Some(raw), ..Default::default() },
                 RuntimeEventBody::RuntimeError(RuntimeErrorPayload {
-                    detail: error,
+                    detail: error.map(|error| scrub_frame(&error, &[])),
                     reason,
                     resets_at: resets_at.flatten(),
                     ..RuntimeErrorPayload::new(message, RuntimeErrorClass::ProviderError)
