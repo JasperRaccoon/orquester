@@ -9,7 +9,7 @@ use indexmap::{IndexMap, IndexSet};
 use orq_agent_chat_2::agent_chat::waits::register_wait;
 use orq_api_5::api_pkg::{SessionSummary, ToolsetId};
 use orq_api_agent_chat_13::api_pkg::agent_chat::UNTRUSTED_NOTICE;
-use orq_mcp_1::mcp::errors::ToolError;
+use orq_mcp_1::mcp::errors::{ToolError, invalid};
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_2::mcp::addressing::{canonical_project, resolve_project};
 use orq_mcp_4::mcp::reads::{find_session, list_sessions};
@@ -80,10 +80,10 @@ fn wait_targets(args: &WaitArgs) -> Vec<String> {
 fn check_wait_args(args: &WaitArgs) -> Result<()> {
     let given = [args.session_id.is_some(), args.session_ids.is_some(), args.project.is_some()].into_iter().filter(|given| *given).count();
     if given > 1 {
-        return Err(ToolError::new("INVALID_ARGUMENT", "Pass one of sessionId, sessionIds or project.").into());
+        return Err(invalid("Pass one of sessionId, sessionIds or project."));
     }
     if args.after.as_deref().is_some_and(|after| date::parse(after).is_nan()) {
-        return Err(ToolError::new("INVALID_ARGUMENT", "`after` must be an ISO-8601 timestamp.").into());
+        return Err(invalid("`after` must be an ISO-8601 timestamp."));
     }
     Ok(())
 }
@@ -180,7 +180,7 @@ async fn attention_wait(args: &WaitArgs, ctx: &ScopeContext, after: String, time
     } else if let Some(caller) = caller {
         // A chat's default: its own project.
         if caller.project_path.is_empty() {
-            return Err(ToolError::new("INVALID_ARGUMENT", "This chat belongs to no project: name sessionId, sessionIds or project.").into());
+            return Err(invalid("This chat belongs to no project: name sessionId, sessionIds or project."));
         }
         let own = caller.project_path.clone();
         WatchScope::select(move |s| s.project_path == own || path::resolve(&[&s.project_path]) == own)

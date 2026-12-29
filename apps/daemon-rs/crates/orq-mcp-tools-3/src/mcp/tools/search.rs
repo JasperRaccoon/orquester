@@ -11,7 +11,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeMode, THREAD_SEARCH_MAX_QUERY_CHARS, THREAD_SEARCH_MAX_RESULTS, UNTRUSTED_NOTICE, agent_chat_routes,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
+use orq_mcp_1::mcp::errors::{expect_ok, invalid};
 use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, cap_text, clip_text, result_bytes};
 use orq_mcp_2::mcp::addressing::{canonical_project, resolve_project};
 use orq_mcp_4::mcp::reads::list_sessions;
@@ -180,7 +180,7 @@ async fn scope_search_sessions(args: SearchArgs, ctx: ScopeContext) -> Result<Sc
     let project = match &args.project {
         Some(project) => resolve_project(&*ctx.api, project, Some(caller)).await?.path,
         None if caller.project_path.is_empty() => {
-            return Err(ToolError::new("INVALID_ARGUMENT", "This chat belongs to no project: pass project, or \"all\".").into());
+            return Err(invalid("This chat belongs to no project: pass project, or \"all\"."));
         }
         None => caller.project_path.clone(),
     };
@@ -191,14 +191,14 @@ async fn run_search_sessions(args: SearchArgs, ctx: CallContext) -> Result<Map<S
     let api = &*ctx.api;
     let query = str16::trim(&args.query);
     if query.is_empty() {
-        return Err(ToolError::new("INVALID_ARGUMENT", "The query is empty: pass the words to search for.").into());
+        return Err(invalid("The query is empty: pass the words to search for."));
     }
     // Refused, never clipped: the host would cut a longer query silently and answer for words the caller did not send. Counted in code
     // points, as the host and the daemon clamp it: an emoji is one character, not two. `cap_text` walks no further than one code point
     // past the limit, so a query of megabytes (the schema sets no maximum, and a /mcp body may reach 16 MiB) is refused without being
     // walked or copied whole.
     if cap_text(query, THREAD_SEARCH_MAX_QUERY_CHARS as i64).truncated {
-        return Err(ToolError::new("INVALID_ARGUMENT", format!("The query is longer than the {THREAD_SEARCH_MAX_QUERY_CHARS}-character limit.")).into());
+        return Err(invalid(format!("The query is longer than the {THREAD_SEARCH_MAX_QUERY_CHARS}-character limit.")));
     }
     let caller = ctx.caller.thread();
     let mut project_path = None;

@@ -19,7 +19,7 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
     started_turns,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonChatBoxTarget, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
+use orq_mcp_1::mcp::errors::{ToolError, expect_ok, invalid};
 use orq_mcp_1::mcp::result::{MAX_RESULT_BYTES, fit_json_bytes, json_bytes, result_bytes, to_safe_tool_error};
 use orq_mcp_2::mcp::addressing::{CanonicalProject, canonical_project, resolve_project};
 use orq_mcp_3::mcp::agents::{LoadAgentsOptions, ModelSelectionInput, ResolvedSelection, find_agent, load_agents, resolve_model_selection, validate_account_id};
@@ -500,7 +500,7 @@ async fn read_transcript_record(api: &dyn DaemonApi, args: &TranscriptArgs, max_
     let snap = read_thread(api, session_id).await?;
     let turn_count = started_turns(&snap.turns).len() as i64;
     if args.before_turn.is_some_and(|before_turn| before_turn > (turn_count + 1) as f64) {
-        return Err(ToolError::new("INVALID_ARGUMENT", before_turn_refusal(turn_count)).into());
+        return Err(invalid(before_turn_refusal(turn_count)));
     }
     let before_turn = args.before_turn.map(|before_turn| before_turn as i64);
     // Turns older than the window come from the host's thread index; a page it cannot read is reported, never thrown.
@@ -516,7 +516,7 @@ async fn read_transcript_record(api: &dyn DaemonApi, args: &TranscriptArgs, max_
     {
         let known = read.roster.iter().map(|r| r.id.as_str()).collect::<Vec<_>>().join(", ");
         let known = json::non_empty(Some(&known)).unwrap_or("none");
-        return Err(ToolError::new("INVALID_ARGUMENT", format!("No subagent \"{agent_id}\". Known: {known}.")).into());
+        return Err(invalid(format!("No subagent \"{agent_id}\". Known: {known}.")));
     }
     let unavailable = older.unavailable.as_ref().map(|unavailable| TranscriptUnavailable { turns: unavailable.turns, hint: unavailable_hint(unavailable, range.end) });
     let options = TranscriptOptions {
@@ -618,7 +618,7 @@ async fn turn_diff(api: &dyn DaemonApi, session_id: &str, turn: Option<f64>, ign
     let latest_checkpointed = snap.checkpoints.iter().fold(0, |max, c| max.max(c.checkpoint_turn_count));
     let turn_count = turn.map_or(latest_checkpointed, |turn| turn as i64);
     if turn_count < 1 {
-        return Err(ToolError::new("INVALID_ARGUMENT", "This session has no checkpointed turn yet.").into());
+        return Err(invalid("This session has no checkpointed turn yet."));
     }
     let query = [("ignoreWhitespace".to_owned(), if ignore_whitespace { "1" } else { "0" }.to_owned())].into();
     let opts = DaemonRequestOptions { query: Some(query), ..Default::default() };
@@ -825,7 +825,7 @@ async fn run_update_session(args: UpdateArgs, ctx: CallContext) -> Result<Map<St
     // Decided on the registry id first, then the thread's adapter: the GUI's `chatAccountSwitchSupported`.
     if args.account_id.is_some() && (summary.ref_id == "opencode" || snap.head.adapter.as_str() == "opencode") {
         let message = "OpenCode runs one server per project under the daemon's own identity; it has no per-session account.";
-        return Err(ToolError::new("INVALID_ARGUMENT", message).into());
+        return Err(invalid(message));
     }
     // The catalogue only when something is checked against it, so a rename or a permission change never depends on it.
     let mut selection = None;
@@ -1080,32 +1080,31 @@ async fn commanded(api: &dyn DaemonApi, session_id: &str, seq: i64) -> Result<Ma
 /// The GUI's "Rewind to here".
 async fn rewind(ctx: &CallContext, session_id: &str, keep_turns: f64) -> Result<Map<String, Value>> {
     let api = &*ctx.api;
-    let invalid = |message: String| Err(ToolError::new("INVALID_ARGUMENT", message).into());
     let summary = require_chat_session(api, session_id).await?;
     let snap = read_thread(api, session_id).await?;
     let agents = load_agents(api, LoadAgentsOptions::default()).await?;
     if !find_agent(&agents, &summary.ref_id)?.supports.rollback {
-        return invalid(format!("{} does not support conversation rollback.", summary.ref_id));
+        return Err(invalid(format!("{} does not support conversation rollback.", summary.ref_id)));
     }
     let started = started_turns(&snap.turns); // turns are counted by START ORDER (turns.rs), never by checkpoints
     let count = started.len();
     if count == 0 {
-        return invalid("This conversation has no turns to rewind.".to_owned());
+        return Err(invalid("This conversation has no turns to rewind."));
     }
     // A whole number of any size: the schema sets no maximum.
     let Some(first_dropped) = started.get(keep_turns as usize) else {
         let plural = if count == 1 { "" } else { "s" };
-        return invalid(format!("keepTurns must be between 0 and {}: this conversation has {count} started turn{plural}.", count - 1));
+        return Err(invalid(format!("keepTurns must be between 0 and {}: this conversation has {count} started turn{plural}.", count - 1)));
     };
     let keep_turns = keep_turns as usize;
     let fewest = fewest_kept_turns(&snap);
     if keep_turns < fewest {
         let why = "Cannot rewind past the last context compaction — the agent no longer holds what came before it";
-        return invalid(if fewest < count {
+        return Err(invalid(if fewest < count {
             format!("{why}. keepTurns must be between {fewest} and {}.", count - 1)
         } else {
             format!("{why}, and it happened in the latest turn: there is no turn to rewind to.")
-        });
+        }));
     }
     if is_turn_active(&summary, &snap) {
         return Err(ToolError::new("SESSION_BUSY", "Stop the current turn before rewinding.").into());
@@ -1191,7 +1190,7 @@ fn check_control_args(args: &ControlArgs) -> Result<()> {
     } else {
         return Ok(());
     };
-    Err(ToolError::new("INVALID_ARGUMENT", problem).into())
+    Err(invalid(problem))
 }
 
 async fn scope_control_session(args: ControlArgs, ctx: ScopeContext) -> Result<ScopeClaim> {

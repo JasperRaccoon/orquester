@@ -18,8 +18,8 @@ use orq_agent_chat_2::agent_chat::tool_approvals::{
     ToolApprovalAnswerRefusal, ToolApprovalCommit, ToolApprovalHooks, ToolApprovalOpenInput, ToolApprovalRegistry, ToolApprovalRegistryOptions,
 };
 use orq_api_5::api_pkg::{
-    AGENT_TOOLS_CHANGED_EVENT, AGENT_TOOLS_CHANNEL, AgentAdapterId, ApprovalFamily, ApprovalKind, ApprovalPreviewSection, ApprovalPreviewWarningLevel,
-    GrantOptionsInput, GrantScope, SessionOwner, SessionSummary, grant_options_for,
+    AGENT_TOOLS_CHANGED_EVENT, AGENT_TOOLS_CHANNEL, AgentAdapterId, ApprovalFamily, ApprovalKind, GrantOptionsInput, GrantScope, SessionOwner,
+    SessionSummary, grant_options_for,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     RuntimeMode, TOOL_APPROVAL_EVENT_TYPE, ThreadLineage, ToolApprovalAnswer, ToolApprovalErrorCode, agent_chat_routes,
@@ -28,6 +28,7 @@ use orq_config_3::config_pkg::{agent_tool_approvals_journal_file, agent_tools_fi
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_7::mcp::executor::ExecutorPorts;
+use orq_mcp_catalog_1::mcp::catalog::approval_card::caution;
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     ApprovalOutcome, ApprovalPort, ApprovalRequest, CommitGrant, CommittedGrant, Grant, GrantQuery, WorkflowInGrant,
 };
@@ -90,7 +91,7 @@ impl ApprovalPortDeps {
         // A create in a chat that holds a `workflows` grant: the new workflow joins it, and the card says so. Re-decided with the
         // caller's traits when the answer arrives.
         let joinable = self.joinable_workflow_grant(&card, &grant_options);
-        let notice = joinable.then(|| ApprovalPreviewSection::Warning { level: ApprovalPreviewWarningLevel::Caution, text: WORKFLOW_GRANT_NOTICE.into() });
+        let notice = joinable.then(|| caution(WORKFLOW_GRANT_NOTICE));
         let sections = notice.into_iter().chain(card.sections.iter().cloned()).collect();
         let card = Rc::new(card);
         // The grant an approved create joins, decided at answer time (`None`: none).

@@ -1365,10 +1365,7 @@ impl AgentBlockRun {
 
     async fn persist(&self) -> Result<()> {
         let st = &self.st;
-        let state = match json::to_value(st) {
-            Value::Object(state) => state,
-            _ => Map::new(),
-        };
+        let state = json::object_of(st);
         let wait = AgentWait {
             session_id: self.session_id(),
             command_id: st.command_id.clone().unwrap_or_default(),
