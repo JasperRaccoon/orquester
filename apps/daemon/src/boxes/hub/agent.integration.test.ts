@@ -90,8 +90,8 @@ function waitStatus(connection: BoxConnection, wanted: boolean): Promise<void> {
 
 /**
  * Resolves once the watch `watchId` reports a change of `probe`. orq-agent answers `fs.watch` before its native watch is
- * in place, and a file written until then is never reported: `probe` is written again until it is. Slower than the
- * agent's debounce, which each change restarts.
+ * in place, and a file written until then, or while the link is down, is never reported: `probe` is written again until
+ * it is. Slower than the agent's debounce, which each change restarts. Rejects when the link drops for good.
  */
 async function untilWatching(connection: BoxConnection, watchId: string, probe: string): Promise<void> {
   let watching = false;
@@ -102,6 +102,7 @@ async function untilWatching(connection: BoxConnection, watchId: string, probe: 
   while (!watching) {
     await writeFile(probe, "probe");
     await sleep(200);
+    if (!connection.connected) await connection.request("proc.list", {});
   }
   off();
 }
@@ -355,22 +356,15 @@ describe("orq-agent ↔ hub", { concurrency: false }, () => {
     await mkdir(join(dir, "node_modules"));
     const seen: BoxFsChangeEvent["changes"] = [];
     const target = join(dir, "sub", "f.txt");
-    const arrived = new Promise<void>((resolve) => {
-      const off = connection.onEvent("fs.change", (data) => {
-        const event = data as BoxFsChangeEvent;
-        if (event.watchId !== "w1") return;
-        seen.push(...event.changes);
-        if (seen.some((c) => c.path === target)) {
-          off();
-          resolve();
-        }
-      });
+    const off = connection.onEvent("fs.change", (data) => {
+      const event = data as BoxFsChangeEvent;
+      if (event.watchId === "w1") seen.push(...event.changes);
     });
     await connection.request("fs.watch", { watchId: "w1", path: dir, recursive: true, ignore: ["node_modules"] });
     await untilWatching(connection, "w1", join(dir, "sub", "probe"));
     await writeFile(join(dir, "node_modules", "x.js"), "ignored");
-    await writeFile(target, "hello");
-    await arrived;
+    await untilWatching(connection, "w1", target);
+    off();
     assert.ok(seen.some((c) => c.path === target && (c.type === "create" || c.type === "update")));
     assert.equal(seen.some((c) => c.path.includes("node_modules")), false);
     await connection.request("fs.unwatch", { watchId: "w1" });

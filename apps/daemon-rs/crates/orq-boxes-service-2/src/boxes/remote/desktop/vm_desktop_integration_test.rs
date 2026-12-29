@@ -17,7 +17,7 @@ use orq_desktops_1::desktops::manager::{CreateDesktopInput, DesktopManager, Desk
 use orq_root_5::tmux::Tmux;
 use rt::console::Logger;
 use rt::fs::{self, MkdirOptions, RmOptions, WatchOptions, sync};
-use rt::process::{SIGKILL, SIGTERM, SpawnSyncOptions, kill, spawn_sync};
+use rt::process::{SIGKILL, SIGSTOP, SIGTERM, SpawnSyncOptions, kill, spawn_sync};
 use rt::stream::{Bytes, Duplex};
 use rt::testing::{TempDir, temp_dir};
 use rt::time::timeout;
@@ -405,9 +405,12 @@ async fn a_linux_box_desktop_supports_rfb_apps_reconnects_restarts_and_teardown(
         let pane = vm.note_host(id);
         let (_, server_pid) = box_tmux(&vm.tmux_server, &["list-sessions", "-F", "#{pid}"]);
         vm.set_link(false);
-        // The restart: every process of the desktop dies at once (no trap runs, nothing writes host.exit), and so does the box's tmux server.
+        // The restart: every process of the desktop dies at once (no trap runs, nothing writes host.exit), and so does the box's tmux
+        // server, stopped first: it ends by itself with its last pane.
+        let server = server_pid.split('\n').next().unwrap().parse().unwrap();
+        kill(server, SIGSTOP).unwrap();
         kill(-pane, SIGKILL).unwrap();
-        kill(server_pid.split('\n').next().unwrap().parse().unwrap(), SIGKILL).unwrap();
+        kill(server, SIGKILL).unwrap();
         assert!(!sync::exists(&format!("{}/host.exit", vm.dir(id))));
         assert_eq!(vm.manager().get(id).unwrap().status, DesktopStatus::Running, "unseen while the link is down");
 

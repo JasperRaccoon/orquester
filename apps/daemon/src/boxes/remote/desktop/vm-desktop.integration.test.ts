@@ -1,4 +1,4 @@
-import { after, before, test } from "node:test";
+import { after, afterEach, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, watch } from "node:fs";
@@ -219,6 +219,11 @@ after(async () => {
   await rm(appdir, { recursive: true, force: true });
 });
 
+// A test that failed while the link was down leaves it up for the next one.
+afterEach(() => {
+  if (!skipReason && !connection.connected) setLink(true);
+});
+
 test("a Linux box desktop supports RFB, apps, reconnects, restarts and complete teardown", { skip: skipReason ?? false }, async (t) => {
   const created = await manager.create({ projectPath: project, projectRealPath: project, title: "VM", size: { width: 1024, height: 768 }, boxId: BOX_ID });
   const desktopId = created.id;
@@ -339,12 +344,13 @@ test("a Linux box desktop supports RFB, apps, reconnects, restarts and complete 
   {
     const pane = await hostPanePid(desktopId);
     groups.add(pane);
-    const { stdout: serverPid } = await boxTmux(["list-sessions", "-F", "#{pid}"]);
+    const server = Number((await boxTmux(["list-sessions", "-F", "#{pid}"])).stdout.split("\n")[0]);
     setLink(false);
     // The restart: every process of the desktop dies at once (no trap runs, nothing writes
-    // host.exit), and so does the box's tmux server.
+    // host.exit), and so does the box's tmux server, stopped first: it ends by itself with its last pane.
+    process.kill(server, "SIGSTOP");
     process.kill(-pane, "SIGKILL");
-    process.kill(Number(serverPid.split("\n")[0]), "SIGKILL");
+    process.kill(server, "SIGKILL");
     assert.equal(existsSync(join(boxDir(desktopId), "host.exit")), false);
     assert.equal(manager.get(desktopId)?.status, "running", "unseen while the link is down");
 

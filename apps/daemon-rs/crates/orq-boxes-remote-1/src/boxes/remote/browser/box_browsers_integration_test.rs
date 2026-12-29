@@ -298,34 +298,47 @@ async fn rig() -> Rig {
     Rig { _dir: dir, connection, state, vm, manager, page, page_url }
 }
 
-struct FrameSink(Deferred<Bytes>);
+/// Told of the first frame, or that the tab ended before one.
+struct FrameSink(Deferred<Result<Bytes>>);
 impl BrowserSink for FrameSink {
     fn on_frame(&self, jpeg: &Bytes) {
-        self.0.resolve(jpeg.clone());
+        self.0.resolve(Ok(jpeg.clone()));
     }
-    fn on_state(&self, _state: &BrowserStateMessage) {}
+    fn on_state(&self, state: &BrowserStateMessage) {
+        if matches!(state.status, BrowserStatus::Error | BrowserStatus::Crashed) {
+            self.0.reject(Error::new(format!("the tab ended ({:?})", state.status)));
+        }
+    }
     fn on_picked(&self, _payload: &BrowserPickPayload) {}
-    fn on_end(&self) {}
+    fn on_end(&self) {
+        self.0.reject(Error::new("the tab was closed"));
+    }
 }
 
-/// Subscribe; answers the first frame once one arrives (the subscribe primes one), and the subscription.
+/// Subscribe; answers the first frame once one arrives (the subscribe primes one), and the subscription. Fails when the tab ends first.
 async fn subscribe_for_frame(manager: &Rc<BrowserManager>, id: &str) -> (Bytes, Subscription) {
     let frame = Deferred::new();
     let subscription = manager.subscribe(id, Rc::new(FrameSink(frame.clone()))).await.unwrap();
     let summary = manager.get(id).unwrap();
     assert_eq!(summary.status, BrowserStatus::Running, "{:?}", summary.error_message);
-    (frame.promise().await, subscription)
+    (frame.promise().await.unwrap(), subscription)
 }
 
-fn next_update(manager: &BrowserManager, predicate: impl Fn(&BrowserSummary) -> bool + 'static) -> Promise<BrowserSummary> {
+/// The next update that satisfies `predicate`; the wait fails when the tab ends otherwise.
+fn next_update<P: Fn(&BrowserSummary) -> bool + 'static>(manager: &BrowserManager, predicate: P) -> impl Future<Output = BrowserSummary> + use<P> {
     let update = Deferred::new();
     let next = update.promise();
     manager.lifecycle.updated.on(move |summary| {
-        if !update.is_settled() && predicate(summary) {
-            update.resolve(summary.clone());
+        let satisfied = predicate(summary);
+        if !update.is_settled() && (satisfied || matches!(summary.status, BrowserStatus::Error | BrowserStatus::Crashed)) {
+            update.resolve((satisfied, summary.clone()));
         }
     });
-    next
+    async move {
+        let (satisfied, summary) = next.await;
+        assert!(satisfied, "the tab ended ({:?}) {:?}", summary.status, summary.error_message);
+        summary
+    }
 }
 
 fn is_alive(pid: Option<i64>) -> bool {
@@ -407,8 +420,7 @@ async fn a_dropped_link_evicts_the_box_chromium() {
     }
     let r = rig().await;
     let created = r.manager.create(PROJECT, Some(&r.page_url)).await.unwrap();
-    // The page is up before the link drops. TS only gets that from its priming screenshot, which waits for the first navigation;
-    // here the first frame can be the blank page's.
+    // The page is up before the link drops: the first frame can be the blank page's.
     let loaded = next_update(&r.manager, |summary| summary.title == "Box page");
     let (_, first) = subscribe_for_frame(&r.manager, &created.id).await;
     loaded.await;
@@ -424,11 +436,7 @@ async fn a_dropped_link_evicts_the_box_chromium() {
     assert!(is_alive(leftover.pid()), "the box process outlives the link, as a detached one does");
     first.off();
 
-    let stopped = Deferred::new();
-    let exits = stopped.clone();
-    let _exit = leftover.on_exit(move |_, _| _ = exits.resolve(()));
     r.connection.set_connected(true);
-    stopped.promise().await;
     r.vm.sweep_connected().await.unwrap(); // queued behind the reconnect's sweep
     assert!(!is_alive(leftover.pid()), "the reconnect's sweep stopped the leftover");
     assert!(r.state.entry(&chrome.proc_id).is_none(), "and released it");

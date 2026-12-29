@@ -209,26 +209,39 @@ async function rig(t: test.TestContext) {
   return { connection, boxes, vm, manager, pageUrl: `http://127.0.0.1:${(page.address() as AddressInfo).port}/` };
 }
 
-/** Subscribe; resolves with the first frame once one arrives (the subscribe primes one). */
+/** Why a tab's status means that what a test waits for no longer comes, if it does. */
+function tabEnd(status: BrowserSummary["status"], message = ""): Error | null {
+  return status === "error" || status === "crashed" ? new Error(`the tab ended (${status}) ${message}`) : null;
+}
+
+/** Subscribe; resolves with the first frame once one arrives (the subscribe primes one), rejects when the tab ends first. */
 async function subscribeForFrame(manager: BrowserManager, id: string): Promise<{ frame: Buffer; unsubscribe: () => void }> {
-  let resolveFrame!: (frame: Buffer) => void;
-  const frame = new Promise<Buffer>((resolve) => (resolveFrame = resolve));
+  let resolve!: (frame: Buffer) => void;
+  let reject!: (error: Error) => void;
+  const frame = new Promise<Buffer>((...settle) => ([resolve, reject] = settle));
+  frame.catch(() => undefined); // told below, by the status first
   const unsubscribe = await manager.subscribe(id, {
-    onFrame: (jpeg) => resolveFrame(jpeg),
-    onState: () => undefined,
+    onFrame: (jpeg) => resolve(jpeg),
+    onState: (state) => {
+      const end = tabEnd(state.status);
+      if (end) reject(end);
+    },
     onPicked: () => undefined,
-    onEnd: () => undefined
+    onEnd: () => reject(new Error("the tab was closed"))
   });
   assert.equal(manager.get(id)?.status, "running", manager.get(id)?.errorMessage);
   return { frame: await frame, unsubscribe };
 }
 
+/** The next update that satisfies `predicate`; rejects when the tab ends otherwise. */
 function nextUpdate(manager: BrowserManager, predicate: (summary: BrowserSummary) => boolean): Promise<BrowserSummary> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const listener = (summary: BrowserSummary): void => {
-      if (!predicate(summary)) return;
+      const end = tabEnd(summary.status, summary.errorMessage);
+      if (predicate(summary)) resolve(summary);
+      else if (end) reject(end);
+      else return;
       manager.lifecycle.off("updated", listener);
-      resolve(summary);
     };
     manager.lifecycle.on("updated", listener);
   });
@@ -314,7 +327,10 @@ test("a Linux box project's tab runs Chromium in the box: frames, navigation, no
 test("a dropped link evicts the box Chromium; the leftover is stopped on reconnect and Relaunch starts a new one", { skip: SKIP }, async (t) => {
   const r = await rig(t);
   const created = await r.manager.create(PROJECT, r.pageUrl);
+  // The page is up before the link drops: the first frame can be the blank page's.
+  const loaded = nextUpdate(r.manager, (next) => next.title === "Box page");
   const first = await subscribeForFrame(r.manager, created.id);
+  await loaded;
   const [chrome] = r.vm.list();
   const leftover = r.connection.detached.get(chrome!.procId)!.proc;
 
@@ -327,9 +343,7 @@ test("a dropped link evicts the box Chromium; the leftover is stopped on reconne
   assert.ok(isAlive(leftover.pid), "the box process outlives the link, as a detached one does");
   first.unsubscribe();
 
-  const stopped = once(leftover as unknown as EventEmitter, "exit");
   r.connection.setConnected(true);
-  await stopped;
   await r.vm.sweepConnected(); // queued behind the reconnect's sweep
   assert.equal(isAlive(leftover.pid), false, "the reconnect's sweep stopped the leftover");
   assert.equal(r.connection.detached.has(chrome!.procId), false, "and released it");

@@ -548,13 +548,16 @@ fn changes_of(connection: &dyn BoxConnection, watch_id: &'static str, target: &s
 }
 
 /// Resolves once the watch `watch_id` reports a change of `probe`. orq-agent answers `fs.watch` before its native watch is in place, and
-/// a file written until then is never reported: `probe` is written again until it is. Slower than the agent's debounce, which each
-/// change restarts.
+/// a file written until then, or while the link is down, is never reported: `probe` is written again until it is. Slower than the
+/// agent's debounce, which each change restarts. Fails when the link drops for good.
 async fn until_watching(connection: &dyn BoxConnection, watch_id: &'static str, probe: &str) {
     let (watching, _) = changes_of(connection, watch_id, probe);
     while !watching.is_settled() {
         rt::fs::write_file(probe, "probe").await.unwrap();
         rt::time::sleep(200).await;
+        if !connection.connected() {
+            connection.request_raw("proc.list", json!({}), defaults()).await.unwrap();
+        }
     }
 }
 
@@ -567,13 +570,12 @@ async fn fs_watch_emits_changes() {
     mkdir(&at("sub")).await;
     mkdir(&at("node_modules")).await;
     let target = at("sub/f.txt");
-    let (arrived, seen) = changes_of(&*world.connection, "w1", &target);
+    let (_, seen) = changes_of(&*world.connection, "w1", &target);
     let watch = BoxFsWatchParams { watch_id: "w1".into(), path: dir.clone(), recursive: true, ignore: Some(vec!["node_modules".into()]) };
     world.connection.request(box_methods::FsWatch, watch, defaults()).await.unwrap();
     until_watching(&*world.connection, "w1", &at("sub/probe")).await;
     rt::fs::write_file(&at("node_modules/x.js"), "ignored").await.unwrap();
-    rt::fs::write_file(&target, "hello").await.unwrap();
-    arrived.await;
+    until_watching(&*world.connection, "w1", &target).await;
     let wrote = |change: &BoxFsChange| change.path == target && matches!(change.r#type, BoxFsChangeType::Create | BoxFsChangeType::Update);
     assert!(seen.borrow().iter().any(wrote), "{:?}", seen.borrow());
     assert!(!seen.borrow().iter().any(|change| change.path.contains("node_modules")));
