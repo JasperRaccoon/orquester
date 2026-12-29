@@ -30,6 +30,7 @@ import {
 import { CHAT_IMAGE_EXTENSIONS, sniffChatImage } from "@orquester/api/agent-chat";
 import { isSafeGptImageFolder, storedGptImageSettings } from "@orquester/config";
 
+import { abortableDelay } from "../boxes/providers/http.ts";
 import type { PluginsService } from "../plugins/plugins-service.ts";
 import { SlotGate } from "../slot-gate.ts";
 import {
@@ -85,21 +86,6 @@ export interface GptImageServiceDeps {
   logger?: Pick<Console, "warn" | "error">;
 }
 
-function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) return reject(signal.reason);
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 export class GptImageService implements GptImageToolPort {
   /** Account id → the plan its token names (read at start, on account changes, on each use). */
   private readonly plans = new Map<string, string | null>();
@@ -114,7 +100,7 @@ export class GptImageService implements GptImageToolPort {
   constructor(private readonly deps: GptImageServiceDeps) {
     this.upstream = {
       fetch: deps.fetch ?? fetch,
-      sleep: deps.sleep ?? abortableSleep,
+      sleep: deps.sleep ?? abortableDelay,
       now: deps.now ?? Date.now,
       ...(deps.logger ? { logger: deps.logger } : {})
     };

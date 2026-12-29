@@ -29,6 +29,7 @@ use orq_api_5::api_pkg::{
     GptImageSettingsResponse, PluginId,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{chat_image_extension, sniff_chat_image};
+use orq_boxes_providers_1::boxes::providers::http::abortable_delay;
 use orq_config_3::config_pkg::{PluginState, StoredGptImageSaveTo, is_safe_gpt_image_folder, stored_gpt_image_settings};
 use rt::abort::AbortSignal;
 use rt::console::Logger;
@@ -115,14 +116,6 @@ impl GptImageServiceDeps {
     }
 }
 
-async fn abortable_sleep(ms: i64, signal: AbortSignal) -> Result<()> {
-    signal.throw_if_aborted()?;
-    match rt::time::timeout(ms, signal.wait()).await {
-        Some(reason) => Err(reason),
-        None => Ok(()),
-    }
-}
-
 /// The GPT Image plugin's service.
 pub struct GptImageService {
     /// For the plan reads an account change starts, and the calls, which outlive their callers.
@@ -143,7 +136,7 @@ impl GptImageService {
     pub fn new(deps: GptImageServiceDeps) -> Rc<Self> {
         let upstream = UpstreamDeps {
             fetch: deps.fetch.clone().unwrap_or_else(rt::fetch::global_fetch),
-            sleep: deps.sleep.clone().unwrap_or_else(|| Rc::new(|ms, signal| Box::pin(abortable_sleep(ms, signal)))),
+            sleep: deps.sleep.clone().unwrap_or_else(|| Rc::new(|ms, signal| Box::pin(async move { abortable_delay(ms, &signal).await }))),
             now: deps.now.clone().unwrap_or_else(|| Rc::new(rt::time::now_ms)),
             logger: deps.logger.clone(),
         };

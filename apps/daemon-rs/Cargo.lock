@@ -3531,6 +3531,7 @@ dependencies = [
  "orq-agent-profile-infra-1",
  "orq-api-5",
  "orq-api-agent-chat-13",
+ "orq-boxes-providers-1",
  "orq-config-3",
  "orq-contracts-1",
  "orq-knowledge-linking-1",

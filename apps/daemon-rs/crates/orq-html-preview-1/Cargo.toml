@@ -24,6 +24,7 @@ orq-agent-host-session-tools-2.workspace = true
 orq-agent-host-support-2.workspace = true
 orq-api-5.workspace = true
 orq-api-agent-chat-13.workspace = true
+orq-boxes-providers-1.workspace = true
 orq-config-3.workspace = true
 orq-contracts-1.workspace = true
 orq-knowledge-linking-1.workspace = true
