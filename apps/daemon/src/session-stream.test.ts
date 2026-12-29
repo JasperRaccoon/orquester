@@ -434,7 +434,7 @@ describe("resize resync", () => {
   test("input and resize reach the session", async () => {
     const { sessions, message } = rig();
     await message({ t: "input", id: "s", data: "ls\r" });
-    await message({ t: "resize", id: "s", cols: 90, rows: 20 });
+    await message({ t: "resize", id: "s", cols: 90.6, rows: 20 });
     assert.deepEqual(sessions.inputs, ["ls\r"]);
     assert.deepEqual(sessions.resizes, [[90, 20]]);
   });

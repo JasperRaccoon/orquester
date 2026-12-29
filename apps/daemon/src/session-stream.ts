@@ -318,7 +318,7 @@ export function createSessionStream(
       } else if (msg.t === "input" && typeof msg.data === "string") {
         sessions.input(id, msg.data);
       } else if (msg.t === "resize" && typeof msg.cols === "number" && typeof msg.rows === "number") {
-        await resize(id, msg.cols, msg.rows);
+        await resize(id, Math.trunc(msg.cols), Math.trunc(msg.rows));
       }
     },
     onClose(): void {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { localServer } from "./server-testing.ts";
@@ -131,4 +131,44 @@ test("a terminal launch naming an Agent Profile is refused, never silently Globa
     const res = await h.app.inject({ method: "POST", url: "/api/sessions", payload });
     assert.equal(res.statusCode, 200, JSON.stringify(payload));
   }
+});
+
+test("a launch and a resize leave out what is no text or no number, and take whole cells", async (t) => {
+  const seen: unknown[] = [];
+  const h = await localServer(t, {
+    sessions: {
+      create: async ({ kind, refId, title, cwd, cols, rows }: Record<string, unknown>) => {
+        seen.push({ kind, refId, title, cwd, cols, rows });
+        return { id: "s", projectPath: "" };
+      },
+      resize: (_id: string, cols: unknown, rows: unknown) => seen.push([cols, rows])
+    }
+  });
+
+  const res = await h.app.inject({ method: "POST", url: "/api/sessions", payload: { kind: "shell", refId: "sh", title: 42, cwd: "/w", cols: 80.5, rows: "24" } });
+  assert.equal(res.statusCode, 200, res.body);
+  for (const payload of [{ cols: 100.9, rows: 30 }, { cols: "100", rows: null }, {}]) {
+    assert.equal((await h.app.inject({ method: "POST", url: "/api/sessions/s/resize", payload })).statusCode, 204);
+  }
+  assert.deepEqual(seen, [{ kind: "shell", refId: "sh", title: undefined, cwd: "/w", cols: 80, rows: 0 }, [100, 30], [0, 0], [0, 0]]);
+});
+
+test("a workspace is not bound to a git account that is no text", async (t) => {
+  const h = await harness(t);
+
+  const res = await h.app.inject({ method: "POST", url: "/api/workspaces", payload: { name: "acme", gitAccountId: 42 } });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.equal(res.json().gitAccountId, null);
+  const [entry] = JSON.parse(await readFile(join(h.root, "workspaces.json"), "utf8")).workspaces;
+  assert.equal(entry.name, "acme");
+  assert.equal("gitAccountId" in entry, false);
+});
+
+test("a git account is added from the fields that are text", async (t) => {
+  const added: unknown[] = [];
+  const h = await harness(t, { add: async (account: unknown) => (added.push(account), {}) });
+
+  const res = await h.app.inject({ method: "POST", url: "/api/accounts", payload: { provider: "github", label: 5, token: "t" } });
+  assert.equal(res.statusCode, 200, res.body);
+  assert.deepEqual(added, [{ provider: "github", token: "t" }]);
 });

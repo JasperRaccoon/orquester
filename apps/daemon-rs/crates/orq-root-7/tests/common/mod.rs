@@ -54,6 +54,9 @@ pub struct FakeSessions {
     pub live: IndexSet<String>,
     /// The accounts of terminals without a tab; "acc-ended" is let go of by `release_ended_panes`.
     pub unclaimed: RefCell<IndexSet<String>>,
+    /// What `create` and `resize` were given.
+    pub launched: RefCell<Vec<CreateSessionRequest>>,
+    pub resized: RefCell<Vec<(i64, i64)>>,
     /// What `close_by_project_prefix` was given.
     pub closed: RefCell<Vec<String>>,
     pub on_scrollback: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, String>>>,
@@ -72,7 +75,8 @@ impl ISessionManager for FakeSessions {
     fn lifecycle(&self) -> &SessionLifecycle {
         &self.lifecycle
     }
-    async fn create(&self, _req: CreateSessionRequest) -> Result<SessionSummary> {
+    async fn create(&self, req: CreateSessionRequest) -> Result<SessionSummary> {
+        self.launched.borrow_mut().push(req);
         self.created.clone().ok_or_else(|| Error::new("no session is made here"))
     }
     fn list(&self, _project_path: Option<&str>) -> Vec<SessionSummary> {
@@ -94,7 +98,9 @@ impl ISessionManager for FakeSessions {
         false
     }
     fn input(&self, _id: &str, _data: &str) {}
-    fn resize(&self, _id: &str, _cols: i64, _rows: i64) {}
+    fn resize(&self, _id: &str, cols: i64, rows: i64) {
+        self.resized.borrow_mut().push((cols, rows));
+    }
     fn rename(&self, _id: &str, _title: &str, _opts: RenameSessionOptions) -> Option<SessionSummary> {
         None
     }

@@ -6,7 +6,7 @@ use crate::assert_matches_re;
 use crate::support::{FakeSessions, LOCAL, body, config, resolved_split, send, server_with, session};
 use async_trait::async_trait;
 use fastify::{Fastify, InjectResponse};
-use orq_api_5::api_pkg::{RepoSummary, RepoVisibility};
+use orq_api_5::api_pkg::{AccountSummary, CreateAccountRequest, RepoSummary, RepoVisibility};
 use orq_providers_1::providers::types::CreateRepoOpts;
 use orq_root_7::daemon_index::{GitAccounts, Services};
 use rt::fs::{MkdirOptions, sync};
@@ -76,11 +76,15 @@ async fn a_project_name_that_is_an_existing_file_is_refused() {
     h.app.close().await.unwrap();
 }
 
-/// Accounts that refuse every new repository, keeping the visibility asked for.
+/// Accounts that refuse every new repository, keeping the visibility asked for, and keep the accounts they are asked to add.
 #[derive(Default)]
-struct NoMoreRepos(RefCell<Vec<RepoVisibility>>);
+struct NoMoreRepos(RefCell<Vec<RepoVisibility>>, RefCell<Vec<CreateAccountRequest>>);
 #[async_trait(?Send)]
 impl GitAccounts for NoMoreRepos {
+    async fn add(&self, request: CreateAccountRequest) -> rt::Result<AccountSummary> {
+        self.1.borrow_mut().push(request);
+        Ok(AccountSummary::default())
+    }
     async fn create_repo(&self, _: &str, opts: &CreateRepoOpts) -> rt::Result<RepoSummary> {
         self.0.borrow_mut().push(opts.visibility);
         Err(rt::Error::new("no more repositories"))
@@ -143,5 +147,50 @@ async fn a_terminal_launch_naming_an_agent_profile_is_refused() {
         let res = h.post("/api/sessions", payload.clone()).await;
         assert_eq!(res.status_code, 200, "{payload}");
     }
+    h.app.close().await.unwrap();
+}
+
+/// a launch and a resize leave out what is no text or no number, and take whole cells
+#[rt::test]
+async fn a_launch_and_a_resize_leave_out_what_is_no_text_or_no_number() {
+    let root = temp_dir("orquester-launch-fields-");
+    let sessions = Rc::new(FakeSessions { created: Some(session(json!({}))), ..FakeSessions::default() });
+    let app = server_with(config(), resolved_split(&root), Services { sessions: Some(sessions.clone()), ..Services::default() }, LOCAL);
+
+    let launch = json!({ "kind": "shell", "refId": "sh", "title": 42, "cwd": "/w", "cols": 80.5, "rows": "24" });
+    let res = send(&app, "POST", "/api/sessions", launch).await;
+    assert_eq!(res.status_code, 200, "{}", res.body());
+    for payload in [json!({ "cols": 100.9, "rows": 30 }), json!({ "cols": "100", "rows": null }), json!({})] {
+        assert_eq!(send(&app, "POST", "/api/sessions/s/resize", payload).await.status_code, 204);
+    }
+    let launched = sessions.launched.borrow();
+    let given: Vec<_> = launched.iter().map(|req| (req.ref_id.as_str(), req.title.as_deref(), req.cwd.as_deref(), req.cols, req.rows)).collect();
+    assert_eq!(given, [("sh", None, Some("/w"), Some(80), None)]);
+    assert_eq!(*sessions.resized.borrow(), [(100, 30), (0, 0), (0, 0)]);
+    app.close().await.unwrap();
+}
+
+/// a workspace is not bound to a git account that is no text
+#[rt::test]
+async fn a_workspace_is_not_bound_to_a_git_account_that_is_no_text() {
+    let h = Harness::new();
+    sync::mkdir(&h.root.join("daemon"), MkdirOptions::RECURSIVE).unwrap();
+    let res = h.post("/api/workspaces", json!({ "name": "acme", "gitAccountId": 42 })).await;
+    assert_eq!(res.status_code, 200, "{}", res.body());
+    assert_eq!(body(&res)["gitAccountId"], Value::Null);
+    let stored = rt::json::parse(&sync::read_file_to_string(&h.root.join("daemon/workspaces.json")).unwrap()).unwrap();
+    assert_eq!(stored["workspaces"][0]["name"], "acme");
+    assert_eq!(stored["workspaces"][0].get("gitAccountId"), None);
+    h.app.close().await.unwrap();
+}
+
+/// a git account is added from the fields that are text
+#[rt::test]
+async fn a_git_account_is_added_from_the_fields_that_are_text() {
+    let accounts = Rc::new(NoMoreRepos::default());
+    let h = Harness::with(Services { accounts: Some(accounts.clone()), ..Default::default() });
+    let res = h.post("/api/accounts", json!({ "provider": "github", "label": 5, "token": "t" })).await;
+    assert_eq!(res.status_code, 200, "{}", res.body());
+    assert_eq!(*accounts.1.borrow(), [CreateAccountRequest::Github { label: String::new(), token: "t".into() }]);
     h.app.close().await.unwrap();
 }

@@ -220,6 +220,7 @@ import { cloneRefProblem } from "./workflows/git-remote";
 import type { ProjectOps, WorkflowEngine } from "./workflows/contracts.ts";
 import { WorkflowService, publishWorkflowEvents } from "./workflows/service.ts";
 import { WorkflowSecretsService } from "./workflows/secrets.ts";
+import { nameTimeZoneFile } from "./local-time-zone.ts";
 import { isInside } from "./path-probes.ts";
 import { FileRunStore } from "./workflows/run-store.ts";
 import { WorkflowStateStore } from "./workflows/state-store.ts";
@@ -533,6 +534,7 @@ export function aggregateWorstAccountUsage(
 }
 
 export async function startDaemon(options: StartDaemonOptions = {}): Promise<RunningDaemon> {
+  nameTimeZoneFile(process.env);
   // Boot timing for the journal: `performance.now()` counts from process start, so its value here
   // is the time spent loading (and, on a cold tsx cache, transpiling) the module graph.
   const bootPhases: string[] = [`modules ${bootSeconds(performance.now())}`];
@@ -2802,7 +2804,8 @@ export function createServer(
           // file; this guards a hand-edit made since).
           migrateHttpPassword(persisted);
         } catch (error) {
-          console.error("Failed to read daemon config; refusing to overwrite it", error);
+          // A JSON error's message can quote the text, a hand-written password included.
+          console.error("Failed to read daemon config; refusing to overwrite it", error instanceof SyntaxError ? "not JSON" : error);
           return false;
         }
         await writeJsonFile(resolved.configPath, persisted);
@@ -2875,11 +2878,13 @@ export function createServer(
     // gitAccountId/createdAt. `isArchived` is reset to false on purpose: the
     // caller just asked for this workspace to exist, so it must be visible.
     const createdAt = new Date().toISOString();
+    // Text only: workspaces.json with anything else is refused whole at the next read.
+    const gitAccountId = typeof body?.gitAccountId === "string" ? body.gitAccountId : undefined;
     const entry = await mutateWorkspacesMeta(resolved.workspacesMetaFile, (meta) => {
       const previous = meta.workspaces.find((w) => w.name === name);
       const next: WorkspaceMeta = {
         name,
-        gitAccountId: body?.gitAccountId ?? previous?.gitAccountId,
+        gitAccountId: gitAccountId ?? previous?.gitAccountId,
         createdAt: previous?.createdAt ?? createdAt,
         isArchived: false,
         archivedProjects: previous?.archivedProjects ?? []
@@ -3423,7 +3428,9 @@ export function createServer(
 
   app.post("/api/accounts", async (request, reply): Promise<AccountSummary | void> => {
     try {
-      return await accounts.add((request.body ?? {}) as CreateAccountRequest);
+      // A field that is no text is as good as absent: refused by name when it is needed, else not read.
+      const fields = Object.entries(request.body ?? {}).filter(([name, value]) => name === "provider" || typeof value === "string");
+      return await accounts.add(Object.fromEntries(fields) as unknown as CreateAccountRequest);
     } catch (error) {
       return accountError(reply, error, "Could not connect the account.");
     }
@@ -4623,7 +4630,7 @@ export function createServer(
   );
 
   app.post("/api/sessions", async (request, reply): Promise<SessionSummary | void> => {
-    const body = (request.body ?? {}) as CreateSessionRequest;
+    const body = sessionLaunchBody(request.body);
     // Only a chat tab can be a workflow's, and its owner must parse.
     if (body.owner !== undefined) {
       const owner = parseSessionOwner(body.owner);
@@ -4984,8 +4991,7 @@ export function createServer(
   app.post<{ Params: { id: string }; Body: SessionResizeRequest }>(
     "/api/sessions/:id/resize",
     async (request, reply): Promise<void> => {
-      const { cols, rows } = request.body ?? { cols: 0, rows: 0 };
-      sessions.resize(request.params.id, cols, rows);
+      sessions.resize(request.params.id, terminalCells(request.body?.cols), terminalCells(request.body?.rows));
       return reply.code(204).send();
     }
   );
@@ -5422,8 +5428,9 @@ export function createServer(
         } else if (msg.t === "key") {
           services.browsers.dispatchKey(id, msg.kind, msg.key, msg.code, msg.text, msg.modifiers, msg.keyCode);
         } else if (msg.t === "touch") {
-          // The points of an end or a cancel are not sent; any other touch without readable ones does nothing.
+          // The points of an end or a cancel are not sent; a start or a move without readable ones, or any other kind, does nothing.
           const lifted = msg.kind === "end" || msg.kind === "cancel";
+          if (!lifted && msg.kind !== "start" && msg.kind !== "move") return;
           const points: unknown = lifted ? [] : msg.points;
           if (!Array.isArray(points) || !points.every((point) => typeof point?.x === "number" && typeof point.y === "number")) return;
           services.browsers.dispatchTouch(id, msg.kind, points);
@@ -5942,6 +5949,25 @@ function accountError(reply: FastifyReply, error: unknown, fallback: string): vo
   void reply.code(status).send({ code: "ACCOUNT_ERROR", message: error instanceof Error ? error.message : fallback });
 }
 
+/** A terminal dimension as a client sent it: whole cells; 0 (no size) for anything but a number. */
+function terminalCells(value: unknown): number {
+  return typeof value === "number" ? Math.trunc(value) : 0;
+}
+
+/**
+ * The body of `POST /api/sessions`. A field of the wrong type is as good as absent: these land in the
+ * tab's record, and a record with one does not load, so its tab would be gone after a restart.
+ */
+function sessionLaunchBody(raw: unknown): CreateSessionRequest {
+  const body = { ...(raw as CreateSessionRequest) };
+  for (const name of ["projectPath", "cwd", "title", "accountId", "resumeConversationId", "boxId"] as const) {
+    if (typeof body[name] !== "string") delete body[name];
+  }
+  body.cols = terminalCells(body.cols);
+  body.rows = terminalCells(body.rows);
+  return body;
+}
+
 /** Answer an error of a file route: a sandbox escape is 403 FS_FORBIDDEN, anything else 400 FS_ERROR. */
 function fsError(reply: FastifyReply, error: unknown, fallback: string): void {
   if (error instanceof FsSandboxError) {
@@ -6223,7 +6249,7 @@ function fallbackAssetAllowed(fallbackRoot: string, pathname: string): boolean {
   try {
     const real = realpathSync(join(fallbackRoot, pathname));
     const rel = relative(fallbackRoot, real);
-    if (rel === "" || rel.startsWith("..") || rel.startsWith(sep) || !statSync(real).isFile()) return false;
+    if (rel === "" || !isInside(fallbackRoot, real) || !statSync(real).isFile()) return false;
     return isHashedWebAsset(rel.split(sep).join("/"));
   } catch {
     return false;

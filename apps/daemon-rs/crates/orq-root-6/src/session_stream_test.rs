@@ -497,7 +497,7 @@ async fn a_frame_that_is_no_object_is_ignored() {
 async fn input_and_resize_reach_the_session() {
     let rig = Rig::new();
     rig.message(json!({ "t": "input", "id": "s", "data": "ls\r" })).await;
-    rig.message(json!({ "t": "resize", "id": "s", "cols": 90, "rows": 20 })).await;
+    rig.message(json!({ "t": "resize", "id": "s", "cols": 90.6, "rows": 20 })).await;
     assert_eq!(*rig.sessions.inputs.borrow(), ["ls\r"]);
     assert_eq!(*rig.sessions.resizes.borrow(), [(90, 20)]);
 }
