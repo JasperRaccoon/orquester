@@ -12,8 +12,8 @@
  * 1 GPU with {@link TENSORDOCK_VCPU} vCPU, {@link TENSORDOCK_RAM_GB} GB RAM and
  * {@link TENSORDOCK_STORAGE_GB} GB disk (TensorDock's minimum), priced from the
  * live per-location rates (one offer per price). Regions are location ids, or
- * `any` for the cheapest location with that GPU at create time. Instances carry no tags: the marker is
- * the instance name `orq-<boxId>`.
+ * `any` for the cheapest location with that GPU at create time. Instances carry
+ * no tags: the marker is the instance name `orq-<boxId>`.
  */
 
 import type { BoxImageOffer, BoxRegionOffer, BoxSizeOffer } from "@orquester/api";

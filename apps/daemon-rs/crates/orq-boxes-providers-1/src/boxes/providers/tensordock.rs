@@ -14,8 +14,7 @@
 //! [`TENSORDOCK_STORAGE_GB`] GB disk (TensorDock's minimum), priced from the
 //! live per-location rates (one offer per price). Regions are location ids, or
 //! `any` for the cheapest location with that GPU at create time. Instances carry
-//! no tags: the marker is
-//! the instance name `orq-<boxId>`.
+//! no tags: the marker is the instance name `orq-<boxId>`.
 use super::gpu_common::{
     GpuSizeLabelExtras, bearer, gone, gpu_size_label, hourly, list, no_offers, num, object, present, shown, sort_by_price, str, text_or_null,
     validate_with,
