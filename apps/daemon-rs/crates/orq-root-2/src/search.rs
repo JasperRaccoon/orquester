@@ -197,7 +197,7 @@ pub async fn list_project_files(root: &str, options: ListProjectFilesOptions) ->
         }
     }
     check_abort()?;
-    let mut candidates = match candidates {
+    let candidates = match candidates {
         Some(candidates) => candidates,
         None => {
             let visible = list_git_visible(&root_path, &signal, None).await;
@@ -213,18 +213,8 @@ pub async fn list_project_files(root: &str, options: ListProjectFilesOptions) ->
         }
     };
 
-    let preferred: Option<HashSet<String>> = preferred.map(|visible| {
-        if candidates.truncated {
-            // A gather that stopped early (walk depth, scan ceiling) may have missed some.
-            let gathered: HashSet<&String> = candidates.paths.iter().collect();
-            let missing: Vec<String> = visible.paths.iter().filter(|path| !gathered.contains(path)).cloned().collect();
-            candidates.paths.extend(missing);
-        }
-        visible.paths.into_iter().collect()
-    });
-    let truncated = candidates.truncated || candidates.paths.len() as i64 > max_files;
-    let selected = select_listing(&candidates.paths, max_files, preferred.as_ref());
-    let mut files = stat_candidates(&root_path, selected, parents.as_ref(), &check_abort).await?;
+    let CandidatePaths { paths, truncated } = select_listing(candidates, max_files, preferred);
+    let mut files = stat_candidates(&root_path, paths, parents.as_ref(), &check_abort).await?;
     check_abort()?;
     sort::sort_by(&mut files, |a, b| rt::intl::locale_compare(&a.path, &b.path));
     Ok(FsFilesResponse { root: root_path, files, truncated })
@@ -673,20 +663,8 @@ fn escape_rg_brackets(source: &str) -> String {
 /// ripgrep-backed search: its `--json` event stream, with each submatch's byte offsets converted to UTF-16 ones so the output
 /// matches the node engine's.
 async fn search_with_ripgrep(fs_root: &str, root: &str, opts: &RipgrepOpts) -> rt::Result<FsSearchResponse> {
-    // A positive rg glob overrides ignore rules (`-g '*.ts'` also searches a gitignored `x.ts`). While ignored files are hidden, an
-    // include glob therefore needs the set of visible files (`rg --files` with the same ignore rules, cheap next to the search) to
-    // drop such matches before they count. Without that set (lister failed or hit its ceiling) the includes are matched here
-    // instead: correct, but rg then reads every visible file.
     let throw_if_aborted = || if opts.signal.aborted() { Err(Error::from((opts.make_abort_error)())) } else { Ok(()) };
-    let mut visible = None;
-    let mut includes_in_node = false;
-    if !opts.include_ignored && opts.globs.as_ref().is_some_and(|globs| !globs.include.is_empty()) {
-        let listing = list_with_ripgrep(root, false, &opts.signal, None).await.ok();
-        throw_if_aborted()?;
-        visible = listing.filter(|listing| !listing.truncated).map(|listing| listing.paths.into_iter().collect());
-        includes_in_node = visible.is_none();
-    }
-    let mut collected = run_ripgrep(root, opts, visible, includes_in_node, None).await?;
+    let mut collected = run_ripgrep(root, opts, None).await?;
 
     // ripgrep's match events carry no file size. Files live under `root` (already sandboxed); guard anyway.
     for file in &mut collected.files {
@@ -727,7 +705,7 @@ pub struct RipgrepMatches {
     pub limit_hit: bool,
 }
 
-/// Which files' matches count (see [`search_with_ripgrep`]).
+/// Which files' matches count (see [`run_ripgrep`]).
 enum RgFilter {
     All,
     Visible(HashSet<String>),
@@ -813,16 +791,20 @@ impl RgRun {
     }
 }
 
-/// Run `rg --json` in `root` and read its event stream. With `visible`, matches in other files are dropped before they count;
-/// with `includes_in_node`, the include globs are matched here instead of handed to rg. An rg that can't be started is a plain
-/// error (the caller falls back); a bad glob or regex, an abort and any other failure are [`FsSearchError`]s.
-pub async fn run_ripgrep(
-    root: &str,
-    opts: &RipgrepOpts,
-    visible: Option<HashSet<String>>,
-    includes_in_node: bool,
-    spawn_in: Option<&SearchSpawn>,
-) -> rt::Result<RipgrepMatches> {
+/// Run `rg --json` in `root` and read its event stream. An rg that can't be started is a plain error (the caller falls back); a bad
+/// glob or regex, an abort and any other failure are [`FsSearchError`]s.
+pub async fn run_ripgrep(root: &str, opts: &RipgrepOpts, spawn_in: Option<&SearchSpawn>) -> rt::Result<RipgrepMatches> {
+    // A positive rg glob overrides ignore rules (`-g '*.ts'` also searches a gitignored `x.ts`). While ignored files are hidden, an
+    // include glob therefore needs the set of visible files (`rg --files` with the same ignore rules, cheap next to the search) to
+    // drop such matches before they count. Without that set (lister failed or hit its ceiling) the includes are matched here
+    // instead: correct, but rg then reads every visible file.
+    let mut visible = None;
+    let mut includes_in_node = false;
+    if !opts.include_ignored && opts.globs.as_ref().is_some_and(|globs| !globs.include.is_empty()) {
+        let listing = list_with_ripgrep(root, false, &opts.signal, spawn_in).await.ok();
+        visible = listing.filter(|listing| !listing.truncated).map(|listing| listing.paths.into_iter().collect());
+        includes_in_node = visible.is_none();
+    }
     if opts.signal.aborted() {
         return Err((opts.make_abort_error)().into());
     }
@@ -1301,19 +1283,28 @@ async fn walk_candidates(root: &str, max_files: i64, check_abort: &CheckAbort) -
     Ok(CandidatePaths { paths, truncated: false })
 }
 
-/// Keep every path when they fit. Otherwise keep `preferred` paths first, then fill the remaining room shallowest-first (byte
-/// order within the boundary depth).
-pub fn select_listing(paths: &[String], max_files: i64, preferred: Option<&HashSet<String>>) -> Vec<String> {
+/// Keep every candidate when they fit. Otherwise keep the `preferred` paths first (with `include_ignored`, the non-ignored files), then
+/// fill the remaining room shallowest-first (byte order within the boundary depth).
+pub fn select_listing(candidates: CandidatePaths, max_files: i64, preferred: Option<CandidatePaths>) -> CandidatePaths {
+    let CandidatePaths { mut paths, truncated } = candidates;
+    let preferred = preferred.map_or_else(Vec::new, |preferred| preferred.paths);
+    if truncated {
+        // A gather that stopped early (walk depth, scan ceiling) may have missed some.
+        let gathered: HashSet<&String> = paths.iter().collect();
+        let missing: Vec<String> = preferred.iter().filter(|path| !gathered.contains(path)).cloned().collect();
+        paths.extend(missing);
+    }
     let max_files = usize::try_from(max_files).unwrap_or(0);
     if paths.len() <= max_files {
-        return paths.to_vec();
+        return CandidatePaths { paths, truncated };
     }
-    let (first, rest): (Vec<&String>, Vec<&String>) = paths.iter().partition(|path| preferred.is_some_and(|preferred| preferred.contains(*path)));
+    let preferred: HashSet<String> = preferred.into_iter().collect();
+    let (first, rest): (Vec<&String>, Vec<&String>) = paths.iter().partition(|path| preferred.contains(*path));
     let mut selected = Vec::with_capacity(max_files);
     append_shallowest(&mut selected, &first, max_files);
     let room = max_files - selected.len();
     append_shallowest(&mut selected, &rest, room);
-    selected
+    CandidatePaths { paths: selected, truncated: true }
 }
 
 /// Append up to `room` paths of `paths` to `out`, shallowest first.

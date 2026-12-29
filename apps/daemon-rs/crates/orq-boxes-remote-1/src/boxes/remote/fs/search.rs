@@ -33,7 +33,7 @@ use rt::sort::sort_by;
 use rt::stream::{Yielder, generator};
 use rt::{Deferred, Error, LocalBoxFuture, Promise, Result, str16};
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 // Directory listings, one request per directory
@@ -220,7 +220,7 @@ pub async fn list_box_project_files(fs: &BoxProjectFs, root: &str, options: List
         }
     }
     check_abort()?;
-    let mut candidates = match candidates {
+    let candidates = match candidates {
         Some(candidates) => candidates,
         None => {
             preferred = if tools.git { list_git_visible(root, &signal, Some(&spawn)).await } else { None };
@@ -232,20 +232,11 @@ pub async fn list_box_project_files(fs: &BoxProjectFs, root: &str, options: List
         }
     };
 
-    let mut preferred_set: Option<HashSet<String>> = None;
-    if let Some(preferred) = preferred.filter(|_| include_ignored) {
-        preferred_set = Some(preferred.paths.iter().cloned().collect());
-        if candidates.truncated {
-            let gathered: HashSet<&String> = candidates.paths.iter().collect();
-            let missing: Vec<String> = preferred.paths.iter().filter(|path| !gathered.contains(path)).cloned().collect();
-            candidates.paths.extend(missing);
-        }
-    }
-    let selected = select_listing(&candidates.paths, max_files, preferred_set.as_ref());
-    let mut files = size_listed(&dirs, selected, &check_abort).await?;
+    let CandidatePaths { paths, truncated } = select_listing(candidates, max_files, preferred.filter(|_| include_ignored));
+    let mut files = size_listed(&dirs, paths, &check_abort).await?;
     check_abort()?;
     sort_by(&mut files, |a, b| locale_compare(&a.path, &b.path));
-    Ok(FsFilesResponse { root: root.to_owned(), files, truncated: candidates.truncated || candidates.paths.len() as i64 > max_files })
+    Ok(FsFilesResponse { root: root.to_owned(), files, truncated })
 }
 
 // Content search
@@ -338,19 +329,7 @@ async fn search_with_box_ripgrep(
     opts: &RipgrepOpts,
     throw_if_aborted: &CheckAbort,
 ) -> Result<FsSearchResponse> {
-    // Same rule as the host engine: an include glob while ignored files are hidden needs the visible-file set (or matches the
-    // includes in Node when that set is unavailable).
-    let mut visible: Option<HashSet<String>> = None;
-    let mut includes_in_node = false;
-    if !opts.include_ignored && opts.globs.as_ref().is_some_and(|globs| !globs.include.is_empty()) {
-        let listing = list_with_ripgrep(root, false, &opts.signal, Some(spawn)).await.ok();
-        throw_if_aborted()?;
-        match listing.filter(|listing| !listing.truncated) {
-            Some(listing) => visible = Some(listing.paths.into_iter().collect()),
-            None => includes_in_node = true,
-        }
-    }
-    let mut collected = run_ripgrep(root, opts, visible, includes_in_node, Some(spawn)).await?;
+    let mut collected = run_ripgrep(root, opts, Some(spawn)).await?;
     throw_if_aborted()?;
     // rg reports no sizes: the directory listings give them (0 behind a symlinked folder, as the host's sandbox guard does).
     let entries = join_all(collected.files.iter().map(|file| dirs.entry(&file.path))).await;

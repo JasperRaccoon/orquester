@@ -138,21 +138,11 @@ export async function listProjectFiles(
     candidates = preferred && !includeIgnored ? preferred : await walkCandidates(rootPath, maxFiles, checkAbort);
   }
 
-  let preferredSet: Set<string> | null = null;
-  if (preferred && includeIgnored) {
-    preferredSet = new Set(preferred.paths);
-    if (candidates.truncated) {
-      // A gather that stopped early (walk depth, scan ceiling) may have missed some.
-      const gathered = new Set(candidates.paths);
-      const missing = preferred.paths.filter((path) => !gathered.has(path));
-      if (missing.length > 0) candidates = { paths: candidates.paths.concat(missing), truncated: true };
-    }
-  }
-  const selected = selectListing(candidates.paths, maxFiles, preferredSet);
-  const files = await statCandidates(rootPath, selected, verifyParent, checkAbort);
+  const selected = selectListing(candidates, maxFiles, includeIgnored ? preferred : null);
+  const files = await statCandidates(rootPath, selected.paths, verifyParent, checkAbort);
   checkAbort();
   files.sort((a, b) => a.path.localeCompare(b.path));
-  return { root: rootPath, files, truncated: candidates.truncated || candidates.paths.length > maxFiles };
+  return { root: rootPath, files, truncated: selected.truncated };
 }
 
 export interface SearchProjectFilesOptions {
@@ -555,21 +545,7 @@ function rgFieldBytes(field: RgTextField): Buffer {
  * shape matches the node engine, then reuses formatLineMatch() for windowing.
  */
 async function searchWithRipgrep(fsRoot: string, root: string, opts: RipgrepOpts): Promise<FsSearchResponse> {
-  // A positive rg glob overrides ignore rules (`-g '*.ts'` also searches a gitignored
-  // `x.ts`). While ignored files are hidden, an include glob therefore needs the set of
-  // visible files (`rg --files` with the same ignore rules, cheap next to the search)
-  // to drop such matches before they count. Without that set (lister failed or hit its
-  // ceiling) the includes are matched in Node instead: correct, but rg then reads every
-  // visible file.
-  let visible: Set<string> | null = null;
-  let includesInNode = false;
-  if (!opts.includeIgnored && opts.globs && opts.globs.include.length > 0) {
-    const listing = await listWithRipgrep(root, false, opts.signal).catch(() => null);
-    if (opts.signal.aborted) throw opts.makeAbortError();
-    if (listing && !listing.truncated) visible = new Set(listing.paths);
-    else includesInNode = true;
-  }
-  const collected = await runRipgrep(root, opts, visible, includesInNode);
+  const collected = await runRipgrep(root, opts);
 
   // A request aborted/timed-out AFTER runRipgrep resolves (e.g. during the stat loop
   // below) has no other checkpoint — without these the engine would still resolve a
@@ -604,13 +580,25 @@ async function searchWithRipgrep(fsRoot: string, root: string, opts: RipgrepOpts
   return { files: collected.files, totalMatches: collected.totalMatches, limitHit: collected.limitHit, tool: "rg" };
 }
 
-export function runRipgrep(
+export async function runRipgrep(
   root: string,
   opts: RipgrepOpts,
-  visible: Set<string> | null,
-  includesInNode: boolean,
   spawnIn?: SearchSpawn
 ): Promise<{ files: FsSearchFileResult[]; totalMatches: number; limitHit: boolean }> {
+  // A positive rg glob overrides ignore rules (`-g '*.ts'` also searches a gitignored
+  // `x.ts`). While ignored files are hidden, an include glob therefore needs the set of
+  // visible files (`rg --files` with the same ignore rules, cheap next to the search)
+  // to drop such matches before they count. Without that set (lister failed or hit its
+  // ceiling) the includes are matched in Node instead: correct, but rg then reads every
+  // visible file.
+  let visible: Set<string> | null = null;
+  let includesInNode = false;
+  if (!opts.includeIgnored && opts.globs && opts.globs.include.length > 0) {
+    const listing = await listWithRipgrep(root, false, opts.signal, spawnIn).catch(() => null);
+    if (opts.signal.aborted) throw opts.makeAbortError();
+    if (listing && !listing.truncated) visible = new Set(listing.paths);
+    else includesInNode = true;
+  }
   return new Promise((resolveResult, rejectResult) => {
     if (opts.signal.aborted) {
       rejectResult(opts.makeAbortError());
@@ -637,7 +625,7 @@ export function runRipgrep(
     // the raw user field it came from, so a glob-parse failure — whose stderr echoes that
     // same argument string — can be attributed back to "include"/"exclude" for the UI.
     const fieldByGlob = new Map<string, "include" | "exclude">();
-    // See searchWithRipgrep: drop matches in files the ignore rules hide, or match the
+    // As decided above: drop matches in files the ignore rules hide, or match the
     // includes here when they are not handed to rg. Exclusions only remove files, so
     // they always go to rg.
     const nodeGlobs = includesInNode ? opts.globs : null;
@@ -1077,16 +1065,24 @@ async function walkCandidates(root: string, maxFiles: number, checkAbort: () => 
 }
 
 /**
- * Keep every path when they fit. Otherwise keep `preferred` paths first, then fill
- * the remaining room shallowest-first (byte order within the boundary depth).
+ * Keep every candidate when they fit. Otherwise keep the `preferred` paths first (with
+ * includeIgnored, the non-ignored files), then fill the remaining room shallowest-first
+ * (byte order within the boundary depth).
  */
-export function selectListing(paths: string[], maxFiles: number, preferred: Set<string> | null): string[] {
-  if (paths.length <= maxFiles) return paths;
+export function selectListing(candidates: CandidatePaths, maxFiles: number, preferred: CandidatePaths | null): CandidatePaths {
+  let { paths } = candidates;
+  if (preferred && candidates.truncated) {
+    // A gather that stopped early (walk depth, scan ceiling) may have missed some.
+    const gathered = new Set(paths);
+    paths = paths.concat(preferred.paths.filter((path) => !gathered.has(path)));
+  }
+  if (paths.length <= maxFiles) return { paths, truncated: candidates.truncated };
   let tiers = [paths];
   if (preferred) {
+    const preferredPaths = new Set(preferred.paths);
     const first: string[] = [];
     const rest: string[] = [];
-    for (const path of paths) (preferred.has(path) ? first : rest).push(path);
+    for (const path of paths) (preferredPaths.has(path) ? first : rest).push(path);
     tiers = [first, rest];
   }
   const selected: string[] = [];
@@ -1094,7 +1090,7 @@ export function selectListing(paths: string[], maxFiles: number, preferred: Set<
     appendShallowest(selected, tier, maxFiles - selected.length);
     if (selected.length >= maxFiles) break;
   }
-  return selected;
+  return { paths: selected, truncated: true };
 }
 
 /** Append up to `room` paths of `paths` to `out`, shallowest first. */
