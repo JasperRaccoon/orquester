@@ -210,10 +210,7 @@ function isEnterPlanToolCall(call: PlanToolCallView): boolean {
     return meta.kind === "enter_plan";
   }
   const title = call.title?.trim().toLowerCase() ?? "";
-  if (title === "enter_plan_mode" || title === "plan: enter" || title === "plan mode entered") {
-    return true;
-  }
-  if (title.includes("enter_plan_mode")) {
+  if (title.includes("enter_plan_mode") || title === "plan: enter" || title === "plan mode entered") {
     return true;
   }
   const raw = call.rawInput;

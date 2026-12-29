@@ -155,10 +155,7 @@ fn is_enter_plan_tool_call(call: &PlanToolCallView<'_>) -> bool {
         return meta.kind == XaiToolMetaKind::EnterPlan;
     }
     let title = str16::trim(call.title.unwrap_or("")).to_lowercase();
-    if title == "enter_plan_mode" || title == "plan: enter" || title == "plan mode entered" {
-        return true;
-    }
-    if title.contains("enter_plan_mode") {
+    if title.contains("enter_plan_mode") || title == "plan: enter" || title == "plan mode entered" {
         return true;
     }
     raw_variant(call) == Some("EnterPlanMode")
