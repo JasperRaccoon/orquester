@@ -22,6 +22,7 @@ import type {
   KnowledgeSettings,
   KnowledgeVisibility
 } from "@orquester/api";
+import type { KnowledgePairCheckRecord } from "@orquester/config";
 
 // ---------------------------------------------------------------------------
 // install/
@@ -191,7 +192,7 @@ export interface KnowledgeLinkingPort {
 export interface KnowledgePairCheck {
   a: string;
   b: string;
-  verdict: "contradicts" | "consistent" | "unrelated";
+  verdict: KnowledgePairCheckRecord["verdict"];
   /** One line from the checker: what they disagree on (or why not). */
   note: string | null;
   checkedAt: string;
