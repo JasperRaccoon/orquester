@@ -229,15 +229,16 @@ test("tmux: panes an unreadable index lost while tmux could not list them are un
       killSession: async (id: string) => void killed.push(id),
     } as Partial<Tmux> as Tmux;
     const mgr = new SessionManager(shRegistry([]), tmux, indexPath);
-    await mgr.reattach().catch(() => undefined);
-    return mgr;
+    const complete = await mgr.reattach().then(() => true, () => false);
+    return { complete, unclaimed: mgr.unclaimedPanes() };
   };
   try {
-    await boot(null);
-    await boot(null);
-    assert.deepEqual((await boot(["pane"])).unclaimedPanes(), ["pane"]);
+    // Not complete: the boot sweeps would take what the panes still use for orphans.
+    assert.deepEqual(await boot(null), { complete: false, unclaimed: [] });
+    assert.deepEqual(await boot(null), { complete: false, unclaimed: [] });
+    assert.deepEqual(await boot(["pane"]), { complete: true, unclaimed: ["pane"] });
     assert.deepEqual(killed, []);
-    assert.deepEqual((await boot(["pane", "orphan"])).unclaimedPanes(), ["pane"]);
+    assert.deepEqual(await boot(["pane", "orphan"]), { complete: true, unclaimed: ["pane"] });
     assert.deepEqual(killed, ["orphan"]);
   } finally {
     await drainSessionIndexWrites();

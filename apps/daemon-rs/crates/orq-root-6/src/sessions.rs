@@ -1230,9 +1230,10 @@ impl ISessionManager for SessionManager {
         self.hold_unclaimed_accounts(&unclaimed).await;
 
         self.persist_index().await;
-        // What was reattachable is reattached; the caller still learns that the tab records did not load, so nothing takes a missing tab for a
-        // deleted thread this run.
-        if loaded { Ok(()) } else { Err(SessionsIndexUnreadableError.into()) }
+        // What was reattachable is reattached; the caller still learns that tab records are missing, so nothing takes a missing tab for a deleted
+        // thread, nor an unlisted pane's account home or uploads for orphans, this run.
+        let missing = !loaded || panes_unlisted(&self.index_preserved.borrow());
+        if missing { Err(SessionsIndexUnreadableError.into()) } else { Ok(()) }
     }
     fn live_account_ids(&self) -> IndexSet<String> {
         let mut ids = self.sessions.live_account_ids();
@@ -1547,8 +1548,8 @@ impl ISessionManager for LocalSessionManager {
     }
 }
 
-/// `reattach()` could not read the sessions index (unreadable or corrupt): the tab records are not loaded, so a tab missing from the list
-/// may still exist. Callers must not treat a missing tab as a deleted thread this run (queued merges).
+/// `reattach()` could not read the sessions index (unreadable or corrupt), or tmux has not listed the panes an earlier unreadable one lost: a
+/// tab missing from the list may still exist. Callers must not treat a missing tab as a deleted thread this run (queued merges).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SessionsIndexUnreadableError;
 impl ErrorClass for SessionsIndexUnreadableError {
@@ -1556,7 +1557,7 @@ impl ErrorClass for SessionsIndexUnreadableError {
         "SessionsIndexUnreadableError".into()
     }
     fn message(&self) -> String {
-        "The sessions index could not be read; the tab records are not loaded.".into()
+        "The sessions index could not be read, at this start or an earlier one; tab records are missing.".into()
     }
 }
 

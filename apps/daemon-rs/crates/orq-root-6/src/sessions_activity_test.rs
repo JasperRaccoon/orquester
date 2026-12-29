@@ -252,18 +252,19 @@ async fn a_boot_where_tmux_cannot_list_its_sessions_keeps_every_tab() {
 async fn panes_lost_while_tmux_could_not_list_them_are_unclaimed_at_a_later_boot() {
     let root = rt::testing::temp_dir("orquester-session-unlisted-");
     let index_path = root.write("sessions.json", "{");
-    // A boot (`None`: tmux cannot tell): the panes it left unclaimed, and those it reaped.
+    // A boot (`None`: tmux cannot tell): whether the reattach was complete, the panes it left unclaimed, and those it reaped.
     let boot = async |live: Option<&[&str]>| {
         let tmux = tmux_of(live.map(|live| live.iter().map(|id| (*id).to_owned()).collect()));
         let manager = SessionManager::new(Rc::new(OneEntry::sh(&[])), tmux.clone(), index_path.as_str(), SessionManagerOptions::default());
-        let _ = manager.reattach().await;
+        let complete = manager.reattach().await.is_ok();
         rt::promise::after_microtasks(12).await;
-        (manager.unclaimed_panes(), tmux.killed.borrow().clone())
+        (complete, manager.unclaimed_panes(), tmux.killed.borrow().clone())
     };
-    boot(None).await;
-    boot(None).await;
-    assert_eq!(boot(Some(&["pane"])).await, (vec!["pane".to_owned()], vec![]));
-    assert_eq!(boot(Some(&["pane", "orphan"])).await, (vec!["pane".to_owned()], vec!["orphan".to_owned()]));
+    // Not complete: the boot sweeps would take what the panes still use for orphans.
+    assert_eq!(boot(None).await, (false, vec![], vec![]));
+    assert_eq!(boot(None).await, (false, vec![], vec![]));
+    assert_eq!(boot(Some(&["pane"])).await, (true, vec!["pane".to_owned()], vec![]));
+    assert_eq!(boot(Some(&["pane", "orphan"])).await, (true, vec!["pane".to_owned()], vec!["orphan".to_owned()]));
     drain_session_index_writes(None).await;
 }
 

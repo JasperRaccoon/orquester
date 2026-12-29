@@ -1058,9 +1058,10 @@ export class SessionManager extends SessionStore implements ISessionManager {
     await this.holdUnclaimedAccounts(unclaimed);
 
     await this.persistIndex();
-    // What was reattachable is reattached; the caller still learns that the tab records did not
-    // load, so nothing takes a missing tab for a deleted thread this run.
-    if (!indexLoaded) throw new SessionsIndexUnreadableError();
+    // What was reattachable is reattached; the caller still learns that tab records are missing, so
+    // nothing takes a missing tab for a deleted thread, nor an unlisted pane's account home or
+    // uploads for orphans, this run.
+    if (!indexLoaded || panesUnlisted(this.indexPreserved)) throw new SessionsIndexUnreadableError();
   }
 
   /** Map a live session to its persisted record shape. */
@@ -1400,13 +1401,13 @@ export class LocalSessionManager extends SessionStore implements ISessionManager
 }
 
 /**
- * `reattach()` could not read the sessions index (unreadable or corrupt): the tab records are not
- * loaded, so a tab missing from the list may still exist. Callers must not treat a missing tab as
- * a deleted thread this run (queued merges).
+ * `reattach()` could not read the sessions index (unreadable or corrupt), or tmux has not listed the
+ * panes an earlier unreadable one lost: a tab missing from the list may still exist. Callers must
+ * not treat a missing tab as a deleted thread this run (queued merges).
  */
 export class SessionsIndexUnreadableError extends Error {
   constructor() {
-    super("The sessions index could not be read; the tab records are not loaded.");
+    super("The sessions index could not be read, at this start or an earlier one; tab records are missing.");
     this.name = "SessionsIndexUnreadableError";
   }
 }
