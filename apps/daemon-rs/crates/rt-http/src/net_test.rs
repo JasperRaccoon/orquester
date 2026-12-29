@@ -393,11 +393,19 @@ fn closing_a_server() {
         let (closing, l) = (server.close(), log.clone());
         let closed = spawn(async move { l.say(format!("closed {}", outcome(closing.await))) });
         log.say(format!("listening {}", server.listening()));
+        let (answered, gone) = (Deferred::new(), Deferred::new());
+        let (a, g) = (answered.clone(), gone.clone());
+        res.socket().unwrap().on_close(move || {
+            g.resolve(());
+        });
+        res.on_finish(move || {
+            a.resolve(());
+        });
         res.end_with("done");
         log.say(busy.await);
-        sleep(20).await;
+        answered.promise().await;
         server.close_idle_connections();
-        sleep(5).await;
+        gone.promise().await;
         log.say(format!("left {}", server.connections()));
         server.close_all_connections();
         fresh.await;
