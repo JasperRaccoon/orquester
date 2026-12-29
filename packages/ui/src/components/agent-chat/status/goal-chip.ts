@@ -79,8 +79,6 @@ export interface GoalChipModel {
 
 /**
  * What the chip and its popover are told besides the fold's goal.
- *
- * *Added with the deploy hold; every field optional.*
  */
 export interface GoalHoldOptions {
   /**
