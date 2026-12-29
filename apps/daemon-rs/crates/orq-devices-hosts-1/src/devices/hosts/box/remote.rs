@@ -11,7 +11,7 @@ use orq_api_5::api_pkg::BoxDetachSpec;
 use orq_boxes_1::boxes::contracts::{BoxConnection, BoxExecOptions, BoxProcess, BoxProcessExt, BoxWriteFileOptions};
 use orq_boxes_github_1::boxes::github::device_cache::{BOX_DEVICES_DIR, DEVICE_TOOL_VERSIONS};
 use orq_devices_1::devices::toolchain::npm_tools::{BOX_TOOLS_LOCK, NPM_CI_SCRIPT, lock_pins};
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use rt::abort::AbortSignal;
 use rt::path::posix;
 use rt::process::SIGKILL;
@@ -184,10 +184,6 @@ pub fn remote_env(probe: &RemoteProbe) -> Env {
 }
 
 // Tools
-
-/// `<name>@<version>` of every pinned tool.
-pub static DEVICE_TOOL_PACKAGES: LazyLock<Vec<String>> =
-    LazyLock::new(|| DEVICE_TOOL_VERSIONS.iter().map(|(name, version)| format!("{name}@{version}")).collect());
 
 /// Install the pinned tools into `$TOOLS` the way the cache-warming workflow does (`DEVICE_TOOLS_STEP_SCRIPT`), so a restored cache
 /// and an install look the same: from the shipped lockfile [`write_box_tool_locks`] put there, `npm ci --ignore-scripts` (no
@@ -502,7 +498,8 @@ pub fn output_tail(text: &str, lines: Option<usize>) -> String {
 /// Why an uploaded archive must not be unpacked, from `bsdtar -tf` (`names`) and `bsdtar -tvf` (`verbose`) of it (bsdtar reads zip,
 /// ipa and tarballs alike), or `None` when every entry stays inside the directory it is unpacked into: no absolute path, no `..`
 /// segment, no control character in a name; links (symbolic, or a tarball's hard links) only to a relative target that resolves
-/// inside; only files, directories and links. Both listings must agree entry by entry (a name with a newline in it does not).
+/// inside, whatever the archive's other links are; nothing below a link; only files, directories and links. Both listings must agree
+/// entry by entry (a name with a newline in it does not).
 pub fn archive_listing_problem(names: &str, verbose: &str) -> Option<String> {
     let mut entries: Vec<&str> = names.split('\n').collect();
     let mut lines: Vec<&str> = verbose.split('\n').collect();
@@ -524,6 +521,20 @@ pub fn archive_listing_problem(names: &str, verbose: &str) -> Option<String> {
         let resolved = posix::normalize(path);
         resolved == ".." || resolved.starts_with("../")
     };
+    // Lower case: macOS volumes ignore it.
+    let link_key = |path: &str| posix::join(&[path, "."]).trim_end_matches('/').to_lowercase();
+    let links: IndexSet<String> = entries.iter().zip(&lines).filter(|(_, line)| line.starts_with('l')).map(|(name, _)| link_key(name)).collect();
+    // Whether `path` is, or goes through, a symbolic link of the archive.
+    let through_link = |path: &str| {
+        let key = link_key(path);
+        let parents = key.match_indices('/').map(|(at, _)| &key[..at]);
+        parents.chain([key.as_str()]).any(|part| links.contains(part))
+    };
+    // A `..` after a name: when the name is a link, the file system climbs from where it leads.
+    let climbs_from_name = |path: &str| {
+        let mut parts = path.split('/').filter(|part| !matches!(*part, "" | ".")).skip_while(|part| *part == "..");
+        parts.any(|part| part == "..")
+    };
     let quoted = |name: &str| json::quote(&str16::slice(name, 0, 120));
     for (name, line) in entries.into_iter().zip(lines) {
         if name.is_empty() || rt::re!(r"[\u0000-\u001f\u007f]").test(name) {
@@ -531,6 +542,9 @@ pub fn archive_listing_problem(names: &str, verbose: &str) -> Option<String> {
         }
         if name.starts_with('/') || name.split('/').any(|part| part == "..") {
             return Some(format!("the entry {} points outside the archive", quoted(name)));
+        }
+        if through_link(&posix::dirname(name)) {
+            return Some(format!("the entry {} is inside a link", quoted(name)));
         }
         let kind = line.chars().next();
         let marker = match kind {
@@ -543,7 +557,7 @@ pub fn archive_listing_problem(names: &str, verbose: &str) -> Option<String> {
         // A symbolic link resolves from its own directory; a hard link names an entry of the archive.
         let resolved =
             if kind == Some('l') && !target.starts_with('/') { posix::join(&[&posix::dirname(name), target]) } else { target.to_owned() };
-        if target.is_empty() || outside(&resolved) {
+        if target.is_empty() || outside(&resolved) || climbs_from_name(target) || (kind == Some('h') && through_link(target)) {
             return Some(format!("the link {} points outside the archive", quoted(name)));
         }
     }

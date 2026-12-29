@@ -158,7 +158,7 @@ function positive(value: string | undefined): number | null {
   return value !== undefined && value !== "" && Number.isFinite(number) && number >= 0 ? number : null;
 }
 
-function kilobytes(value: string | undefined): number | null {
+export function kilobytes(value: string | undefined): number | null {
   const kb = positive(value);
   return kb === null ? null : kb * 1024;
 }
@@ -172,8 +172,6 @@ export function remoteEnv(probe: Pick<RemoteProbe, "path" | "nodePath">): Record
 // ---------------------------------------------------------------------------
 // Tools
 // ---------------------------------------------------------------------------
-
-export const DEVICE_TOOL_PACKAGES: readonly string[] = Object.entries(DEVICE_TOOL_VERSIONS).map(([name, version]) => `${name}@${version}`);
 
 /**
  * Install the pinned tools into `$TOOLS` the way the cache-warming workflow does
@@ -443,8 +441,8 @@ export function outputTail(text: string, lines = 3): string {
  * (`verbose`) of it (bsdtar reads zip, ipa and tarballs alike), or null when every entry stays
  * inside the directory it is unpacked into: no absolute path, no `..` segment, no control
  * character in a name; links (symbolic, or a tarball's hard links) only to a relative target that
- * resolves inside; only files, directories and links. Both listings must agree entry by entry
- * (a name with a newline in it does not).
+ * resolves inside, whatever the archive's other links are; nothing below a link; only files,
+ * directories and links. Both listings must agree entry by entry (a name with a newline in it does not).
  */
 export function archiveListingProblem(names: string, verbose: string): string | null {
   const entries = names.split("\n");
@@ -458,12 +456,26 @@ export function archiveListingProblem(names: string, verbose: string): string | 
     const resolved = posix.normalize(path);
     return resolved === ".." || resolved.startsWith("../");
   };
+  // Lower case: macOS volumes ignore it.
+  const linkKey = (path: string): string => posix.join(path, ".").replace(/\/$/, "").toLowerCase();
+  const links = new Set(entries.filter((_, i) => lines[i]!.startsWith("l")).map(linkKey));
+  /** Whether `path` is, or goes through, a symbolic link of the archive. */
+  const throughLink = (path: string): boolean => {
+    const parts = linkKey(path).split("/");
+    return parts.some((_, i) => links.has(parts.slice(0, i + 1).join("/")));
+  };
+  /** A `..` after a name: when the name is a link, the file system climbs from where it leads. */
+  const climbsFromName = (path: string): boolean => {
+    const parts = path.split("/").filter((part) => part !== "" && part !== ".");
+    return parts.some((part, i) => part === ".." && i > 0 && parts[i - 1] !== "..");
+  };
   for (let i = 0; i < entries.length; i += 1) {
     const name = entries[i]!;
     const line = lines[i]!;
     // eslint-disable-next-line no-control-regex
     if (name === "" || /[\u0000-\u001f\u007f]/.test(name)) return "an entry has an unreadable name";
     if (name.startsWith("/") || name.split("/").includes("..")) return `the entry ${JSON.stringify(name.slice(0, 120))} points outside the archive`;
+    if (throughLink(posix.dirname(name))) return `the entry ${JSON.stringify(name.slice(0, 120))} is inside a link`;
     const type = line[0];
     if (type === "-" || type === "d") continue;
     const marker = type === "l" ? ` ${name} -> ` : type === "h" ? ` ${name} link to ` : null;
@@ -473,7 +485,7 @@ export function archiveListingProblem(names: string, verbose: string): string | 
     const target = line.slice(at + marker.length);
     // A symbolic link resolves from its own directory; a hard link names an entry of the archive.
     const resolved = type === "l" ? (target.startsWith("/") ? target : posix.join(posix.dirname(name), target)) : target;
-    if (target === "" || outside(resolved)) return `the link ${JSON.stringify(name.slice(0, 120))} points outside the archive`;
+    if (target === "" || outside(resolved) || climbsFromName(target) || (type === "h" && throughLink(target))) return `the link ${JSON.stringify(name.slice(0, 120))} points outside the archive`;
   }
   return null;
 }

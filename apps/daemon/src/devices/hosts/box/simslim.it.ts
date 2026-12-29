@@ -22,7 +22,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { BOX_DEVICES_DIR, SIMSLIM_INSTALL_SCRIPT } from "../../../boxes/github/device-cache.ts";
-import { DEVICE_TOOL_PACKAGES, IOS_VM_STREAM_FLAGS, remoteLayout } from "./remote.ts";
+import { BOX_TOOLS_LOCK } from "../../toolchain/npm-tools.ts";
+import { INSTALL_TOOLS_SCRIPT, IOS_VM_STREAM_FLAGS, remoteLayout } from "./remote.ts";
 import { FRAME_SIZE_SCRIPT, POOL_PREP_SIM_PREFIX, REAL_FRAME_MIN_PNG_BYTES, leaseSimulatorName } from "./simctl.ts";
 import { poolSimulatorName } from "./sim-pool.ts";
 import { ORQ_SLIM_PROFILE_JSON, SIMSLIM_ENV, simslimBin, simslimMeasureArgs, simslimOnArgs, simslimProfilePath, simslimTopArgs, simslimVerifyArgs } from "./simslim.ts";
@@ -32,6 +33,8 @@ if (!out) {
   console.error("usage: simslim.it.ts <out dir>");
   process.exit(2);
 }
+const lock = BOX_TOOLS_LOCK;
+if (!lock) throw new Error("This build ships no lockfile for the pinned device tools.");
 
 /** Shell words: `$VAR` stays a quoted expansion, everything else is single-quoted. */
 function words(args: readonly string[]): string {
@@ -87,9 +90,15 @@ xcrun simctl list runtimes | grep -i ios
 echo "memsize_bytes=$(sysctl -n hw.memsize)" >> "$OUT/timings.txt"
 host_mem baseline
 
-note "device tools (pinned)"
+note "device tools (the host's script)"
 t=$(now)
-( cd "$TOOLS" && { [ -f package.json ] || printf '{ "private": true }\\n' > package.json; } && npm install --no-audit --no-fund --save-exact ${words(DEVICE_TOOL_PACKAGES)} > "$OUT/npm.log" 2>&1 ) || { tail -20 "$OUT/npm.log"; exit 1; }
+cat > "$TOOLS/package.json" << 'BOX_TOOLS_JSON'
+${lock.packageJson.trimEnd()}
+BOX_TOOLS_JSON
+cat > "$TOOLS/package-lock.json" << 'BOX_TOOLS_JSON'
+${lock.packageLock.trimEnd()}
+BOX_TOOLS_JSON
+TOOLS="$TOOLS" /bin/sh -c ${words([INSTALL_TOOLS_SCRIPT])} > "$OUT/npm.log" 2>&1 || { tail -20 "$OUT/npm.log"; exit 1; }
 timing tools_install_s "$(since "$t")"
 
 note "simslim install (the host's script)"
