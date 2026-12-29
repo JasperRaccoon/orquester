@@ -274,8 +274,9 @@ pub fn last_reply_of<'a>(source: impl Into<ThreadHeadSource<'a>>, max_chars: usi
     let turn = latest_settled_turn(source.turns)?;
     let turn_id = turn.turn_id.as_deref()?;
     let copies = repairs_re_emitted_assistant_copies(Some(source.head.adapter.as_str())).then(|| re_emitted_assistant_copies(source.items, None));
-    let (text, truncated) = cap_code_points(assistant_text_for_turn(source.items, turn_id, copies.as_ref()), max_chars);
-    Some(ThreadHeadReply { turn_id: turn_id.to_owned(), text, truncated, completed_at: turn.completed_at.clone() })
+    let answer = assistant_text_for_turn(source.items, turn_id, copies.as_ref());
+    let CappedText { text, truncated } = cap_code_points(&answer, max_chars as i64);
+    Some(ThreadHeadReply { turn_id: turn_id.to_owned(), text: text.to_owned(), truncated, completed_at: turn.completed_at.clone() })
 }
 
 /// The main agent's answer in a turn: its assistant messages, joined. A message the provider marked as commentary (Codex's
@@ -302,14 +303,20 @@ pub fn assistant_text_for_turn(items: &[ThreadItem], turn_id: &str, skip: Option
     own.iter().rev().find(|item| commentary(item)).map(|item| item.text.clone()).unwrap_or_default()
 }
 
-/// `text` in at most `max_chars` code points, and whether it was cut: the MCP's `cap_text` rule, so a reply cut here and cut
-/// again there by a smaller cap reads as one cut by the smaller cap alone.
-fn cap_code_points(mut text: String, max_chars: usize) -> (String, bool) {
-    let Some((end, _)) = text.char_indices().nth(max_chars) else {
-        return (text, false);
-    };
-    text.truncate(end);
-    (text, true)
+/// A prefix of a text, and whether anything was left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CappedText<'a> {
+    pub text: &'a str,
+    pub truncated: bool,
+}
+
+/// `text` in at most `max_chars` code points (a negative cap counts as 0). The MCP cuts its results with it too, so a reply cut
+/// here and again there by a smaller cap reads as cut by the smaller cap alone.
+pub fn cap_code_points(text: &str, max_chars: i64) -> CappedText<'_> {
+    match text.char_indices().nth(max_chars.max(0) as usize) {
+        Some((end, _)) => CappedText { text: &text[..end], truncated: true },
+        None => CappedText { text, truncated: false },
+    }
 }
 
 #[cfg(test)]
