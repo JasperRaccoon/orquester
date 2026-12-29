@@ -675,6 +675,7 @@ describe("the numbers tier", () => {
     const differ = (x: string, y: string, unsaid = true) => numbersOnlyDiffer(claimNumbers(x), claimNumbers(y), unsaid);
     assert.deepEqual([...claimNumbers("One new device for each US number/TikTok account").numbers], ["1"]);
     assert.deepEqual([...claimNumbers("Warm up the TikTok account for 5-7 days").words].sort(), ["account", "tiktok", "up", "warm"]);
+    assert.ok(!differ("Use constructor injection for services", "Use dependency injection for services"), "neither names a number");
     assert.equal(differ("Warm up the TikTok account for 5-7 days", "TikTok account warm-up"), true, "advice may leave the number unsaid");
     assert.equal(differ("Warm up the TikTok account for 5-7 days", "TikTok account warm-up", false), false, "a result or metric without one is the same figure");
     assert.equal(differ("Warm up the TikTok account for 5-7 days", "Warm up each account for 3 days"), true);

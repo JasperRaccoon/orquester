@@ -881,6 +881,7 @@ async fn names_that_differ_in_their_numbers_only() {
     assert_eq!(claim_numbers("One new device for each US number/TikTok account").numbers, IndexSet::from(["1".to_owned()]));
     let words = sorted(claim_numbers("Warm up the TikTok account for 5-7 days").words.into_iter().collect());
     assert_eq!(words, ["account", "tiktok", "up", "warm"]);
+    assert!(!differ("Use constructor injection for services", "Use dependency injection for services"), "neither names a number");
     assert!(differ("Warm up the TikTok account for 5-7 days", "TikTok account warm-up"), "advice may leave the number unsaid");
     assert!(!said("Warm up the TikTok account for 5-7 days", "TikTok account warm-up", false), "a result or metric without one is the same figure");
     assert!(differ("Warm up the TikTok account for 5-7 days", "Warm up each account for 3 days"));

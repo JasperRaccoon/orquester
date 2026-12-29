@@ -648,8 +648,6 @@ fn number_word(word: &str) -> Option<&'static str> {
         "eight" => "8",
         "nine" => "9",
         "ten" => "10",
-        // TS looks the word up in an object literal, whose prototype has this one: a number of its own there too.
-        "constructor" => "constructor",
         _ => return None,
     })
 }
