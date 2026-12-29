@@ -1017,6 +1017,7 @@
    "apps/daemon/src/browsers-index.test.ts",
    "apps/daemon/src/browsers-subscribe.test.ts",
    "apps/daemon/src/devtools.test.ts",
+   "apps/daemon/src/download.test.ts",
    "apps/daemon/src/search.test.ts",
    "apps/daemon/src/usage-chat-threads.test.ts",
    "apps/daemon/src/usage-history.test.ts",
@@ -1492,6 +1493,7 @@
    "apps/daemon/src/build-info.test.ts",
    "apps/daemon/src/daily-log.test.ts",
    "apps/daemon/src/mcp/result.test.ts",
+   "apps/daemon/src/parquet.test.ts",
    "apps/daemon/src/repo-id.test.ts",
    "apps/daemon/src/repo-identities/safe-fetch.test.ts",
    "apps/daemon/src/system-status.test.ts",
@@ -3159,7 +3161,9 @@
    "apps/daemon/src/workflows/gates/launcher.ts",
    "apps/daemon/src/workflows/gates/parking.ts"
   ],
-  "tests": []
+  "tests": [
+   "apps/daemon/src/workflows/gates/host.test.ts"
+  ]
  },
  {
   "name": "orq-knowledge-linking-2",
@@ -3549,6 +3553,7 @@
    "apps/daemon/src/devices/hosts/box/android-integration.it.ts",
    "apps/daemon/src/devices/hosts/box/simslim.it.ts",
    "apps/daemon/src/devices/hosts/box/stream-integration.it.ts",
+   "apps/daemon/src/error-text.test.ts",
    "apps/daemon/src/error-text.ts",
    "apps/daemon/src/evals/tool-use/accounts.ts",
    "apps/daemon/src/evals/tool-use/case.ts",
@@ -3568,6 +3573,7 @@
    "apps/daemon/src/local-time-zone.test.ts",
    "apps/daemon/src/local-time-zone.ts",
    "apps/daemon/src/mcp/testing/call-tool.ts",
+   "apps/daemon/src/path-probes.test.ts",
    "apps/daemon/src/path-probes.ts",
    "apps/daemon/src/server-testing.ts",
    "apps/daemon/src/tmux.testing.ts",

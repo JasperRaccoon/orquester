@@ -1,4 +1,4 @@
-//! TS has no test file for this module (the engine's gate tests cover it): these pin the host on its own.
+//! Port of apps/daemon/src/workflows/gates/host.test.ts, and what the engine's gate tests cover in TS: the host on its own.
 use super::super::test_support::{START, run};
 use super::*;
 use orq_config_3::config_pkg::WorkflowGateCommentMode;
