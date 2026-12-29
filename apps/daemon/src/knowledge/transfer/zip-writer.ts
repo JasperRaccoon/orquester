@@ -102,23 +102,25 @@ export interface ZipPackRequest {
 /** `zip-pack-worker.ts` -> main thread. `centrals`: the added entries' central records, in order. A file gone meanwhile is skipped. */
 export type ZipPackReply = { ok: true; offset: number; centrals: Uint8Array; entries: number } | { ok: false; tooLarge: boolean; error: string };
 
-function packInWorker(request: ZipPackRequest): Promise<Extract<ZipPackReply, { ok: true }>> {
-  return new Promise((resolve, reject) => {
-    const worker = startTsWorker(new URL("./zip-pack-worker.ts", import.meta.url));
-    let settled = false;
-    const done = (fn: () => void): void => {
-      if (settled) return;
-      settled = true;
-      fn();
-      void worker.terminate();
-    };
-    worker.once("message", (reply: ZipPackReply) =>
-      done(() => (reply.ok ? resolve(reply) : reject(reply.tooLarge ? new ZipTooLargeError(request.maxBytes) : new Error(reply.error))))
-    );
-    worker.once("error", (error) => done(() => reject(error)));
-    worker.once("exit", (code) => done(() => reject(new Error(`The zip worker stopped (exit ${code}).`))));
-    worker.postMessage(request);
-  });
+/** A worker's answer to its one request, or how it ended without one; the worker is then ended. `name`: the worker, for the message. */
+export async function askWorker<Reply>(module: URL, request: unknown, name: string): Promise<Reply> {
+  const worker = startTsWorker(module);
+  try {
+    return await new Promise<Reply>((resolve, reject) => {
+      worker.once("message", resolve);
+      worker.once("error", reject);
+      worker.once("exit", (code) => reject(new Error(`The ${name} worker stopped (exit ${code}).`)));
+      worker.postMessage(request);
+    });
+  } finally {
+    void worker.terminate();
+  }
+}
+
+async function packInWorker(request: ZipPackRequest): Promise<Extract<ZipPackReply, { ok: true }>> {
+  const reply = await askWorker<ZipPackReply>(new URL("./zip-pack-worker.ts", import.meta.url), request, "zip");
+  if (reply.ok) return reply;
+  throw reply.tooLarge ? new ZipTooLargeError(request.maxBytes) : new Error(reply.error);
 }
 
 /** The 4 GiB the format's plain (non-zip64) sizes and offsets hold; `maxBytes` is capped below it. */
