@@ -40,18 +40,21 @@ import type { KnowledgeConceptMergeCheck, KnowledgeConceptMergeRejection } from 
 import { EMBEDDING_MODEL_ID } from "../install/pins.ts";
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
 import { jsonOrUndefined } from "../store/fs.ts";
+import { headUnits } from "../store/validate.ts";
 import {
+  conceptLookup,
   conceptMergeRefusal,
   conceptNameNegations,
   conceptNameNumbers,
   conceptNameTokens,
+  undoneMergePairs,
   type ConceptMergeRefusal,
   type ConceptMergeThresholds,
   type KnowledgeConceptMerges
 } from "./concept-merges.ts";
 import { PAUSE_EVERY_ROWS, dot, nextTurn } from "./concept-vectors.ts";
 import type { GraphConcept } from "./graph.ts";
-import { oneLine } from "./text.ts";
+import { foldAccents, isShortWord, isSpaceless, oneLine, scriptWords } from "./text.ts";
 
 export const CONCEPT_CHECK_STEP = "concept-check";
 /** Concept pairs asked about per round at most. */
@@ -193,7 +196,7 @@ export function conceptAnchors(
     const concept = byId.get(id)!;
     for (const name of [concept.name, ...concept.aliases]) {
       const tokens = conceptNameTokens(name);
-      const rare = [...tokens].filter((token) => !/^\d+$/.test(token) && token.length >= 3 && (names.get(token) ?? 0) <= CONCEPT_ANCHOR_WORD_MAX_NAMES);
+      const rare = [...tokens].filter((token) => !/^\d+$/.test(token) && !isShortWord(token) && (names.get(token) ?? 0) <= CONCEPT_ANCHOR_WORD_MAX_NAMES);
       if (rare.length === 0) continue;
       let list = byWord.get(rare[0]!);
       if (!list) byWord.set(rare[0]!, (list = []));
@@ -239,11 +242,8 @@ export async function conceptCheckCandidates(input: ConceptCheckCandidatesInput)
   const anchorsOf = anchoredBar === undefined ? new Map<string, Set<string>>() : conceptAnchors(input.concepts, input.edges ?? [], input.canonical);
   // Below the merge bar the rule says "similarity" before its name guards: the anchor path asks them at its own bar.
   const anchorThresholds: ConceptMergeThresholds = { ...input.thresholds, merge: Math.min(input.thresholds.merge, anchoredBar ?? input.thresholds.merge) };
-  const forbidden = new Set<string>();
+  const forbidden = undoneMergePairs(conceptLookup(input.concepts), input.rejected, input.checks.filter((check) => check.same));
   const pairKey = (x: string, y: string): string => (x < y ? `${x}\u0000${y}` : `${y}\u0000${x}`);
-  for (const rejection of input.rejected) {
-    for (const x of rejection.concepts) for (const y of rejection.concepts) if (x !== y) forbidden.add(pairKey(x, y));
-  }
   const asked = new Map<string, KnowledgeConceptMergeCheck>();
   for (const check of input.checks) asked.set(pairKey(check.a, check.b), check);
   const byType = new Map<string, { concept: GraphConcept; vector: Float32Array; tokens: Set<string> }[]>();
@@ -287,7 +287,7 @@ export async function conceptCheckCandidates(input: ConceptCheckCandidatesInput)
         if ((conceptNameNegations(x.concept.name).size === 0) !== (conceptNameNegations(y.concept.name).size === 0)) continue;
         if (!anchors && ![...x.tokens].some((token) => y.tokens.has(token))) continue;
         const key = pairKey(x.concept.id, y.concept.id);
-        if (forbidden.has(key) || input.canonical(x.concept.id) === input.canonical(y.concept.id)) continue;
+        if (forbidden.get(x.concept.id)?.has(y.concept.id) || input.canonical(x.concept.id) === input.canonical(y.concept.id)) continue;
         const [a, b] = x.concept.id < y.concept.id ? [x.concept, y.concept] : [y.concept, x.concept];
         const check = asked.get(key);
         if (check && check.nameA === a.name && check.nameB === b.name) continue;
@@ -339,14 +339,9 @@ export function conceptCheckInput(a: ConceptCheckSide, b: ConceptCheckSide): str
   return `${block("CONCEPT A", a)}\n\n${block("CONCEPT B", b)}\n\nAre A and B the same thing? Answer with the JSON object only.`;
 }
 
-/** A name as a phrase to look for: folded, runs of anything but letters and digits as one space. */
+/** A name as a phrase to look for: folded, its words one space apart. */
 function phrase(text: string): string {
-  return ` ${text
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()} `;
+  return ` ${scriptWords(foldAccents(text)).join(" ")} `;
 }
 
 /** How well a piece of text names a concept: 2 when it has its name or an alias whole, else the largest share of one's words (0 to 1). */
@@ -355,7 +350,9 @@ function namingScore(piece: string, variants: readonly { phrase: string; tokens:
   const tokens = conceptNameTokens(piece);
   let best = 0;
   for (const variant of variants) {
-    if (variant.phrase.trim().length >= 3 && text.includes(variant.phrase)) return 2;
+    const name = variant.phrase.trim();
+    // Without spaces between words, a name stands inside a longer run of letters ("広告" in "広告を出す").
+    if (!isShortWord(name) && text.includes(isSpaceless(name) ? name : variant.phrase)) return 2;
     if (variant.tokens.size === 0) continue;
     let hit = 0;
     for (const token of variant.tokens) if (tokens.has(token)) hit += 1;
@@ -384,7 +381,7 @@ export function conceptExcerpt(body: string, concept: { name: string; aliases: r
   });
   let text = "";
   for (let i = best; i < pieces.length && text.length < CONCEPT_CHECK_EXCERPT_CHARS; i += 1) text = text ? `${text} ${pieces[i]}` : pieces[i]!;
-  return { text: text.length <= CONCEPT_CHECK_EXCERPT_CHARS ? text : `${text.slice(0, CONCEPT_CHECK_EXCERPT_CHARS).trimEnd()} […]`, score: bestScore };
+  return { text: text.length <= CONCEPT_CHECK_EXCERPT_CHARS ? text : `${headUnits(text, CONCEPT_CHECK_EXCERPT_CHARS).trimEnd()} […]`, score: bestScore };
 }
 
 /**

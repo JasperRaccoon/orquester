@@ -62,6 +62,22 @@ fn the_rule() {
     assert_eq!(ok("KCodes7777", "person-personkcodes7777", "Person"), Some(Person));
 }
 
+/// the rule reads names in any script, and the marks that tell two of them apart
+#[test]
+fn the_rule_reads_names_in_any_script() {
+    use ConceptMergeRefusal::{Lexical, Person};
+    let ok = |a: &str, b: &str, r#type: &str| concept_merge_refusal((r#type, a), (r#type, b), 0.95, &BARS);
+    assert_eq!(ok("Реклама у блогеров", "реклама  у блогеров", "Tactic"), None);
+    assert_eq!(ok("Реклама у блогеров", "Отзывы в магазине", "Tactic"), Some(Lexical));
+    assert_eq!(ok("広告", "広告", "Tactic"), None);
+    assert_eq!(ok("バス", "パス", "Tactic"), Some(Lexical), "only the voicing mark differs");
+    assert_eq!(ok("Иван Петров", "ИВАН ПЕТРОВ", "Person"), None);
+    assert_eq!(ok("Иван Петров", "Мария Орлова", "Person"), Some(Person));
+    assert_eq!(ok("राम", "रमा", "Person"), Some(Person), "only the place of a vowel sign differs");
+    let (part, whole) = (("Tactic", "Прогрев нового аккаунта"), ("Tactic", "Прогрев нового аккаунта перед публикацией"));
+    assert!(concept_backs(part, whole, 0.95, &BARS, &IndexSet::new()));
+}
+
 /// numbers and item marks are read from names
 #[test]
 fn numbers_and_item_marks() {

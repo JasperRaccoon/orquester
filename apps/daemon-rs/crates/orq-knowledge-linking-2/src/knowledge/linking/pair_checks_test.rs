@@ -884,6 +884,7 @@ async fn names_that_differ_in_their_numbers_only() {
     assert!(!differ("Warm up the account for 48 hours before posting", "2 posts per account per day"), "too few words in common");
     assert!(!differ("TikTok account warm-up", "Warm up every TikTok account"), "no number on either side");
     assert!(!differ("Warm up for 48 hours", "Warm up for 48 hours"));
+    assert!(differ("Прогрев нового аккаунта 5 дней", "Прогрев нового аккаунта 3 дня"), "words of another script");
 }
 
 fn vectors<const N: usize>(vectors: [(&'static str, Vec<f32>); N]) -> Option<Rc<dyn Fn(&str) -> Option<Rc<[f32]>>>> {

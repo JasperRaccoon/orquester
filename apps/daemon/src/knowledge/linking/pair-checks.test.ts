@@ -666,6 +666,7 @@ describe("the numbers tier", () => {
     assert.equal(differ("Warm up the account for 48 hours before posting", "2 posts per account per day"), false, "too few words in common");
     assert.equal(differ("TikTok account warm-up", "Warm up every TikTok account"), false, "no number on either side");
     assert.equal(differ("Warm up for 48 hours", "Warm up for 48 hours"), false);
+    assert.equal(differ("Прогрев нового аккаунта 5 дней", "Прогрев нового аккаунта 3 дня"), true, "words of another script");
   });
 
   it("claim concepts close by concept vector whose numbers differ, on entries by different authors: ranked after opposite advice, before shared claims; a version-3 consistent verdict is asked again for them", async () => {

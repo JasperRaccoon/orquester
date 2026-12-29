@@ -53,6 +53,7 @@ import {
 import type { KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource } from "../ports.ts";
 import { type KnowledgeLogger, notifyListeners } from "../store/errors.ts";
 import { jsonOrUndefined, loadStoreFile, writeFileAtomic } from "../store/fs.ts";
+import { headUnits } from "../store/validate.ts";
 import type { ConceptAttribution } from "./concept-attribution.ts";
 import { conceptExcerpt } from "./concept-merge-checks.ts";
 import { isSurveyEntry } from "./contradictions.ts";
@@ -121,7 +122,7 @@ export function conceptSummaryInput(concept: ConceptSummaryConcept, entries: rea
     `Name: ${oneLine(concept.name)}`,
     ...(concept.aliases.length > 0 ? [`Aliases: ${concept.aliases.map(oneLine).join("; ")}`] : []),
     ...(description
-      ? [`Description (may reflect one source only): ${description.length > DESCRIPTION_MAX ? `${description.slice(0, DESCRIPTION_MAX).trimEnd()} […]` : description}`]
+      ? [`Description (may reflect one source only): ${description.length > DESCRIPTION_MAX ? `${headUnits(description, DESCRIPTION_MAX).trimEnd()} […]` : description}`]
       : []),
     "",
     `ENTRIES (${entries.length})`

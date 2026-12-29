@@ -101,6 +101,12 @@ test("the Person rule never merges different people: a first name is no handle, 
   const alexes = [p("person-alex", "Alex", null), p("person-alex-nguyen", "Alex Nguyen", "@alex"), p("person-alex-chen", "Alex Chen", "alex")];
   assert.deepEqual(personHandlePairs(alexes), []);
   assert.deepEqual(await plan(alexes), []);
+  // Names in another script tell people apart too; names without words only as they are written.
+  const cyrillic = [p("person-ivan", "Иван Петров", "@shop"), p("person-maria", "Мария Орлова", "shop")];
+  assert.deepEqual(await plan(cyrillic), []);
+  assert.deepEqual(await plan([p("person-ivan", "Иван Петров", "@shop"), p("person-ivan-2", "ИВАН ПЕТРОВ", "shop")]), [["person-ivan", ["person-ivan-2"]]]);
+  assert.deepEqual(await plan([p("person-fox", "🦊 🦊", "@pets"), p("person-bear", "🐻 🐻", "pets")]), []);
+  assert.deepEqual(await plan(cyrillic, [{ id: "cm_ivan", type: "Person", into: "person-ivan", merged: ["person-maria"], similarity: 1, createdAt: "t" }]), []);
   // A first name is not the handle of a longer name.
   assert.deepEqual(await plan([p("person-sam", "Sam", null), p("person-samantha", "Samantha Lee", "sam")]), []);
   // The account "alexdev" (its name, and two unnamed Persons of that handle) is one; it pairs with two
@@ -208,6 +214,8 @@ test("candidates: a name guard refused them, close enough (higher bar without a 
     concept("tactic-m2", "Warm up the TikTok account every day", ["ke_8"]), // merged already
     concept("tactic-r1", "Post daily on TikTok", ["ke_9"]),
     concept("tactic-r2", "Post on TikTok every single day", ["ke_9"]), // undone
+    concept("tactic-u1", "Pin the best comment", ["ke_12"]),
+    concept("tactic-u2", "Pin the best comment on top", ["ke_12"]), // undone under other ids
     concept("tactic-c1", "Use a landing page", ["ke_10"]),
     concept("tactic-c2", "Landing page for every ad", ["ke_10"]) // checked at these names
   ];
@@ -231,6 +239,8 @@ test("candidates: a name guard refused them, close enough (higher bar without a 
     ["tactic-m2", vec(13, 0.99)],
     ["tactic-r1", vec(15)],
     ["tactic-r2", vec(15, 0.99)],
+    ["tactic-u1", vec(21)],
+    ["tactic-u2", vec(21, 0.99)],
     ["tactic-c1", vec(17)],
     ["tactic-c2", vec(17, 0.99)]
   ]);
@@ -240,7 +250,10 @@ test("candidates: a name guard refused them, close enough (higher bar without a 
     vectors,
     thresholds: BARS,
     bars: CHECK_BARS,
-    rejected: [{ id: "cm_r", type: "Tactic", concepts: ["tactic-r1", "tactic-r2"], rejectedAt: "t" }],
+    rejected: [
+      { id: "cm_r", type: "Tactic", concepts: ["tactic-r1", "tactic-r2"], rejectedAt: "t" },
+      { id: "cm_u", type: "Tactic", concepts: ["tactic-old-1", "tactic-old-2"], names: ["Pin the best comment", "Pin the best comment on top"], rejectedAt: "t" }
+    ],
     checks: [check],
     canonical: (id: string) => (id === "tactic-m2" ? "tactic-m1" : id),
     limit: 40,
@@ -415,6 +428,8 @@ test("the task shows both concepts with type, aliases, description and an excerp
   const none = conceptExcerpt("x ".repeat(400), { name: "nothing", aliases: [] });
   assert.ok(none.text.startsWith("x x") && none.text.endsWith("[…]"), "nothing names it: the opening");
   assert.equal(none.score, 0);
+  const emoji = conceptExcerpt(`${"x".repeat(359)}😀 and more`, { name: "nothing", aliases: [] });
+  assert.equal(emoji.text, `${"x".repeat(359)} […]`, "never half an emoji");
 });
 
 test("concept excerpts: the passage naming the concept (name or alias whole, else the largest share of one's words), not the opening", () => {
@@ -435,6 +450,9 @@ test("concept excerpts: the passage naming the concept (name or alias whole, els
   assert.ok(shared.score > 0 && shared.score < 2);
   // Punctuation and case do not hide a name ("GPT-4" in "(ChatGPT, GPT-4, Gemini)").
   assert.equal(conceptExcerpt("Use no brand names.\nDon't keyword-stuff with AI brand names (ChatGPT, GPT-4, Gemini, etc.).", { name: "GPT-4", aliases: [] }).score, 2);
+  // Names in other scripts, one that writes no spaces between words too.
+  assert.deepEqual(conceptExcerpt("Вступление.\nЗатем прогрев аккаунта.", { name: "Прогрев аккаунта", aliases: [] }), { text: "Затем прогрев аккаунта.", score: 2 });
+  assert.deepEqual(conceptExcerpt("はじめに\n次に広告を出す", { name: "広告", aliases: [] }), { text: "次に広告を出す", score: 2 });
 });
 
 test("concept excerpts across entries: the first entries are searched, the best naming one is shown, a tie keeps the earlier", async () => {

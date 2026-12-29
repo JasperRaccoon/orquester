@@ -26,6 +26,7 @@ use orq_config_3::config_pkg::{
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL_ID;
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
 use orq_knowledge_transfer_1::knowledge::search::embedder::KnowledgeEmbedderSource;
+use orq_knowledge_transfer_1::knowledge::search::text::{concept_name_key, fold_accents, script_words};
 use orq_knowledge_linking_1::knowledge::store::fs::write_file_atomic;
 use rt::crypto::sha256_hex;
 use rt::date::iso;
@@ -37,7 +38,7 @@ use rt::sort::{sort, sort_by};
 use rt::{Promise, Result, fs, num, re, str16};
 use serde_json::Map;
 use std::borrow::Borrow;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -88,8 +89,7 @@ const CONTAINED_MIN_JACCARD: f64 = 0.75;
 const OVERLAP_MIN_JACCARD: f64 = 0.7;
 
 fn fold(name: &str) -> String {
-    let plain: String = str16::nfkd(name).chars().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect();
-    plain.to_lowercase().replace(['\'', '’'], "")
+    fold_accents(name).replace(['\'', '’'], "")
 }
 
 /// `/^\d/`.
@@ -100,11 +100,11 @@ fn starts_with_digit(token: &str) -> bool {
 /// A name's normalized words: lower case, no accents or glue words, a plural "s" dropped.
 pub fn concept_name_tokens(name: &str) -> IndexSet<String> {
     let mut out = IndexSet::new();
-    for word in fold(name).split(|c: char| !matches!(c, 'a'..='z' | '0'..='9')) {
-        if word.is_empty() || STOPWORDS.contains(&word) {
+    for word in script_words(&fold(name)) {
+        if STOPWORDS.contains(&word) {
             continue;
         }
-        let singular = if word.len() > 3 && word.ends_with('s') && !word.ends_with("ss") { &word[..word.len() - 1] } else { word };
+        let singular = if str16::len(word) > 3 && word.ends_with('s') && !word.ends_with("ss") { &word[..word.len() - 1] } else { word };
         out.insert(singular.to_owned());
     }
     out
@@ -486,10 +486,15 @@ fn name_is_handle(name: Option<&str>, handle: Option<&str>) -> bool {
     name_as_handle(Some(name)).is_some() && name == text
 }
 
-/// A name of two words or more ("Alex Nguyen"), as its token set; `None` for none or one word.
-fn full_name(person: &PlanConcept) -> Option<IndexSet<String>> {
-    let name = real_name(person)?;
-    (re!(r"\s+").split(&name).len() >= 2).then(|| concept_name_tokens(&name))
+/// A name of two words or more ("Alex Nguyen"); `None` for none or one word.
+fn full_name(person: &PlanConcept) -> Option<String> {
+    real_name(person).filter(|name| re!(r"\s+").split(name).len() >= 2)
+}
+
+/// Whether two Persons' names have the same words; names without any ("🦊", "🐻") are the same only as written.
+fn same_person_name(x: &str, y: &str) -> bool {
+    let words = concept_name_tokens(x);
+    x == y || (!words.is_empty() && words == concept_name_tokens(y))
 }
 
 /// The Person rule for two Persons (deterministic, no LLM): the same handle ("@jasonugc" and "JasonUGC"), or one's handle written out as the other's name
@@ -500,7 +505,7 @@ pub fn person_rule_pair(x: &PlanConcept, y: &PlanConcept) -> bool {
         return false;
     }
     if let (Some(fx), Some(fy)) = (full_name(x), full_name(y))
-        && fx != fy
+        && !same_person_name(&fx, &fy)
     {
         return false;
     }
@@ -513,7 +518,7 @@ pub fn person_rule_pair(x: &PlanConcept, y: &PlanConcept) -> bool {
 
 /// Whether two Persons may be in one merge: the same name (the cosine rule's), or the Person rule's pair.
 fn persons_join(x: &PlanConcept, y: &PlanConcept) -> bool {
-    concept_name_tokens(&x.name) == concept_name_tokens(&y.name) || person_rule_pair(x, y)
+    same_person_name(&x.name, &y.name) || person_rule_pair(x, y)
 }
 
 /// The Person rule's pairs ([`person_rule_pair`]) as concept ids, each once, in a stable order.
@@ -627,6 +632,61 @@ pub fn kept_concept<T: Borrow<PlanConcept>>(concepts: &[T]) -> Option<&T> {
     concepts.iter().min_by(|a, b| kept_order((*a).borrow(), (*b).borrow()))
 }
 
+/// Finds the concept of an id, or, when the graph no longer has the id, every concept of that type and name.
+pub struct ConceptLookup<'a> {
+    concepts: Vec<(&'a str, ConceptLabel<'a>)>,
+    ids: HashSet<&'a str>,
+    by_name: OnceCell<HashMap<String, Vec<&'a str>>>,
+}
+impl<'a> ConceptLookup<'a> {
+    /// The concepts as `(id, type and name)`.
+    pub fn new(concepts: impl IntoIterator<Item = (&'a str, ConceptLabel<'a>)>) -> Self {
+        let concepts: Vec<_> = concepts.into_iter().collect();
+        Self { ids: concepts.iter().map(|(id, _)| *id).collect(), concepts, by_name: OnceCell::new() }
+    }
+    fn find(&self, id: &str, r#type: Option<&str>, name: Option<&str>) -> Vec<&'a str> {
+        if let Some(id) = self.ids.get(id) {
+            return vec![id];
+        }
+        let Some((r#type, name)) = r#type.zip(name) else { return vec![] };
+        let by_name = self.by_name.get_or_init(|| {
+            let mut by_name: HashMap<String, Vec<&'a str>> = HashMap::new();
+            for (id, label) in &self.concepts {
+                by_name.entry(concept_name_key(label.r#type, label.name)).or_default().push(id);
+            }
+            by_name
+        });
+        by_name.get(&concept_name_key(r#type, name)).cloned().unwrap_or_default()
+    }
+}
+
+/// The concepts each concept must not be merged with: the others of its undone merges, whose concepts `lookup` finds by id or else by name.
+/// `checked`: the concept ids and names of the pairs checks confirmed.
+pub fn undone_merge_pairs<'a, 'n>(
+    lookup: &ConceptLookup<'a>,
+    rejected: &'n [KnowledgeConceptMergeRejection],
+    checked: impl IntoIterator<Item = (&'n str, &'n str)>,
+) -> HashMap<&'a str, HashSet<&'a str>> {
+    // An undone merge without names (an older build's) takes them from its concepts' checks.
+    let checked_names: HashMap<&str, &str> = checked.into_iter().collect();
+    let mut out: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for rejection in rejected {
+        // Every concept of a shared name stands for it: the undone concepts may be two spellings of one name.
+        let concepts = rejection.concepts.iter().enumerate().map(|(i, id)| {
+            let own = rejection.names.as_ref().and_then(|names| names.get(i)).map(String::as_str).filter(|name| !name.is_empty());
+            lookup.find(id, Some(&rejection.r#type), own.or_else(|| checked_names.get(id.as_str()).copied()))
+        });
+        let concepts: Vec<Vec<&str>> = concepts.collect();
+        for (i, own) in concepts.iter().enumerate() {
+            let others = concepts.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, others)| others);
+            for (a, b) in own.iter().flat_map(|a| others.clone().map(move |b| (*a, *b))).filter(|(a, b)| a != b) {
+                out.entry(a).or_default().insert(b);
+            }
+        }
+    }
+    out
+}
+
 /// The union-find of a planning pass.
 struct MergeGroups<'a> {
     by_id: &'a IndexMap<&'a str, &'a PlanConcept>,
@@ -640,33 +700,9 @@ struct MergeGroups<'a> {
     forbidden: HashMap<&'a str, HashSet<&'a str>>,
 }
 impl<'a> MergeGroups<'a> {
-    /// `current`: the concepts an id, or else a type and name, stands for.
-    fn new(
-        input: &'a ConceptMergePlanInput,
-        by_id: &'a IndexMap<&'a str, &'a PlanConcept>,
-        current: impl Fn(&str, Option<&str>, Option<&str>) -> Vec<&'a PlanConcept>,
-    ) -> Self {
-        // An undone merge without names (an older build's) takes them from its concepts' checks.
-        let mut checked_names: HashMap<&str, &str> = HashMap::new();
-        for pair in &input.checked {
-            checked_names.extend(pair.name_a.as_deref().map(|name| (pair.a.as_str(), name)));
-            checked_names.extend(pair.name_b.as_deref().map(|name| (pair.b.as_str(), name)));
-        }
-        let mut forbidden: HashMap<&str, HashSet<&str>> = HashMap::new();
-        for rejection in &input.rejected {
-            // Every concept of a shared name stands for it: the undone concepts may be two spellings of one name.
-            let concepts = rejection.concepts.iter().enumerate().map(|(i, id)| {
-                let own = rejection.names.as_ref().and_then(|names| names.get(i)).map(String::as_str).filter(|name| !name.is_empty());
-                current(id, Some(&rejection.r#type), own.or_else(|| checked_names.get(id.as_str()).copied()))
-            });
-            let concepts: Vec<Vec<&PlanConcept>> = concepts.collect();
-            for (i, own) in concepts.iter().enumerate() {
-                let others = concepts.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, others)| others);
-                for (a, b) in own.iter().flat_map(|a| others.clone().map(move |b| (a, b))).filter(|(a, b)| a.id != b.id) {
-                    forbidden.entry(&a.id).or_default().insert(&b.id);
-                }
-            }
-        }
+    fn new(input: &'a ConceptMergePlanInput, by_id: &'a IndexMap<&'a str, &'a PlanConcept>, lookup: &ConceptLookup<'a>) -> Self {
+        let checked = input.checked.iter().flat_map(|pair| [pair.name_a.as_deref().map(|name| (&*pair.a, name)), pair.name_b.as_deref().map(|name| (&*pair.b, name))]);
+        let forbidden = undone_merge_pairs(lookup, &input.rejected, checked.flatten());
         Self {
             by_id,
             parent: by_id.keys().map(|id| (*id, *id)).collect(),
@@ -739,21 +775,8 @@ impl<'a> MergeGroups<'a> {
 pub async fn plan_concept_merges(input: ConceptMergePlanInput) -> ConceptMergePlan {
     let input = &input;
     let by_id: IndexMap<&str, &PlanConcept> = input.concepts.iter().map(|concept| (concept.id.as_str(), concept)).collect();
-    // Concepts by type and name, for checked pairs and undone merges whose ids are gone.
-    let mut by_name: HashMap<String, Vec<&PlanConcept>> = HashMap::new();
-    if !input.checked.is_empty() || !input.rejected.is_empty() {
-        for concept in &input.concepts {
-            by_name.entry(concept_name_key(&concept.r#type, &concept.name)).or_default().push(concept);
-        }
-    }
-    let current = |id: &str, r#type: Option<&str>, name: Option<&str>| -> Vec<&PlanConcept> {
-        match (by_id.get(id), r#type.zip(name)) {
-            (Some(concept), _) => vec![*concept],
-            (None, Some((r#type, name))) => by_name.get(&concept_name_key(r#type, name)).cloned().unwrap_or_default(),
-            (None, None) => vec![],
-        }
-    };
-    let mut groups = MergeGroups::new(input, &by_id, &current);
+    let lookup = ConceptLookup::new(input.concepts.iter().map(|concept| (&*concept.id, concept.into())));
+    let mut groups = MergeGroups::new(input, &by_id, &lookup);
 
     // Seed the merges made so far (a concept already claimed by an earlier one stays there, as the graph applies them).
     let mut claimed: HashSet<&str> = HashSet::new();
@@ -799,9 +822,10 @@ pub async fn plan_concept_merges(input: ConceptMergePlanInput) -> ConceptMergePl
     let mut keep_of: HashMap<String, &str> = HashMap::new();
     for pair in &input.checked {
         let r#type = pair.r#type.as_deref();
-        let (a, b) = (current(&pair.a, r#type, pair.name_a.as_deref()), current(&pair.b, r#type, pair.name_b.as_deref()));
+        let (a, b) = (lookup.find(&pair.a, r#type, pair.name_a.as_deref()), lookup.find(&pair.b, r#type, pair.name_b.as_deref()));
         // A name two concepts share says neither.
         let ([a], [b]) = (&a[..], &b[..]) else { continue };
+        let (a, b) = (by_id[a], by_id[b]);
         if a.id == b.id || a.r#type != b.r#type {
             continue;
         }

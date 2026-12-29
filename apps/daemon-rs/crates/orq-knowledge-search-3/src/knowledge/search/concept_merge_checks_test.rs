@@ -167,6 +167,14 @@ async fn the_person_rule_never_merges_different_people() {
     ];
     assert!(person_handle_pairs(&alexes).is_empty());
     assert!(merged(&alexes, Vec::new()).await.is_empty());
+    // Names in another script tell people apart too; names without words only as they are written.
+    let cyrillic = [person("person-ivan", "Иван Петров", Some("@shop")), person("person-maria", "Мария Орлова", Some("shop"))];
+    assert!(merged(&cyrillic, Vec::new()).await.is_empty());
+    let same = [person("person-ivan", "Иван Петров", Some("@shop")), person("person-ivan-2", "ИВАН ПЕТРОВ", Some("shop"))];
+    assert_eq!(merged(&same, Vec::new()).await, [group("person-ivan", &["person-ivan-2"])]);
+    let wordless = [person("person-fox", "🦊 🦊", Some("@pets")), person("person-bear", "🐻 🐻", Some("pets"))];
+    assert!(merged(&wordless, Vec::new()).await.is_empty());
+    assert!(merged(&cyrillic, vec![person_merge("cm_ivan", "person-ivan", &["person-maria"])]).await.is_empty());
     // A first name is not the handle of a longer name.
     let sams = [person("person-sam", "Sam", None), person("person-samantha", "Samantha Lee", Some("sam"))];
     assert!(merged(&sams, Vec::new()).await.is_empty());
@@ -308,6 +316,8 @@ async fn candidates_are_what_a_name_guard_refused() {
         concept("tactic-m2", "Warm up the TikTok account every day", &["ke_8"]), // merged already
         concept("tactic-r1", "Post daily on TikTok", &["ke_9"]),
         concept("tactic-r2", "Post on TikTok every single day", &["ke_9"]), // undone
+        concept("tactic-u1", "Pin the best comment", &["ke_12"]),
+        concept("tactic-u2", "Pin the best comment on top", &["ke_12"]), // undone under other ids
         concept("tactic-c1", "Use a landing page", &["ke_10"]),
         concept("tactic-c2", "Landing page for every ad", &["ke_10"]), // checked at these names
     ];
@@ -331,6 +341,8 @@ async fn candidates_are_what_a_name_guard_refused() {
         ("tactic-m2", vec(13, 0.99)),
         ("tactic-r1", vec(15, 1.0)),
         ("tactic-r2", vec(15, 0.99)),
+        ("tactic-u1", vec(21, 1.0)),
+        ("tactic-u2", vec(21, 0.99)),
         ("tactic-c1", vec(17, 1.0)),
         ("tactic-c2", vec(17, 0.99)),
     ];
@@ -348,7 +360,13 @@ async fn candidates_are_what_a_name_guard_refused() {
         ..Default::default()
     };
     let ask = Ask {
-        rejected: vec![rejection("cm_r", "Tactic", &["tactic-r1", "tactic-r2"])],
+        rejected: vec![
+            rejection("cm_r", "Tactic", &["tactic-r1", "tactic-r2"]),
+            KnowledgeConceptMergeRejection {
+                names: Some(strings(["Pin the best comment", "Pin the best comment on top"])),
+                ..rejection("cm_u", "Tactic", &["tactic-old-1", "tactic-old-2"])
+            },
+        ],
         checks: vec![check],
         folded: Some(("tactic-m2", "tactic-m1")),
         ..Ask::new(concepts, vectors)
@@ -550,6 +568,8 @@ fn the_task_shows_both_concepts() {
     let none = concept_excerpt(&"x ".repeat(400), "nothing", &[]);
     assert!(none.text.starts_with("x x") && none.text.ends_with("[…]"), "nothing names it: the opening");
     assert_eq!(none.score, 0.0);
+    let emoji = concept_excerpt(&format!("{}😀 and more", "x".repeat(359)), "nothing", &[]);
+    assert_eq!(emoji.text, format!("{} […]", "x".repeat(359)), "never half an emoji");
 }
 
 /// concept excerpts: the passage naming the concept (name or alias whole, else the largest share of one's words), not the opening
@@ -577,6 +597,10 @@ fn an_excerpt_is_the_passage_naming_the_concept() {
     // Punctuation and case do not hide a name ("GPT-4" in "(ChatGPT, GPT-4, Gemini)").
     let brands = "Use no brand names.\nDon't keyword-stuff with AI brand names (ChatGPT, GPT-4, Gemini, etc.).";
     assert_eq!(concept_excerpt(brands, "GPT-4", &[]).score, 2.0);
+    // Names in other scripts, one that writes no spaces between words too.
+    let whole = |text: &str| ConceptExcerpt { text: text.into(), score: 2.0 };
+    assert_eq!(concept_excerpt("Вступление.\nЗатем прогрев аккаунта.", "Прогрев аккаунта", &[]), whole("Затем прогрев аккаунта."));
+    assert_eq!(concept_excerpt("はじめに\n次に広告を出す", "広告", &[]), whole("次に広告を出す"));
 }
 
 /// concept excerpts across entries: the first entries are searched, the best naming one is shown, a tie keeps the earlier

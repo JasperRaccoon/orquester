@@ -146,6 +146,9 @@ test("the task: the concept (its description marked as maybe one source's) and i
   );
   assert.match(many, /ENTRIES \(8\)/);
   assert.match(many, /Title: \(untitled\)\nBy: unknown\nKind: note/);
+  // A long description is cut, never inside an emoji.
+  const long = conceptSummaryInput({ type: "Tool", name: "Gmail", aliases: [], description: `${"x".repeat(599)}😀 and more` }, []);
+  assert.match(long, /only\): x{599} \[…\]\n/);
 });
 
 test("answers: exactly {text, positions}; bounded; entry ids of the input, once; no entry's numbers in the text", () => {

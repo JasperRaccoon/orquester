@@ -34,6 +34,7 @@ import { writeFileAtomic } from "../store/fs.ts";
 import { ConceptVectors, type ConceptVectorSet, PAUSE_EVERY_ROWS, dot, nextTurn } from "./concept-vectors.ts";
 import type { KnowledgeEmbedderSource } from "./embedder.ts";
 import type { GraphConcept, KnowledgeGraph } from "./graph.ts";
+import { conceptNameKey, foldAccents, scriptWords } from "./text.ts";
 import type { KnowledgeScope } from "./visibility.ts";
 
 // ---------------------------------------------------------------------------
@@ -105,18 +106,14 @@ const CONTAINED_MIN_JACCARD = 0.75;
 const OVERLAP_MIN_JACCARD = 0.7;
 
 function fold(name: string): string {
-  return name
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/['’]/g, "");
+  return foldAccents(name).replace(/['’]/g, "");
 }
 
 /** A name's normalized words: lower case, no accents or glue words, a plural "s" dropped. */
 export function conceptNameTokens(name: string): Set<string> {
   const out = new Set<string>();
-  for (const word of fold(name).split(/[^a-z0-9]+/)) {
-    if (word.length === 0 || STOPWORDS.has(word)) continue;
+  for (const word of scriptWords(fold(name))) {
+    if (STOPWORDS.has(word)) continue;
     out.add(word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word);
   }
   return out;
@@ -372,12 +369,6 @@ export interface CheckedConceptPair {
   nameB?: string;
 }
 
-/** A name compared without case, accents or punctuation (finding a checked concept by its name). */
-function nameKey(type: string, name: string): string {
-  const plain = name.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
-  return `${type}\u0000${plain.replace(/[^\p{L}\p{N}]+/gu, " ").trim()}`;
-}
-
 /** One word of letters, digits, "_", "." or "-": the shape of a handle. */
 const HANDLE_SHAPE = /^[\p{L}\p{N}_.-]{3,}$/u;
 /** A plain capitalized word ("Sam", "Alex"): a first name, never taken for a handle. */
@@ -424,10 +415,16 @@ function nameIsHandle(name: string | null, handle: string | null | undefined): b
   return nameAsHandle(name) !== null && name === text;
 }
 
-/** A name of two words or more ("Alex Nguyen"), as its token set; null for none or one word. */
-function fullName(person: PlanConcept): Set<string> | null {
+/** A name of two words or more ("Alex Nguyen"); null for none or one word. */
+function fullName(person: PlanConcept): string | null {
   const name = realName(person);
-  return name === null || name.split(/\s+/).length < 2 ? null : conceptNameTokens(name);
+  return name === null || name.split(/\s+/).length < 2 ? null : name;
+}
+
+/** Whether two Persons' names have the same words; names without any ("🦊", "🐻") are the same only as written. */
+function samePersonName(x: string, y: string): boolean {
+  const words = conceptNameTokens(x);
+  return x === y || (words.size > 0 && sameSet(words, conceptNameTokens(y)));
 }
 
 /**
@@ -441,7 +438,7 @@ export function personRulePair(x: PlanConcept, y: PlanConcept): boolean {
   if (x.type !== "Person" || y.type !== "Person" || x.id === y.id) return false;
   const fx = fullName(x);
   const fy = fullName(y);
-  if (fx && fy && !sameSet(fx, fy)) return false;
+  if (fx && fy && !samePersonName(fx, fy)) return false;
   const hx = personHandle(x.handle);
   if (hx !== null && hx === personHandle(y.handle)) return true;
   return nameIsHandle(realName(y), x.handle) || nameIsHandle(realName(x), y.handle);
@@ -449,7 +446,7 @@ export function personRulePair(x: PlanConcept, y: PlanConcept): boolean {
 
 /** Whether two Persons may be in one merge: the same name (the cosine rule's), or the Person rule's pair. */
 function personsJoin(x: PlanConcept, y: PlanConcept): boolean {
-  return sameSet(conceptNameTokens(x.name), conceptNameTokens(y.name)) || personRulePair(x, y);
+  return samePersonName(x.name, y.name) || personRulePair(x, y);
 }
 
 /** The Person rule's pairs ({@link personRulePair}) as concept ids, each once, in a stable order. */
@@ -528,6 +525,57 @@ export interface ConceptMergePlanInput {
   pause?: () => Promise<void>;
 }
 
+/** What an undone merge or a checked pair names a concept by. */
+type ConceptLookup<T> = (id: string, type: string | undefined, name: string | undefined) => readonly T[];
+
+/** Finds the concept of an id, or, when the graph no longer has the id, every concept of that type and name. */
+export function conceptLookup<T extends { id: string; type: string; name: string }>(concepts: readonly T[]): ConceptLookup<T> {
+  const byId = new Map(concepts.map((concept) => [concept.id, concept]));
+  const byName = new Map<string, T[]>();
+  for (const concept of concepts) {
+    const key = conceptNameKey(concept.type, concept.name);
+    const same = byName.get(key);
+    if (same) same.push(concept);
+    else byName.set(key, [concept]);
+  }
+  return (id, type, name) => {
+    const concept = byId.get(id);
+    if (concept) return [concept];
+    return type !== undefined && name !== undefined ? (byName.get(conceptNameKey(type, name)) ?? []) : [];
+  };
+}
+
+/**
+ * The concepts each concept must not be merged with: the others of its undone merges, whose concepts
+ * `lookup` finds by id or else by name. `checked`: the pairs checks confirmed.
+ */
+export function undoneMergePairs(
+  lookup: ConceptLookup<{ id: string }>,
+  rejected: readonly KnowledgeConceptMergeRejection[],
+  checked: readonly Pick<CheckedConceptPair, "a" | "b" | "nameA" | "nameB">[]
+): Map<string, Set<string>> {
+  // An undone merge without names (an older build's) takes them from its concepts' checks.
+  const checkedNames = new Map<string, string>();
+  for (const { a, b, nameA, nameB } of checked) {
+    if (nameA !== undefined) checkedNames.set(a, nameA);
+    if (nameB !== undefined) checkedNames.set(b, nameB);
+  }
+  const out = new Map<string, Set<string>>();
+  for (const rejection of rejected) {
+    // Every concept of a shared name stands for it: the undone concepts may be two spellings of one name.
+    const groups = rejection.concepts.map((id, i) => lookup(id, rejection.type, rejection.names?.[i] || checkedNames.get(id)));
+    for (const [i, own] of groups.entries()) {
+      const others = groups.filter((_, j) => j !== i).flat();
+      for (const a of own) {
+        let set = out.get(a.id);
+        if (!set) out.set(a.id, (set = new Set()));
+        for (const b of others) if (a.id !== b.id) set.add(b.id);
+      }
+    }
+  }
+  return out;
+}
+
 /** The merge id of a set of concepts: stable, so re-planning the same merge keeps its id. */
 export function conceptMergeId(type: string, conceptIds: readonly string[]): string {
   const key = `${type}\u0000${[...conceptIds].sort().join("\u0000")}`;
@@ -578,33 +626,8 @@ export async function planConceptMerges(input: ConceptMergePlanInput): Promise<{
     parent.set(concept.id, concept.id);
     members.set(concept.id, [concept.id]);
   }
-  // Concepts by type and name, for checked pairs and undone merges whose ids are gone.
-  const byName = new Map<string, string[]>();
-  for (const concept of input.concepts) {
-    const key = nameKey(concept.type, concept.name);
-    byName.set(key, [...(byName.get(key) ?? []), concept.id]);
-  }
-  const current = (id: string, type: string | undefined, name: string | undefined): readonly string[] =>
-    byId.has(id) ? [id] : type !== undefined && name !== undefined ? (byName.get(nameKey(type, name)) ?? []) : [];
-  // An undone merge without names (an older build's) takes them from its concepts' checks.
-  const checkedNames = new Map<string, string>();
-  for (const { a, b, nameA, nameB } of input.checked ?? []) {
-    if (nameA !== undefined) checkedNames.set(a, nameA);
-    if (nameB !== undefined) checkedNames.set(b, nameB);
-  }
-  const forbidden = new Map<string, Set<string>>();
-  for (const rejection of input.rejected) {
-    // Every concept of a shared name stands for it: the undone concepts may be two spellings of one name.
-    const concepts = rejection.concepts.map((id, i) => current(id, rejection.type, rejection.names?.[i] || checkedNames.get(id)));
-    for (const [i, own] of concepts.entries()) {
-      const others = concepts.filter((_, j) => j !== i).flat();
-      for (const a of own) {
-        let set = forbidden.get(a);
-        if (!set) forbidden.set(a, (set = new Set()));
-        for (const b of others) if (a !== b) set.add(b);
-      }
-    }
-  }
+  const lookup = conceptLookup(input.concepts);
+  const forbidden = undoneMergePairs(lookup, input.rejected, input.checked ?? []);
   /** Two Persons join only when every two of the joined group are one person ({@link personsJoin}): no chains. */
   const personsApart = (ma: readonly string[], mb: readonly string[]): boolean => {
     const x0 = byId.get(ma[0]!);
@@ -659,13 +682,11 @@ export async function planConceptMerges(input: ConceptMergePlanInput): Promise<{
   }
   const keepOf = new Map<string, string>();
   for (const pair of input.checked ?? []) {
-    const idsA = current(pair.a, pair.type, pair.nameA);
-    const idsB = current(pair.b, pair.type, pair.nameB);
+    const [a, ...moreA] = lookup(pair.a, pair.type, pair.nameA);
+    const [b, ...moreB] = lookup(pair.b, pair.type, pair.nameB);
     // A name two concepts share says neither.
-    if (idsA.length !== 1 || idsB.length !== 1) continue;
-    const a = byId.get(idsA[0]!);
-    const b = byId.get(idsB[0]!);
-    if (!a || !b || a.id === b.id || a.type !== b.type) continue;
+    if (!a || !b || moreA.length > 0 || moreB.length > 0) continue;
+    if (a.id === b.id || a.type !== b.type) continue;
     const joined = union(a.id, b.id, pair.similarity, true);
     if (joined || find(a.id) === find(b.id)) {
       if (joined) checkedRoots.add(find(a.id));

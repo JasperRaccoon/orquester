@@ -168,6 +168,10 @@ async fn the_task_shows_the_concept_and_its_entries() {
     let many = concept_summary_input(&gmail, &(0..CONCEPT_SUMMARY_MAX_ENTRIES).map(entry).collect::<Vec<_>>());
     assert!(many.contains("ENTRIES (8)"));
     assert!(many.contains("Title: (untitled)\nBy: unknown\nKind: note"));
+    // A long description is cut, never inside an emoji.
+    let description = Some(format!("{}😀 and more", "x".repeat(599)));
+    let long = concept_summary_input(&ConceptSummaryConcept { description, ..gmail }, &[]);
+    assert!(long.contains(&format!("only): {} […]\n", "x".repeat(599))), "{long}");
 }
 
 /// answers: exactly {text, positions}; bounded; entry ids of the input, once; no entry's numbers in the text

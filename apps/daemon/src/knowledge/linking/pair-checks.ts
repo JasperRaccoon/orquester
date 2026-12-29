@@ -70,7 +70,7 @@ import { dot } from "../search/concept-vectors.ts";
 import { isSurveyEntry, noteUsesSideLetters, sideNames, stripNonConflictSentences } from "../search/contradictions.ts";
 import { relevantExcerpt, type Excerpt } from "../search/excerpts.ts";
 import { normalizeAuthor } from "../search/filters.ts";
-import { oneLine } from "../search/text.ts";
+import { foldAccents, isShortWord, oneLine, scriptWords } from "../search/text.ts";
 import { notifyListeners } from "../store/errors.ts";
 import { jsonOrUndefined, readTextOrNull, writeFileAtomic } from "../store/fs.ts";
 import type { KnowledgeLinkGraphView } from "./context.ts";
@@ -508,16 +508,15 @@ const GLUE_WORDS: ReadonlySet<string> = new Set(["the", "a", "an", "of", "for", 
 /** A concept name's words: lower case, no accents, plurals folded ("proxies" → "proxy"). */
 function nameWords(name: string): string[] {
   const out: string[] = [];
-  for (const word of name.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/['’]/g, "").split(/[^a-z0-9]+/)) {
-    if (word.length === 0) continue;
+  for (const word of scriptWords(foldAccents(name).replace(/['’]/g, ""))) {
     out.push(word.length > 4 && word.endsWith("ies") ? `${word.slice(0, -3)}y` : word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word);
   }
   return out;
 }
 
-/** Words that say what a name is about: no glue words, numbers or words under 3 letters. */
+/** Words that say what a name is about: no glue words, numbers or short words ({@link isShortWord}). */
 function contentWords(name: string): Set<string> {
-  return new Set(nameWords(name).filter((w) => w.length >= 3 && !GLUE_WORDS.has(w) && !NEGATION_WORDS.has(w) && !/^\d+$/.test(w)));
+  return new Set(nameWords(name).filter((w) => !isShortWord(w) && !GLUE_WORDS.has(w) && !NEGATION_WORDS.has(w) && !/^\d+$/.test(w)));
 }
 
 /**

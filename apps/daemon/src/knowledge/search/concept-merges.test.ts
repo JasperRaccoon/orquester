@@ -64,6 +64,18 @@ test("the rule: same type, the merge bar, and the name guards", () => {
   assert.equal(ok("KCodes7777", "person-personkcodes7777", "Person"), "person");
 });
 
+test("the rule reads names in any script, and the marks that tell two of them apart", () => {
+  const ok = (a: string, b: string, type = "Tactic") => conceptMergeRefusal(T(a, type), T(b, type), 0.95, BARS);
+  assert.equal(ok("Реклама у блогеров", "реклама  у блогеров"), null);
+  assert.equal(ok("Реклама у блогеров", "Отзывы в магазине"), "lexical");
+  assert.equal(ok("広告", "広告"), null);
+  assert.equal(ok("バス", "パス"), "lexical", "only the voicing mark differs");
+  assert.equal(ok("Иван Петров", "ИВАН ПЕТРОВ", "Person"), null);
+  assert.equal(ok("Иван Петров", "Мария Орлова", "Person"), "person");
+  assert.equal(ok("राम", "रमा", "Person"), "person", "only the place of a vowel sign differs");
+  assert.equal(conceptBacks(T("Прогрев нового аккаунта"), T("Прогрев нового аккаунта перед публикацией"), 0.95, BARS), true);
+});
+
 test("numbers and item marks are read from names", () => {
   assert.deepEqual([...conceptNameNumbers("Guideline 2.4.5(iii)")].sort(), ["(iii)", "2.4.5"]);
   assert.deepEqual([...conceptNameNumbers("Warm up for 5-7 days")].sort(), ["5", "7"]);

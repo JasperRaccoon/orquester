@@ -50,14 +50,13 @@ use orq_knowledge_search_1::knowledge::search::concept_vectors::dot;
 use orq_knowledge_search_1::knowledge::search::contradictions::{ContradictionSide, is_survey_entry, note_uses_side_letters, side_names, strip_non_conflict_sentences};
 use orq_knowledge_search_1::knowledge::search::filters::normalize_author;
 use orq_knowledge_search_3::knowledge::search::excerpts::{Excerpt, ExcerptConcept, ExcerptQuery, relevant_excerpt};
-use orq_knowledge_transfer_1::knowledge::search::text::one_line;
+use orq_knowledge_transfer_1::knowledge::search::text::{fold_accents, is_short_word, one_line, script_words};
 use rt::date::Date;
 use rt::events::{Emitter, Subscription};
 use rt::fs::{MkdirOptions, RmOptions};
 use rt::{LocalBoxFuture, Promise, Result, crypto, fs, intl, json, path, re, sort, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -596,32 +595,22 @@ static GLUE_WORDS: Words = words![
 
 /// A concept name's words: lower case, no accents, plurals folded ("proxies" → "proxy").
 fn name_words(name: &str) -> Vec<String> {
-    let name = if name.is_ascii() { Cow::Borrowed(name) } else { Cow::Owned(str16::nfkd(name)) };
-    let mut out = Vec::new();
-    let mut word = String::new();
-    // The accents and apostrophes go; whatever else is no letter or digit ends a word.
-    for c in name.chars().filter(|c| !matches!(c, '\u{300}'..='\u{36f}' | '\'' | '’')).chain([' ']) {
-        if c.is_ascii_alphanumeric() {
-            word.push(c.to_ascii_lowercase());
-        } else if !word.is_empty() {
-            out.push(singular(std::mem::take(&mut word)));
-        }
-    }
-    out
+    script_words(&fold_accents(name).replace(['\'', '’'], "")).map(|word| singular(word.to_owned())).collect()
 }
 fn singular(mut word: String) -> String {
-    if word.len() > 4 && word.ends_with("ies") {
+    let length = str16::len(&word);
+    if length > 4 && word.ends_with("ies") {
         word.truncate(word.len() - 3);
         word.push('y');
-    } else if word.len() > 3 && word.ends_with('s') && !word.ends_with("ss") {
+    } else if length > 3 && word.ends_with('s') && !word.ends_with("ss") {
         word.pop();
     }
     word
 }
 
-/// Words that say what a name is about: no glue words, numbers or words under 3 letters.
+/// Words that say what a name is about: no glue words, numbers or short words ([`is_short_word`]).
 fn content_words(name: &str) -> IndexSet<String> {
-    let says = |word: &String| word.len() >= 3 && !GLUE_WORDS.contains(&**word) && !NEGATION_WORDS.contains(&**word) && !word.bytes().all(|b| b.is_ascii_digit());
+    let says = |word: &String| !is_short_word(word) && !GLUE_WORDS.contains(&**word) && !NEGATION_WORDS.contains(&**word) && !word.bytes().all(|b| b.is_ascii_digit());
     name_words(name).into_iter().filter(says).collect()
 }
 
@@ -676,11 +665,11 @@ pub fn claim_numbers(name: &str) -> ClaimNumbers {
             numbers.insert(number.to_owned());
             continue;
         }
-        if GLUE_WORDS.contains(&*word) || UNIT_WORDS.contains(&*word) || word.len() < 2 {
+        if GLUE_WORDS.contains(&*word) || UNIT_WORDS.contains(&*word) || str16::len(&word) < 2 {
             continue;
         }
         // "warming" / "warm", "posting" / "post", "hosted" / "host".
-        let stem = match word.len() {
+        let stem = match str16::len(&word) {
             6.. if word.ends_with("ing") => &word[..word.len() - 3],
             5.. if word.ends_with("ed") => &word[..word.len() - 2],
             _ => &word,

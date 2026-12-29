@@ -25,8 +25,8 @@
 //! recommending the same action with the same tools are the same however they are phrased ("buy X with a Y check" / "check X on Y"), and that a
 //! difference of numbers, conditions or tools keeps them apart.
 use super::concept_merges::{
-    ConceptCheckState, ConceptMergeRefusal, ConceptMergeThresholds, concept_merge_refusal, concept_name_negations, concept_name_numbers,
-    concept_name_tokens,
+    ConceptCheckState, ConceptLookup, ConceptMergeRefusal, ConceptMergeThresholds, concept_merge_refusal, concept_name_negations, concept_name_numbers,
+    concept_name_tokens, undone_merge_pairs,
 };
 use super::concept_vectors::{ConceptPause, ConceptVectorMap, PAUSE_EVERY_ROWS, dot, pause_with};
 use super::graph::{GraphConcept, GraphEdge};
@@ -35,7 +35,8 @@ use indexmap::{IndexMap, IndexSet};
 use orq_config_3::config_pkg::{KnowledgeConceptMergeCheck, KnowledgeConceptMergeRejection};
 use orq_knowledge_linking_1::knowledge::install::pins::EMBEDDING_MODEL_ID;
 use orq_knowledge_linking_1::knowledge::ports::{KnowledgeRoundTask, KnowledgeRoundTaskOptions, KnowledgeRoundTaskSource};
-use orq_knowledge_transfer_1::knowledge::search::text::one_line;
+use orq_knowledge_linking_1::knowledge::store::validate::head_units;
+use orq_knowledge_transfer_1::knowledge::search::text::{fold_accents, is_short_word, is_spaceless, one_line, script_words};
 use rt::events::Subscription;
 use rt::json::{self, Value};
 use rt::sort::{sort, sort_by};
@@ -175,7 +176,7 @@ pub fn concept_anchors(concepts: &[Rc<GraphConcept>], edges: &[Rc<GraphEdge>], c
             let tokens = concept_name_tokens(name);
             let rare = tokens.iter().find(|token| {
                 !token.bytes().all(|byte| byte.is_ascii_digit())
-                    && token.len() >= 3
+                    && !is_short_word(token)
                     && names.get(token.as_str()).copied().unwrap_or(0) <= CONCEPT_ANCHOR_WORD_MAX_NAMES
             });
             if let Some(rare) = rare.cloned() {
@@ -238,14 +239,10 @@ pub async fn concept_check_candidates(input: ConceptCheckCandidatesInput) -> Vec
     // Below the merge bar the rule says "similarity" before its name guards: the anchor path asks them at its own bar.
     let anchor_thresholds =
         ConceptMergeThresholds { merge: input.thresholds.merge.min(bars.anchored.unwrap_or(input.thresholds.merge)), ..input.thresholds };
-    let mut forbidden: HashSet<(&str, &str)> = HashSet::new();
-    for rejection in &input.rejected {
-        for x in &rejection.concepts {
-            for y in rejection.concepts.iter().filter(|y| x != *y) {
-                forbidden.insert(pair_key(x, y));
-            }
-        }
-    }
+    let lookup = ConceptLookup::new(input.concepts.iter().map(|concept| (concept.id(), (&**concept).into())));
+    let confirmed = input.checks.iter().filter(|check| check.same);
+    let confirmed = confirmed.flat_map(|check| [(&*check.a, &*check.name_a), (&*check.b, &*check.name_b)]);
+    let forbidden = undone_merge_pairs(&lookup, &input.rejected, confirmed);
     let asked: HashMap<(&str, &str), &KnowledgeConceptMergeCheck> = input.checks.iter().map(|check| (pair_key(&check.a, &check.b), check)).collect();
     let mut by_type: IndexMap<&str, Vec<CheckRow>> = IndexMap::new();
     for concept in input.concepts.iter() {
@@ -310,7 +307,8 @@ pub async fn concept_check_candidates(input: ConceptCheckCandidatesInput) -> Vec
                     continue;
                 }
                 let key = pair_key(x.concept.id(), y.concept.id());
-                if forbidden.contains(&key) || (input.canonical)(x.concept.id()) == (input.canonical)(y.concept.id()) {
+                let undone = forbidden.get(x.concept.id()).is_some_and(|others| others.contains(y.concept.id()));
+                if undone || (input.canonical)(x.concept.id()) == (input.canonical)(y.concept.id()) {
                     continue;
                 }
                 let (a, b) = if str16::compare(x.concept.id(), y.concept.id()).is_lt() { (x.concept, y.concept) } else { (y.concept, x.concept) };
@@ -384,12 +382,9 @@ pub fn concept_check_input(a: &ConceptCheckSide, b: &ConceptCheckSide) -> String
     format!("{}\n\n{}\n\nAre A and B the same thing? Answer with the JSON object only.", block("CONCEPT A", a), block("CONCEPT B", b))
 }
 
-/// A name as a phrase to look for: folded, runs of anything but letters and digits as one space.
+/// A name as a phrase to look for: folded, its words one space apart.
 fn phrase(text: &str) -> String {
-    let folded: String = str16::nfkd(text).chars().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect();
-    let folded = folded.to_lowercase();
-    let words: Vec<&str> = folded.split(|c: char| !matches!(c, 'a'..='z' | '0'..='9')).filter(|word| !word.is_empty()).collect();
-    format!(" {} ", words.join(" "))
+    format!(" {} ", script_words(&fold_accents(text)).collect::<Vec<_>>().join(" "))
 }
 
 /// A name or alias, as [`naming_score`] looks for it.
@@ -404,7 +399,9 @@ fn naming_score(piece: &str, variants: &[NameVariant]) -> f64 {
     let tokens = concept_name_tokens(piece);
     let mut best = 0.0_f64;
     for variant in variants {
-        if variant.phrase.trim().len() >= 3 && text.contains(&variant.phrase) {
+        let name = variant.phrase.trim();
+        // Without spaces between words, a name stands inside a longer run of letters ("広告" in "広告を出す").
+        if !is_short_word(name) && text.contains(if is_spaceless(name) { name } else { &variant.phrase }) {
             return 2.0;
         }
         if variant.tokens.is_empty() {
@@ -452,7 +449,7 @@ pub fn concept_excerpt(body: &str, name: &str, aliases: &[String]) -> ConceptExc
         text.push_str(piece);
     }
     if str16::len(&text) > CONCEPT_CHECK_EXCERPT_CHARS {
-        text = format!("{} […]", str16::trim_end(&str16::slice(&text, 0, CONCEPT_CHECK_EXCERPT_CHARS as i64)));
+        text = format!("{} […]", str16::trim_end(&head_units(&text, CONCEPT_CHECK_EXCERPT_CHARS)));
     }
     ConceptExcerpt { text, score: best_score }
 }
