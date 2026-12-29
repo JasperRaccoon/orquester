@@ -3,13 +3,14 @@ import { after, afterEach, before, beforeEach, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { FsEntry } from "@orquester/api";
+import { EXCALIDRAW_PLUGIN_ID, type FsEntry, type PluginInfo } from "@orquester/api";
 import { OrquesterProvider } from "../../context/orquester-context";
 import type { ApiClient } from "../../lib/api-client";
 
 let act: typeof import("react").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let FileBrowser: typeof import("./FileBrowser").FileBrowser;
+let useAppStore: typeof import("../../store/app").useAppStore;
 let EditorView: typeof import("@uiw/react-codemirror").EditorView;
 let dom: JSDOM;
 const globals = [
@@ -39,6 +40,7 @@ before(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ FileBrowser } = await import("./FileBrowser"));
   await import("./FilePreview");
+  ({ useAppStore } = await import("../../store/app"));
   ({ EditorView } = await import("@uiw/react-codemirror"));
 });
 
@@ -54,7 +56,7 @@ after(() => {
 
 beforeEach(async () => {
   entries = [file("notes.txt"), file("table.csv")];
-  contents = { "notes.txt": "saved\n", "table.csv": "a,b\n1,2\n", "new.txt": "", "other.txt": "" };
+  contents = { "notes.txt": "saved\n", "table.csv": "a,b\n1,2\n", "new.txt": "", "other.txt": "", "board.excalidraw": "" };
   document.body.innerHTML = "<div id='root'></div>";
   root = createRoot(document.getElementById("root")!);
   const api = {
@@ -135,6 +137,18 @@ it("unsaved edits follow a renamed file, and a rename that opens another view wa
   assert.match(document.querySelector("[role=alert]")!.textContent!, /unsaved/);
   assert.ok(byText("button", "renamed.csv"), "the file keeps its name");
   assert.equal(editor()!.state.doc.toString(), "xa,b\n1,2\n");
+});
+
+it("unsaved edits of a drawing's text follow its renamed file", async (t) => {
+  const { plugins } = useAppStore.getState();
+  t.after(() => act(async () => useAppStore.setState({ plugins })));
+  await act(async () => useAppStore.setState({ plugins: [{ id: EXCALIDRAW_PLUGIN_ID, scope: "global", enabled: true } as PluginInfo] }));
+  await createFile("board.excalidraw");
+  await act(async () => byText("button", "Edit as text")!.click());
+  await act(async () => editor()!.dispatch({ changes: { from: 0, insert: "x" } }));
+  await rename("board.excalidraw", "renamed.excalidraw");
+  assert.ok(byText("button", "renamed.excalidraw"));
+  assert.equal(editor()!.state.doc.toString(), "x");
 });
 
 it("a table taller than a browser's element limit scrolls to its last row", async () => {

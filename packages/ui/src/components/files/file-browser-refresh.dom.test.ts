@@ -126,6 +126,12 @@ describe("file-tree refreshes", () => {
     assert.ok(back() === null, "the element is absent");
     await openPreview();
     assert.ok(back(), "the same file can be opened again after Back");
+    await act(async () => back()!.click());
+
+    entries = [{ ...file("first.pdf"), size: 400 * 1024 * 1024 }];
+    await refresh();
+    await openPreview();
+    assert.match(document.body.textContent!, /400 MB/, "a refreshed size reaches the preview");
   });
 
   it("uploads empty files with the rest", async () => {
