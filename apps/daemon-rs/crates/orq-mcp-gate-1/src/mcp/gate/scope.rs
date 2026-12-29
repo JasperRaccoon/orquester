@@ -2,8 +2,7 @@
 //!
 //! The facts the gate judges, read through [`DaemonApi`] only: the class of every
 //! target project (own / same workspace / other workspace), path classification (inside a project, else denied), own children
-//! (lineage parent = caller and `agent_created`), the workflow-owned trait (owner + lineage walk), and the project union a
-//! workflow's scope is.
+//! (lineage parent = caller and `agent_created`) and the workflow-owned trait (owner + lineage walk).
 use crate::mcp::gate::policy::{GateFacts, GateTarget, GateWorkspaceTarget, TargetClass};
 use indexmap::IndexSet;
 use orq_api_5::api_pkg::{SessionOwner, SessionSummary};
@@ -99,9 +98,7 @@ pub async fn gate_facts(api: &dyn DaemonApi, caller: &ThreadCaller, scope: &Scop
 /// The deepest lineage walk (well past the agent-depth cap; a cycle stops at the first repeat).
 const MAX_LINEAGE_WALK: usize = 64;
 
-/// Whether an agent (maybe a workflow's) may have made this lineage link: `agent_created`, or any `delegate` / `opened` link: legacy
-/// delegates carry no flag, and only an agent delegates or opens a chat as a child. Only a `fork` without `agent_created` is the
-/// user's (a GUI fork).
+/// Legacy delegates carry no flag, and only an agent delegates or opens a chat as a child.
 fn is_agent_made_link(lineage: &ThreadLineage) -> bool {
     lineage.agent_created || lineage.relation != ThreadLineageRelation::Fork
 }

@@ -1,5 +1,5 @@
 //! Port of apps/daemon/src/mcp/gate/policy.test.ts
-use super::{GateCard, GateDecision, GateDenyCode, GateFacts, GateInput, GateTarget, GateWorkspaceTarget, TargetClass, gate, gate_in_mode};
+use super::{GateCard, GateDecision, GateDenyCode, GateFacts, GateInput, GateTarget, GateWorkspaceTarget, TargetClass, gate};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{RUNTIME_MODES, RuntimeMode};
 use orq_config_3::config_pkg::AgentAdapterId;
 use orq_mcp_catalog_1::mcp::catalog::contract::{AdminFamily, ApprovalKind, ScopeClaim, ScopeReads, ScopeSelf, ThreadCaller, Tier};
@@ -238,13 +238,11 @@ fn cards_name_the_wider_boundary_and_the_one_grantable_target() {
 }
 
 /// "an unknown permission mode is the narrowest: every boundary cards"
-///
-/// A `ThreadCaller` cannot hold such a mode, so this names it to the whole gate as text.
 #[test]
 fn an_unknown_permission_mode_is_the_narrowest() {
-    let odd = |input: GateInput| short(&gate_in_mode(&input, "brand-new-mode"));
-    assert_eq!(odd(read(in_mode(FULL), reads(ScopeReads::Content), to([same()]))), CARD_XP_READ);
-    assert_eq!(odd(act(in_mode(FULL), ScopeClaim::default(), to([same()]))), CARD_XP_ACT);
+    let odd = || in_mode(RuntimeMode::from("brand-new-mode"));
+    check(&read(odd(), reads(ScopeReads::Content), to([same()])), CARD_XP_READ, "read");
+    check(&act(odd(), ScopeClaim::default(), to([same()])), CARD_XP_ACT, "act");
 }
 
 /// "workspace-level targets: own workspace = own row; another workspace = the other-workspace row (cards below Full access,

@@ -27,16 +27,17 @@
  * a path outside a project, a refused self target and a target that is not an own child are
  * denied before anything else. Grant options are the executor's (`grantOptionsFor`).
  *
- * boxes: a tool that spends the owner's money or subscription quota (`spendFamily`: `create_box`,
- * `box_lend_accounts`) opens a `spend` card in every mode — for a workflow-owned caller too — and is
- * refused only while planning.
+ * boxes: a call that spends the owner's money or subscription quota, or wakes a machine set to Ask
+ * first (`spendFamily`), opens a `spend` card in every mode, for a workflow-owned caller too; it is
+ * refused while planning, and when a workflow-owned caller's Act reaches another project.
  */
 
-import { RUNTIME_MODES, type RuntimeMode } from "@orquester/api/agent-chat";
+import type { RuntimeMode } from "@orquester/api/agent-chat";
 import type { AdminFamily, ApprovalFamily, SpendFamily } from "@orquester/api";
 
 import { clipText, MAX_ECHO_CHARS } from "../result.ts";
 import type { ScopeClaim, ThreadCaller, Tier } from "../catalog/contract.ts";
+import { breadth } from "./turn-policy.ts";
 
 /** Where a target project lies relative to the caller. Global targets and calls naming none are `own`. */
 export type TargetClass = "own" | "same-workspace" | "other-workspace";
@@ -103,7 +104,7 @@ type Access = "metadata" | "content" | "act";
  * Modes widen in `RUNTIME_MODES` order: approval-required < auto-accept-edits < auto <
  * full-access.
  */
-export const NO_CARD_FROM: Readonly<Record<TargetClass, Readonly<Record<Access, RuntimeMode | null>>>> = {
+const NO_CARD_FROM: Readonly<Record<TargetClass, Readonly<Record<Access, RuntimeMode | null>>>> = {
   own: { metadata: "approval-required", content: "approval-required", act: "approval-required" },
   "same-workspace": { metadata: "approval-required", content: "auto", act: "full-access" },
   "other-workspace": { metadata: "full-access", content: "full-access", act: null }
@@ -114,12 +115,6 @@ const CARD_FAMILY: Readonly<Record<Exclude<TargetClass, "own">, Readonly<Record<
   "same-workspace": { metadata: "cross-project-read", content: "cross-project-read", act: "cross-project" },
   "other-workspace": { metadata: "cross-workspace-read", content: "cross-workspace-read", act: "cross-project" }
 };
-
-/** A permission mode's breadth; an unknown mode is the narrowest (fail closed). */
-function breadth(mode: RuntimeMode): number {
-  const index = RUNTIME_MODES.indexOf(mode);
-  return index === -1 ? -1 : index;
-}
 
 function needsCard(targetClass: TargetClass, access: Access, mode: RuntimeMode): boolean {
   const from = NO_CARD_FROM[targetClass][access];

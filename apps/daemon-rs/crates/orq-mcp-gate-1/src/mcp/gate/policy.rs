@@ -24,9 +24,11 @@
 //! path outside a project, a refused self target and a target that is not an own child are denied before anything else. Grant
 //! options are the executor's (`grant_options_for`).
 //!
-//! boxes: a tool that spends the owner's money or subscription quota (`spend_family`: `create_box`, `box_lend_accounts`) opens a
-//! `spend` card in every mode, for a workflow-owned caller too, and is refused only while planning.
-use orq_api_agent_chat_13::api_pkg::agent_chat::{RUNTIME_MODES, RuntimeMode};
+//! boxes: a call that spends the owner's money or subscription quota, or wakes a machine set to Ask first (`spend_family`), opens a
+//! `spend` card in every mode, for a workflow-owned caller too; it is refused while planning, and when a workflow-owned caller's Act
+//! reaches another project.
+use crate::mcp::gate::turn_policy::breadth;
+use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeMode;
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, clip_text};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AdminFamily, ApprovalFamily, ApprovalKind, ScopeClaim, ScopeReads, ScopeSelf, SpendFamily, ThreadCaller, Tier,
@@ -116,49 +118,6 @@ pub enum GateDecision {
     Card(GateCard),
 }
 
-/// One row of [`NO_CARD_FROM`], by access; `None`: always a card.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NoCardFromAccess {
-    pub metadata: Option<RuntimeMode>,
-    pub content: Option<RuntimeMode>,
-    pub act: Option<RuntimeMode>,
-}
-
-/// The type of [`NO_CARD_FROM`]: a row per target class.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NoCardFrom {
-    pub own: NoCardFromAccess,
-    pub same_workspace: NoCardFromAccess,
-    pub other_workspace: NoCardFromAccess,
-}
-
-impl NoCardFrom {
-    /// The row of `class`.
-    pub const fn row(&self, class: TargetClass) -> &NoCardFromAccess {
-        match class {
-            TargetClass::Own => &self.own,
-            TargetClass::SameWorkspace => &self.same_workspace,
-            TargetClass::OtherWorkspace => &self.other_workspace,
-        }
-    }
-}
-
-/// The narrowest caller mode that needs NO card, per target class and access; `None`: always a card. Modes widen in
-/// `RUNTIME_MODES` order: approval-required < auto-accept-edits < auto < full-access.
-pub const NO_CARD_FROM: NoCardFrom = NoCardFrom {
-    own: NoCardFromAccess {
-        metadata: Some(RuntimeMode::ApprovalRequired),
-        content: Some(RuntimeMode::ApprovalRequired),
-        act: Some(RuntimeMode::ApprovalRequired),
-    },
-    same_workspace: NoCardFromAccess {
-        metadata: Some(RuntimeMode::ApprovalRequired),
-        content: Some(RuntimeMode::Auto),
-        act: Some(RuntimeMode::FullAccess),
-    },
-    other_workspace: NoCardFromAccess { metadata: Some(RuntimeMode::FullAccess), content: Some(RuntimeMode::FullAccess), act: None },
-};
-
 #[derive(Clone, Copy)]
 enum Access {
     Metadata,
@@ -166,17 +125,18 @@ enum Access {
     Act,
 }
 
-impl NoCardFromAccess {
-    const fn get(&self, access: Access) -> Option<RuntimeMode> {
-        match access {
-            Access::Metadata => self.metadata,
-            Access::Content => self.content,
-            Access::Act => self.act,
-        }
+/// The narrowest caller mode that needs NO card, per target class and access; `None`: always a card. Modes widen in
+/// `RUNTIME_MODES` order: approval-required < auto-accept-edits < auto < full-access.
+const fn no_card_from(class: TargetClass, access: Access) -> Option<RuntimeMode> {
+    match (class, access) {
+        (TargetClass::Own, _) | (TargetClass::SameWorkspace, Access::Metadata) => Some(RuntimeMode::ApprovalRequired),
+        (TargetClass::SameWorkspace, Access::Content) => Some(RuntimeMode::Auto),
+        (TargetClass::SameWorkspace, Access::Act) | (TargetClass::OtherWorkspace, Access::Metadata | Access::Content) => Some(RuntimeMode::FullAccess),
+        (TargetClass::OtherWorkspace, Access::Act) => None,
     }
 }
 
-/// The card family when [`NO_CARD_FROM`] asks for a card for another project of the same workspace, or of another one.
+/// The card family when [`no_card_from`] asks for a card for another project of the same workspace, or of another one.
 const fn card_family(other_workspace: bool, access: Access) -> ApprovalFamily {
     match access {
         Access::Act => ApprovalFamily::CrossProject,
@@ -185,13 +145,8 @@ const fn card_family(other_workspace: bool, access: Access) -> ApprovalFamily {
     }
 }
 
-/// A permission mode's breadth; an unknown mode is the narrowest (fail closed).
-fn breadth(mode: &str) -> Option<usize> {
-    RUNTIME_MODES.iter().position(|known| known.as_str() == mode)
-}
-
-fn needs_card(class: TargetClass, access: Access, mode: &str) -> bool {
-    NO_CARD_FROM.row(class).get(access).is_none_or(|from| breadth(mode) < breadth(from.as_str()))
+fn needs_card(class: TargetClass, access: Access, mode: RuntimeMode) -> bool {
+    no_card_from(class, access).is_none_or(|from| breadth(mode) < breadth(from))
 }
 
 fn deny(code: GateDenyCode, message: impl Into<String>) -> GateDecision {
@@ -211,11 +166,6 @@ const WORKFLOW_OWNED: &str = "This chat runs inside an automated workflow, where
 
 /// The gate. Pure: every fact it needs is in `input`.
 pub fn gate(input: &GateInput) -> GateDecision {
-    gate_in_mode(input, input.caller.runtime_mode.as_str())
-}
-
-/// [`gate`] with the caller's permission mode as spelled: one this build does not know is the narrowest.
-fn gate_in_mode(input: &GateInput, mode: &str) -> GateDecision {
     use GateDenyCode::{AdminNotAvailable, PermissionDenied};
     let GateInput { tool, caller, scope, facts, .. } = input;
     let unknown = !facts.unknown_targets.is_empty();
@@ -316,7 +266,7 @@ fn gate_in_mode(input: &GateInput, mode: &str) -> GateDecision {
         let carded: Vec<_> = projects()
             .chain(by_workspace(&facts.pending_targets))
             .chain(by_workspace(&facts.workspace_targets))
-            .filter(|(class, _)| *class != TargetClass::Own && needs_card(*class, Access::Act, mode))
+            .filter(|(class, _)| *class != TargetClass::Own && needs_card(*class, Access::Act, caller.runtime_mode))
             .collect();
         if unknown {
             // Unclassifiable: a card in every mode, and never a grant (no single known target).
@@ -338,7 +288,7 @@ fn gate_in_mode(input: &GateInput, mode: &str) -> GateDecision {
     if let (None, Some(access)) = (&card, access) {
         let carded: Vec<_> = projects()
             .chain(by_workspace(&facts.workspace_targets))
-            .filter(|(class, _)| *class != TargetClass::Own && needs_card(*class, access, mode))
+            .filter(|(class, _)| *class != TargetClass::Own && needs_card(*class, access, caller.runtime_mode))
             .collect();
         if unknown {
             card = Some(boundary(card_family(true, access), None, "reading a project that no longer exists"));

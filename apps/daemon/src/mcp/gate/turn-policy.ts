@@ -30,32 +30,26 @@ import {
   type Turn
 } from "@orquester/api/agent-chat";
 
+import type { ThreadCaller } from "../catalog/contract.ts";
 import { ToolError } from "../errors.ts";
 
-/** What the policy knows about the calling thread. */
-export interface TurnPolicyCaller {
-  threadId: string;
-  /** Its tab title: the provenance names it. */
-  title: string;
-  runtimeMode: RuntimeMode;
-  /** Its running turn is in plan mode. */
-  planning: boolean;
-}
+/** What the policy reads of the calling thread. */
+type TurnPolicyCaller = Pick<ThreadCaller, "runtimeMode">;
 
 /**
  * A permission mode's breadth: approval-required < auto-accept-edits < auto < full-access. An
  * unknown mode fails closed by side: as the CALLER's (what it may reach) it is the narrowest, as a
  * TARGET's (what it would be given) the broadest.
  */
-const callerBreadth = (mode: RuntimeMode): number => RUNTIME_MODES.indexOf(mode);
+export const breadth = (mode: RuntimeMode): number => RUNTIME_MODES.indexOf(mode);
 function targetBreadth(mode: RuntimeMode): number {
-  const index = RUNTIME_MODES.indexOf(mode);
+  const index = breadth(mode);
   return index === -1 ? RUNTIME_MODES.length : index;
 }
 
 /** (a) Refuse a target thread whose permission mode is broader than the caller's (`PERMISSION_DENIED`). */
 export function assertTargetModeNotBroader(caller: TurnPolicyCaller, target: { threadId: string; runtimeMode: RuntimeMode }): void {
-  if (targetBreadth(target.runtimeMode) > callerBreadth(caller.runtimeMode)) {
+  if (targetBreadth(target.runtimeMode) > breadth(caller.runtimeMode)) {
     throw new ToolError(
       "PERMISSION_DENIED",
       `Thread "${target.threadId}" runs in ${target.runtimeMode} mode, broader than this thread's ${caller.runtimeMode}; only the user can give it work.`
@@ -65,7 +59,7 @@ export function assertTargetModeNotBroader(caller: TurnPolicyCaller, target: { t
 
 /** The permission modes no broader than a caller's `mode`, narrowest first (none for an unknown mode: fail closed). */
 export function runtimeModesUpTo(mode: RuntimeMode): RuntimeMode[] {
-  return RUNTIME_MODES.filter((m) => targetBreadth(m) <= callerBreadth(mode));
+  return RUNTIME_MODES.filter((m) => targetBreadth(m) <= breadth(mode));
 }
 
 /**
@@ -74,8 +68,8 @@ export function runtimeModesUpTo(mode: RuntimeMode): RuntimeMode[] {
  * opens nothing broader than the narrowest mode.
  */
 export function openedThreadRuntimeMode(caller: TurnPolicyCaller, requested: RuntimeMode | undefined): RuntimeMode {
-  if (requested === undefined) return callerBreadth(caller.runtimeMode) === -1 ? RUNTIME_MODES[0]! : caller.runtimeMode;
-  if (targetBreadth(requested) > callerBreadth(caller.runtimeMode)) {
+  if (requested === undefined) return breadth(caller.runtimeMode) === -1 ? RUNTIME_MODES[0]! : caller.runtimeMode;
+  if (targetBreadth(requested) > breadth(caller.runtimeMode)) {
     throw new ToolError(
       "PERMISSION_DENIED",
       `runtimeMode ${requested} is broader than this thread's ${caller.runtimeMode}; a thread you open may run in ${runtimeModesUpTo(caller.runtimeMode).join(", ") || "no mode (yours is unknown)"}.`
