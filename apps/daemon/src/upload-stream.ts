@@ -2,13 +2,10 @@
  * Raw-body upload plumbing shared by `POST /api/fs/upload` and
  * `POST /api/sessions/:id/upload`.
  *
- * Uploads used to travel as base64 inside a JSON body. That caps the file at
- * ~380 MB for a reason no bodyLimit can fix: Fastify buffers a JSON body into
- * ONE V8 string before parsing, and V8 strings top out at ~512 MiB (the same
- * ceiling bites the browser building the data URL). So the file now arrives as
- * `application/octet-stream`, metadata rides the query string, and the body is
- * streamed straight to disk: memory stays flat whatever the size, and the only
- * limit left is the shared MAX_UPLOAD_BYTES — a disk/UX guard, not a runtime one.
+ * The file arrives as `application/octet-stream`, never inside JSON (Fastify
+ * buffers a JSON body into one V8 string, ~512 MiB at most). Metadata rides the
+ * query string and the body is streamed straight to disk: memory stays flat
+ * whatever the size, and the only limit is MAX_UPLOAD_BYTES, a disk/UX guard.
  *
  * Fastify's `bodyLimit` does not apply to a stream parser, so the cap is
  * enforced here twice: a declared Content-Length above it is refused before a
@@ -114,13 +111,9 @@ export async function nextAvailableName(desired: string, isFree: (path: string) 
  * partial file is unlinked before the error propagates, so the caller only has
  * to map the error.
  *
- * The body is read with `destroyOnReturn:false` on purpose: `receiveUpload`
- * never destroys its source; the route owns the request. Bailing on the cap
- * leaves it unread, and the route ends it — {@link refuseUpload} answers with
- * `Connection: close`, and Node ends the socket once that reply is flushed.
- * (Not because a destroyed request would lose the 413: on Node 20 a plain
- * `for await` and `stream.pipeline` both detach a server request's socket
- * before destroying it, and the reply still goes out.)
+ * The body is read with `destroyOnReturn:false` because the route owns the
+ * request. Bailing on the cap leaves it unread, and the route ends it with
+ * {@link refuseUpload} (`Connection: close`).
  */
 export async function receiveUpload(source: IncomingMessage, path: string, mode?: number): Promise<number> {
   const file = createWriteStream(path, { flags: "wx", mode });

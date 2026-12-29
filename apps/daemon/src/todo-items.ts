@@ -4,8 +4,6 @@
  * route reads the stored list, edits that one item's mark and hands the store the new body
  * without yielding between the read and the write — `TodoListManager.update` replaces the record
  * synchronously before it persists — so no other write can land in between and be lost.
- *
- * Pure parsing (no service is imported for values): the daemon's routes use it.
  */
 
 import type { FastifyInstance } from "fastify";

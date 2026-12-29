@@ -177,7 +177,7 @@ export class ChatThreadUsageScanner implements UsageRecordSource {
   /** Every settled turn of `agent`'s Orquester chats, summed per UTC day and model (a fresh scan first). */
   async snapshot(agent: string): Promise<ChatThreadUsageResponse> {
     if (!this.opts.agents.includes(agent)) return { agent, scope: "orquester-chats", rows: [], asOf: new Date(this.opts.now()).toISOString() };
-    await this.scan();
+    await this.refresh();
     const merged = new Map<string, ChatThreadUsageRow>();
     let skippedLines = 0;
     for (const entry of this.threads.values()) {
@@ -201,11 +201,6 @@ export class ChatThreadUsageScanner implements UsageRecordSource {
     return { agent, scope: "orquester-chats", rows, asOf: new Date(this.opts.now()).toISOString(), ...(skippedLines > 0 ? { skippedLines } : {}) };
   }
 
-  /** Read what the logs appended since the last scan (single-flight). */
-  refresh(): Promise<void> {
-    return this.scan();
-  }
-
   /** Hourly per-thread records of every scanned agent for the usage ledger; null before the first scan. */
   historyRecords(): UsageRecord[] | null {
     if (!this.scanned) return null;
@@ -223,8 +218,8 @@ export class ChatThreadUsageScanner implements UsageRecordSource {
     return records;
   }
 
-  /** Single-flight: a scan asked for while one runs waits for that one. */
-  private scan(): Promise<void> {
+  /** Read what the logs appended since the last scan. Single-flight: a scan asked for while one runs waits for that one. */
+  refresh(): Promise<void> {
     this.inflight ??= this.doScan().finally(() => {
       this.inflight = null;
     });
