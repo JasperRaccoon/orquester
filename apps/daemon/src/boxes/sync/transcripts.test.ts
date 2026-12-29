@@ -295,6 +295,29 @@ test("Windows: the box's C:\\orq folder name maps back to the host's", async (t)
   for (const read of f.reads) assert.ok(read.path.startsWith("C:\\orq\\"), read.path);
 });
 
+test("a cwd name over 200 characters keeps the box's hashed folder name, away from another project with the same prefix", async (t) => {
+  const f = await fixture(t, { realpaths: (cwd) => ({ [cwd]: `/private${cwd}` }) });
+  const cwd = join(f.cwd, "x".repeat(200));
+  const prefix = claudeProjectDirName(cwd).slice(0, 200);
+  const realPrefix = claudeProjectDirName(`/private${cwd}`).slice(0, 200);
+  await put(join(f.shared, `${prefix}-other`, "o1.jsonl"), LINE(9));
+  const mapped = f.box.local(join(f.home, "projects", `${prefix}-1dz4k7q`, "s1.jsonl"));
+  const real = f.box.local(join(f.home, "projects", `${realPrefix}-9w0e2rb`, "s2.jsonl"));
+  await put(mapped, LINE(1));
+  await put(real, LINE(2));
+  const request = { agent: "claude" as const, configRoot: f.home, cwd };
+  for (const sessionRef of ["s1", "s2"]) await f.sync.pullAfterTurn("b1", { ...request, sessionRef }, signal());
+  assert.deepEqual((await readdir(f.shared)).sort(), [`${prefix}-1dz4k7q`, `${prefix}-9w0e2rb`, `${prefix}-other`]);
+  assert.equal(await readFile(join(f.shared, `${prefix}-1dz4k7q`, "s1.jsonl"), "utf8"), LINE(1));
+  assert.equal(await readFile(join(f.shared, `${prefix}-9w0e2rb`, "s2.jsonl"), "utf8"), LINE(2));
+
+  // A fresh box gets each session back where its CLI had it.
+  await rm(f.box.local(join(f.home, "projects")), { recursive: true });
+  for (const sessionRef of ["s1", "s2"]) await f.sync.pushForResume("b1", { ...request, sessionRef }, signal());
+  assert.equal(await readFile(mapped, "utf8"), LINE(1));
+  assert.equal(await readFile(real, "utf8"), LINE(2));
+});
+
 test("Codex: rollouts of the thread mirror by tail; nothing else under the home moves", async (t) => {
   const f = await fixture(t);
   const codexHome = join(f.base, "app", "agent-accounts", "codex", "c1", "home");

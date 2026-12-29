@@ -427,6 +427,38 @@ async fn windows_folder_name() {
     }
 }
 
+/// a cwd name over 200 characters keeps the box's hashed folder name, away from another project with the same prefix
+#[rt::test]
+async fn long_cwd_name() {
+    let f = fixture_with(None, |cwd| IndexMap::from([(cwd.to_owned(), format!("/private{cwd}"))]));
+    let cwd = join(&[&f.cwd, &"x".repeat(200)]);
+    let prefix = claude_project_dir_name(&cwd)[..200].to_owned();
+    let real_prefix = claude_project_dir_name(&format!("/private{cwd}"))[..200].to_owned();
+    let (mapped_name, real_name, other) = (format!("{prefix}-1dz4k7q"), format!("{prefix}-9w0e2rb"), format!("{prefix}-other"));
+    put(&join(&[&f.shared, &other, "o1.jsonl"]), &line(9));
+    let mapped = f.local(&[&f.home, "projects", &mapped_name, "s1.jsonl"]);
+    let real = f.local(&[&f.home, "projects", &format!("{real_prefix}-9w0e2rb"), "s2.jsonl"]);
+    put(&mapped, &line(1));
+    put(&real, &line(2));
+    let requests = ["s1", "s2"].map(|id| TranscriptRequest { cwd: cwd.clone(), ..f.claude(Some(id)) });
+    for request in &requests {
+        f.pull(request).await;
+    }
+    let mut folders = fs::readdir(&f.shared).unwrap();
+    folders.sort();
+    assert_eq!(folders, [mapped_name.clone(), real_name.clone(), other]);
+    assert_eq!(read(&join(&[&f.shared, &mapped_name, "s1.jsonl"])), line(1));
+    assert_eq!(read(&join(&[&f.shared, &real_name, "s2.jsonl"])), line(2));
+
+    // A fresh box gets each session back where its CLI had it.
+    fs::rm(&f.local(&[&f.home, "projects"]), RmOptions::RECURSIVE_FORCE).unwrap();
+    for request in &requests {
+        f.push(request).await;
+    }
+    assert_eq!(read(&mapped), line(1));
+    assert_eq!(read(&real), line(2));
+}
+
 /// Codex: rollouts of the thread mirror by tail; nothing else under the home moves
 #[rt::test]
 async fn codex_rollouts() {
@@ -493,7 +525,7 @@ async fn opencode_export_import() {
     fs::chmod(&script, 0o755).unwrap();
     let hub = fake_box_hub([f.connection.clone() as Rc<dyn BoxConnection>]);
     let mut options = BoxTranscriptSyncOptions::new(join(&[&f.base, "app"]), hub);
-    options.opencode = Some(OpencodeSyncOptions { box_command: Some(script), ..Default::default() });
+    options.opencode = Some(OpencodeSyncOptions { box_command: Some(script), host_command: None });
     options.run_host = Some(host_opencode(&f.imports, json!([])));
     let sync = BoxTranscriptSyncService::new(options);
     let config = join(&[&f.base, "cfg"]);

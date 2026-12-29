@@ -35,8 +35,9 @@
  * **Transfer.** `*.jsonl` files are append-only: when the host copy is a prefix of the box's
  * (checked with a hash of that prefix computed in the box), only the new tail travels; a file
  * whose earlier bytes changed, and every other file, travels whole (streamed to a temp file +
- * rename on the host); a `*.jsonl` shorter than the host's is skipped with a warning. Unchanged files (box and host copies as last mirrored) cost a stat
- * per side. Operations on one box run one at a time, so overlapping pulls never interleave.
+ * rename on the host); a `*.jsonl` shorter than the host's is skipped with a warning. Unchanged
+ * files (box and host copies as last mirrored) cost a stat per side. Operations on one box run
+ * one at a time, so overlapping pulls never interleave.
  *
  * **Resume.** A resume never overwrites a box copy that is ahead of the host (a turn that ran on
  * after its pull was lost: the leftover CLI is stopped first by the agent host): a box `*.jsonl`
@@ -163,7 +164,6 @@ const defaultRunHost: HostRunner = (command, args, options) =>
   new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: options.cwd,
-      env: process.env,
       stdio: ["ignore", "pipe", "pipe"],
       signal: options.signal,
       timeout: options.timeoutMs
@@ -361,12 +361,12 @@ export class BoxTranscriptSyncService implements BoxTranscriptSync {
       const hostNames = hostName.length <= CLAUDE_DIR_NAME_MAX ? [hostName] : options.forPush ? await this.prefixMatches(projects, hostName) : [];
       for (const spelling of spellings) {
         const boxName = claudeProjectDirName(spelling);
-        if (boxName.length <= CLAUDE_DIR_NAME_MAX) {
-          if (options.forPush) for (const name of hostNames) add(name, boxName);
-          else add(claudeFolderFor(hostName, boxName), boxName);
-        } else if (options.forPush) {
-          // A short host name has no hash to give the box's folder, so nothing goes there.
-          if (hostName.length > CLAUDE_DIR_NAME_MAX) for (const name of hostNames) add(name, claudeFolderFor(boxName, name));
+        if (options.forPush) {
+          // A short host name does not tell which folder the box uses for a long one.
+          if (boxName.length > CLAUDE_DIR_NAME_MAX && hostName.length <= CLAUDE_DIR_NAME_MAX) continue;
+          for (const name of hostNames) add(name, claudeFolderFor(boxName, name));
+        } else if (boxName.length <= CLAUDE_DIR_NAME_MAX) {
+          add(claudeFolderFor(hostName, boxName), boxName);
         } else {
           for (const name of await this.boxPrefixMatches(connection, projects, boxName, signal)) add(claudeFolderFor(hostName, name), name);
         }
