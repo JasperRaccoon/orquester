@@ -366,9 +366,11 @@ impl LocalAndroidHost {
         self.state_extra.replace(state.extra.clone());
         let mut ours: IndexSet<i64> = IndexSet::new();
         for emulator in &state.emulators {
-            if verify_emulator(&*local_executor(), emulator.pid, &self.marker, emulator.start_ticks).await?.is_some() {
-                ours.insert(emulator.pid);
+            // A check that got no answer says nothing about the emulator: it stays, and the next sample asks again.
+            if verify_emulator(&*local_executor(), emulator.pid, &self.marker, emulator.start_ticks).await.is_ok_and(|stat| stat.is_none()) {
+                continue;
             }
+            ours.insert(emulator.pid);
         }
         if let Some(hub) = &state.hub
             && process_matches(hub.pid, &self.marker, &[&HUB_LAUNCHER], None).await?
@@ -1092,7 +1094,7 @@ impl LocalAndroidHost {
     async fn reap_strays(&self) -> rt::Result<()> {
         let known: IndexSet<i64> = self.emulators.borrow().values().map(|record| record.pid).collect();
         let hub_pid = self.hub.pid();
-        for stat in list_proc_stats().await {
+        for stat in list_proc_stats().await? {
             let is_qemu = stat.comm.starts_with("qemu-system");
             if known.contains(&stat.pid) || Some(stat.pid) == hub_pid || stat.pid == rt::process::pid() {
                 continue;

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import fsPromises, { copyFile, mkdir, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { Readable } from "node:stream";
@@ -191,6 +192,36 @@ test("an emulator that dies by itself is no longer listed and frees its slot", a
     assert.deepEqual((await host.listDevices()).map((device) => device.id), ["emulator-5586"]);
     assert.equal(host.capacity().used, 1);
     assert.deepEqual((await readHostState(avd.stateFile)).emulators.map((entry) => entry.serial), ["emulator-5586"]);
+  });
+});
+
+test("a running emulator whose process cannot be read (out of file descriptors) keeps its slot and its lease", async (t) => {
+  await withHost({}, async ({ appDir, host, leases, emulators }) => {
+    const avd = createDeviceToolchain({ appDir, env: {}, npmCli: null }).layout;
+    const alive = await fakeEmulator(appDir, avd.avd);
+    emulators.set("emulator-5586", alive);
+    const pid = alive.pid!;
+    await mkdir(dirname(avd.stateFile), { recursive: true });
+    await writeHostState(avd.stateFile, {
+      version: 1,
+      hub: null,
+      emulators: [{ serial: "emulator-5586", pid, pgid: pid, consolePort: 5586, grpcPort: 8570, profile: "pixel-9", avd: "orq-pixel-9", leaseId: "live", golden: false, startedAt: "", logPath: "" }],
+      extra: {}
+    });
+    leases.push(lease("live", "emulator-5586"));
+    await host.reattach();
+    const read = fsPromises.readFile;
+    t.mock.method(fsPromises, "readFile", ((path, ...rest) =>
+      String(path).startsWith("/proc/") ? Promise.reject(Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" })) : read(path, ...rest)) as typeof read);
+    syncBuiltinESMExports();
+    try {
+      await host.start();
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+    assert.deepEqual((await host.listDevices()).map((device) => [device.id, device.leaseId]), [["emulator-5586", "live"]]);
+    assert.equal(await isProcessAlive(pid), true);
   });
 });
 

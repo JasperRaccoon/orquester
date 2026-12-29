@@ -1,9 +1,11 @@
 //! Port of apps/daemon/src/devices/android/procs.ts: Linux `/proc` reads for the local Android host. Is a recorded pid still the
 //! process we started (its environment names this appdir), its process group, its CPU time (golden-snapshot settle), its children
-//! (hub capture sessions), and the loopback connections on a port (hub viewers). Parsers are pure and tested; the readers swallow
-//! errors (a vanished pid reads as gone).
+//! (hub capture sessions), and the loopback connections on a port (hub viewers). Parsers are pure and tested; the per-process
+//! readers answer "gone" only for a pid that vanished or is another user's, and fail when `/proc` cannot be read (out of file
+//! descriptors).
 use super::emulator::ProcessMarker;
 use async_trait::async_trait;
+use futures::{StreamExt, TryStreamExt};
 use rt::Env;
 use rt::abort::AbortSignal;
 use rt::process::Signal;
@@ -63,34 +65,44 @@ pub fn parse_proc_stat(text: &str) -> Option<ProcStat> {
     })
 }
 
-/// This machine's `/proc/<pid>/stat`.
-pub async fn read_proc_stat(pid: i64) -> Option<ProcStat> {
-    parse_proc_stat(&fs::read_file_to_string(&format!("/proc/{pid}/stat")).await.ok()?)
+/// How many processes one pass over `/proc` reads at once (each holds a file descriptor).
+const PROC_READ_CONCURRENCY: usize = 24;
+
+/// A file of `/proc/<pid>`, or `None` when the process is gone or another user's. Any other failure says nothing about the process.
+async fn read_proc_file(pid: i64, name: &str) -> rt::Result<Option<String>> {
+    match fs::read_file_to_string(&format!("/proc/{pid}/{name}")).await {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if matches!(error.code(), Some("ENOENT" | "ESRCH" | "EACCES" | "EPERM")) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
-/// Alive and not a zombie. Fails only when `on` does.
+/// This machine's `/proc/<pid>/stat`.
+pub async fn read_proc_stat(pid: i64) -> rt::Result<Option<ProcStat>> {
+    Ok(read_proc_file(pid, "stat").await?.and_then(|text| parse_proc_stat(&text)))
+}
+
+/// Alive and not a zombie. Fails when `/proc` cannot be read.
 pub async fn is_process_alive(pid: i64, on: Option<&dyn ProcSource>) -> rt::Result<bool> {
     if pid <= 1 {
         return Ok(false);
     }
     let stat = match on {
         Some(on) => on.proc_stat(pid).await?,
-        None => read_proc_stat(pid).await,
+        None => read_proc_stat(pid).await?,
     };
     Ok(stat.is_some_and(|stat| stat.state != "Z" && stat.state != "X"))
 }
 
 /// This machine's `/proc/<pid>/cmdline`, empty arguments left out.
-pub async fn read_cmdline(pid: i64) -> Vec<String> {
-    match fs::read_file_to_string(&format!("/proc/{pid}/cmdline")).await {
-        Ok(text) => text.split('\0').filter(|arg| !arg.is_empty()).map(String::from).collect(),
-        Err(_) => Vec::new(),
-    }
+pub async fn read_cmdline(pid: i64) -> rt::Result<Vec<String>> {
+    let text = read_proc_file(pid, "cmdline").await?.unwrap_or_default();
+    Ok(text.split('\0').filter(|arg| !arg.is_empty()).map(String::from).collect())
 }
 
-/// The process's environment (same-user processes only), or `None` when unreadable.
-pub async fn read_environ(pid: i64) -> Option<Env> {
-    let raw = fs::read_file_to_string(&format!("/proc/{pid}/environ")).await.ok()?;
+/// The process's environment (same-user processes only), or `None` when it is gone or another user's.
+pub async fn read_environ(pid: i64) -> rt::Result<Option<Env>> {
+    let Some(raw) = read_proc_file(pid, "environ").await? else { return Ok(None) };
     let mut env = Env::new();
     for entry in raw.split('\0') {
         if let Some((key, value)) = entry.split_once('=')
@@ -99,18 +111,18 @@ pub async fn read_environ(pid: i64) -> Option<Env> {
             env.insert(key.to_owned(), value.to_owned());
         }
     }
-    Some(env)
+    Ok(Some(env))
 }
 
 /// Whether `pid` runs with `marker` in its environment and its argv contains every `argv_includes` (the pid was not reused). Fails
-/// only when `on` does.
+/// when `/proc` cannot be read.
 pub async fn process_matches(pid: i64, marker: &ProcessMarker, argv_includes: &[&str], on: Option<&dyn ProcSource>) -> rt::Result<bool> {
     if !is_process_alive(pid, on).await? {
         return Ok(false);
     }
     let env = match on {
         Some(on) => on.environ(pid).await?,
-        None => read_environ(pid).await,
+        None => read_environ(pid).await?,
     };
     if env.is_none_or(|env| env.get(&marker.key) != Some(&marker.value)) {
         return Ok(false);
@@ -120,23 +132,25 @@ pub async fn process_matches(pid: i64, marker: &ProcessMarker, argv_includes: &[
     }
     let argv = match on {
         Some(on) => on.cmdline(pid).await?,
-        None => read_cmdline(pid).await,
+        None => read_cmdline(pid).await?,
     };
     Ok(argv_includes.iter().all(|part| argv.iter().any(|arg| arg.contains(part))))
 }
 
-/// Every pid now.
-pub async fn list_pids() -> Vec<i64> {
+/// Every pid now; none on a system without `/proc`.
+pub async fn list_pids() -> rt::Result<Vec<i64>> {
     match fs::readdir("/proc").await {
-        Ok(names) => names.iter().filter(|name| rt::re!(r"^\d+$").test(name)).map(|name| num::number(name) as i64).collect(),
-        Err(_) => Vec::new(),
+        Ok(names) => Ok(names.iter().filter(|name| rt::re!(r"^\d+$").test(name)).map(|name| num::number(name) as i64).collect()),
+        Err(error) if error.code() == Some("ENOENT") => Ok(Vec::new()),
+        Err(error) => Err(error),
     }
 }
 
 /// Every live process's stat (one pass over /proc).
-pub async fn list_proc_stats() -> Vec<ProcStat> {
-    let stats = rt::promise::all_settled(list_pids().await.into_iter().map(read_proc_stat)).await;
-    stats.into_iter().flatten().filter(|stat| stat.state != "Z").collect()
+pub async fn list_proc_stats() -> rt::Result<Vec<ProcStat>> {
+    let reads = list_pids().await?.into_iter().map(read_proc_stat);
+    let stats: Vec<Option<ProcStat>> = futures::stream::iter(reads).buffered(PROC_READ_CONCURRENCY).try_collect().await?;
+    Ok(stats.into_iter().flatten().filter(|stat| stat.state != "Z").collect())
 }
 
 /// The live descendants of `pid` in a process list, breadth first.
@@ -169,7 +183,7 @@ pub fn signal_group(pgid: Option<i64>, pid: i64, signal: Signal) -> bool {
 }
 
 /// Resolves once `pid` exited (true) or `timeout_ms` passed (false). Polls (200 ms when `poll_ms` is `None`): the pid may not be
-/// our child. Fails only when `on` does.
+/// our child. Fails when `/proc` cannot be read.
 pub async fn wait_for_exit(pid: i64, timeout_ms: i64, poll_ms: Option<i64>, on: Option<&dyn ProcSource>) -> rt::Result<bool> {
     let deadline = rt::time::now_ms() + timeout_ms;
     while rt::time::now_ms() < deadline {

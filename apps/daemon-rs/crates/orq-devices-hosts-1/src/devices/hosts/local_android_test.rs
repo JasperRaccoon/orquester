@@ -319,6 +319,45 @@ async fn an_emulator_that_dies_by_itself_frees_its_slot() {
     h.close().await;
 }
 
+/// a running emulator whose process cannot be read (out of file descriptors) keeps its slot and its lease
+#[rt::test]
+#[cfg_attr(target_os = "macos", ignore = "reads /proc")]
+async fn an_emulator_that_cannot_be_read_keeps_its_slot() {
+    // Descriptors belong to the whole process, so they run out in one that runs this test alone.
+    const ALONE: &str = "ORQ_TEST_FEW_FILES";
+    if std::env::var_os(ALONE).is_none() {
+        let name = format!("{}::an_emulator_that_cannot_be_read_keeps_its_slot", module_path!().split_once("::").unwrap().1);
+        let mut sh = std::process::Command::new("sh");
+        sh.args(["-c", "ulimit -n 128 && exec \"$0\" \"$@\""]).arg(std::env::current_exe().unwrap()).args([&name, "--exact"]);
+        let run = sh.env(ALONE, "1").output().unwrap();
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && stdout.contains("1 passed"), "{stdout}\n{}", String::from_utf8_lossy(&run.stderr));
+        return;
+    }
+    let h = harness(HarnessOptions::default()).await;
+    let host = &h.host;
+    let layout = h.toolchain().layout().clone();
+    let running = fake_emulator(h.app_dir.path(), &layout.avd).await;
+    h.emulators.add("emulator-5586", &running);
+    let pid = running.pid.unwrap();
+    fs::mkdir(&dirname(&layout.state_file), MkdirOptions::RECURSIVE).await.unwrap();
+    let emulators = vec![record("emulator-5586", pid, "live")];
+    write_host_state(&layout.state_file, &HostStateFile { emulators, ..empty_host_state() }).await.unwrap();
+    h.leases.borrow_mut().push(lease("live", "emulator-5586"));
+    host.reattach().await.unwrap();
+    let mut open = Vec::new();
+    while let Ok(file) = std::fs::File::open("/dev/null") {
+        open.push(file);
+    }
+    host.start().await.unwrap();
+    drop(open);
+    let devices = host.list_devices(None).await.unwrap();
+    let listed: Vec<_> = devices.iter().map(|device| (device.id.as_str(), device.lease_id.as_deref())).collect();
+    assert_eq!(listed, [("emulator-5586", Some("live"))]);
+    assert!(alive(pid).await);
+    h.close().await;
+}
+
 /// teardown (plugin off): every emulator stops, then the hub, agent-device and the adb server; no boot starts after
 #[rt::test]
 #[cfg_attr(target_os = "macos", ignore = "reads /proc")]

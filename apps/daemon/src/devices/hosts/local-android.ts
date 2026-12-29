@@ -209,7 +209,10 @@ export class LocalAndroidHost implements DeviceHost {
     const state = await readHostState(this.layout.stateFile);
     this.stateExtra = state.extra;
     const ours = new Set<number>();
-    for (const emulator of state.emulators) if (await verifyEmulator(LOCAL_EXECUTOR, emulator.pid, this.marker, emulator.startTicks)) ours.add(emulator.pid);
+    for (const emulator of state.emulators) {
+      // A check that got no answer says nothing about the emulator: it stays, and the next sample asks again.
+      if (await verifyEmulator(LOCAL_EXECUTOR, emulator.pid, this.marker, emulator.startTicks).catch(() => true)) ours.add(emulator.pid);
+    }
     if (state.hub && (await processMatches(state.hub.pid, this.marker, [HUB_LAUNCHER]))) ours.add(state.hub.pid);
     const live = new Set(this.ctx.activeLeases(this.id).map((lease) => lease.id));
     const plan = planReattach(state, ours, live);
@@ -351,6 +354,7 @@ export class LocalAndroidHost implements DeviceHost {
   }
 
   private async sample(): Promise<void> {
+    // A check that got no answer (out of file descriptors) says nothing about an emulator: the next sample asks again.
     await this.dropDead().catch((error) => this.deps.logger.warn("[devices] checking the running emulators failed", errorText(error)));
     const before = this.capacityNumbers().total;
     this.memAvailable = await readMemAvailable();

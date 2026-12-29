@@ -35,6 +35,18 @@ test("lock: a young dir with no pid file is held (its owner is between mkdir and
   });
 });
 
+test("lock: one whose owner cannot be read is not taken over", async () => {
+  await withDir(async (dir) => {
+    const path = join(dir, ".tool.lock");
+    // A directory stands in for a pid file whose read fails.
+    await mkdir(join(path, "pid"), { recursive: true });
+    const old = (Date.now() - 60_000) / 1000;
+    await utimes(path, old, old);
+    await assert.rejects(withLock(path, new AbortController().signal, async () => "ran"), { code: "EISDIR" });
+    assert.deepEqual(await readdir(path), ["pid"]);
+  });
+});
+
 test("lock: a live owner holds it; a dead owner's lock is taken over", async () => {
   await withDir(async (dir) => {
     const path = join(dir, ".tool.lock");

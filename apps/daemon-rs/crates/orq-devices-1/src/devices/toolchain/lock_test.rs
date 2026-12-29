@@ -24,7 +24,7 @@ async fn a_dir_without_a_pid_is_held_while_young() {
     let dir = temp_dir("orq-lock-");
     let path = dir.join(".tool.lock");
     fs::mkdir(&path, MkdirOptions::new()).await.unwrap();
-    assert_eq!(inspect_lock(&path).await, LockOwner::Held);
+    assert_eq!(inspect_lock(&path).await.unwrap(), LockOwner::Held);
     let abort = AbortController::new();
     let cancelled = Error::new("install cancelled");
     abort.abort_with(cancelled.clone());
@@ -33,8 +33,22 @@ async fn a_dir_without_a_pid_is_held_while_young() {
     fs::write_file(&join(&[&path, "pid"]), "").await.unwrap();
     let old = (rt::time::now_ms() - 60_000) as f64 / 1000.0;
     fs::utimes(&path, old, old).await.unwrap();
-    assert!(matches!(inspect_lock(&path).await, LockOwner::Stale { .. }));
+    assert!(matches!(inspect_lock(&path).await.unwrap(), LockOwner::Stale { .. }));
     assert_eq!(ran(&path).await, "ran");
+}
+
+/// lock: one whose owner cannot be read is not taken over
+#[rt::test]
+async fn an_unreadable_owners_lock_is_not_taken_over() {
+    let dir = temp_dir("orq-lock-");
+    let path = dir.join(".tool.lock");
+    // A directory stands in for a pid file whose read fails.
+    fs::mkdir(&join(&[&path, "pid"]), MkdirOptions::RECURSIVE).await.unwrap();
+    let old = (rt::time::now_ms() - 60_000) as f64 / 1000.0;
+    fs::utimes(&path, old, old).await.unwrap();
+    let refused = with_lock(&path, &AbortSignal::never(), async || Ok(())).await;
+    assert_eq!(refused.unwrap_err().code(), Some("EISDIR"));
+    assert_eq!(fs::readdir(&path).await.unwrap(), ["pid"]);
 }
 
 /// lock: a live owner holds it; a dead owner's lock is taken over
@@ -45,9 +59,9 @@ async fn a_dead_owners_lock_is_taken_over() {
     let path = dir.join(".tool.lock");
     fs::mkdir(&path, MkdirOptions::new()).await.unwrap();
     fs::write_file(&join(&[&path, "pid"]), rt::process::ppid().to_string()).await.unwrap();
-    assert_eq!(inspect_lock(&path).await, LockOwner::Held);
+    assert_eq!(inspect_lock(&path).await.unwrap(), LockOwner::Held);
     fs::write_file(&join(&[&path, "pid"]), "2147483646").await.unwrap();
-    assert!(matches!(inspect_lock(&path).await, LockOwner::Stale { .. }));
+    assert!(matches!(inspect_lock(&path).await.unwrap(), LockOwner::Stale { .. }));
     assert_eq!(ran(&path).await, "ran");
     assert!(fs::readdir(&dir).await.unwrap().is_empty(), "the stale dir is gone too");
 }

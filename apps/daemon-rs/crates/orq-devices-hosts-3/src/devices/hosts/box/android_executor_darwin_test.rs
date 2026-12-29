@@ -82,7 +82,7 @@ async fn detached_program_leads_its_own_session() {
     let pid = x.spawn_detached(&node, &args, DetachedSpawn { env, cwd: None, log_path: log.clone() }).await.unwrap();
     let _killed = Killed(pid);
     // It leads its own process group (setsid's effect), so a hang-up of the exec's group never reaches it.
-    let stat = read_proc_stat(pid).await.expect("the detached program runs");
+    let stat = read_proc_stat(pid).await.unwrap().expect("the detached program runs");
     assert_eq!(stat.pgrp, pid);
     // The same read through `ps` (the Mac's way; procps takes the same columns).
     let via_ps = x.proc_stat(pid).await.unwrap().unwrap();
