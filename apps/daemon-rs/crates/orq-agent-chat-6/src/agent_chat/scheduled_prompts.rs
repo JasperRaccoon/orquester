@@ -25,10 +25,10 @@ use orq_api_5::api_pkg::SessionSummary;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AgentChatCommandName, AgentChatErrorCode, InteractionMode, MAX_SCHEDULE_AHEAD_MS, MAX_SCHEDULED_PROMPTS_PER_CHAT, MAX_TURN_ATTACHMENTS,
     MAX_TURN_INPUT_CHARS, ScheduledPrompt, ScheduledPromptCancelResponse, ScheduledPromptState, ScheduledPromptTurn, ScheduledPromptsResponse,
-    ThreadSessionStatus, TurnState, agent_chat_command_path, agent_chat_routes, scheduled_prompt_view,
+    ThreadHeadQuery, ThreadSessionStatus, TurnState, agent_chat_command_path, scheduled_prompt_view,
 };
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonRequestOptions};
-use orq_mcp_1::mcp::errors::expect_ok;
+use orq_mcp_4::mcp::reads::read_thread_head_value;
 use orq_root_1::keyed_queue::KeyedQueue;
 use orq_root_6::sessions::SessionLifecycle;
 use orq_workflows_1::workflows::contracts::{Clock, ClockTimer};
@@ -564,8 +564,8 @@ impl ChatScheduledPrompts {
 /// Whether the chat takes a message now, by its summary and the thread's head. The head is read as it came: a part of it this build cannot
 /// read must not hold a prompt back.
 async fn takes_message(api: &dyn DaemonApi, session_id: &str, tab: &SessionSummary) -> Result<bool> {
-    let res = api.request(DaemonMethod::Get, &agent_chat_routes::thread_head(session_id), DaemonRequestOptions::default()).await?;
-    Ok(ReceiverGate::read(&expect_ok::<Value>(res)?)?.accepts(tab, false))
+    let head = read_thread_head_value(api, session_id, &ThreadHeadQuery::default()).await?;
+    Ok(ReceiverGate::read(&head)?.accepts(tab, false))
 }
 
 /// A create body, checked; the turn's own parts are the host's to judge when it is posted. Its `created_at` is the caller's to set.

@@ -3,7 +3,7 @@ use super::*;
 use crate::agent_chat::scheduled_prompt_routes::{ScheduledPromptRouteDeps, register_scheduled_prompt_routes};
 use async_trait::async_trait;
 use fastify::{Fastify, FastifyOptions, Inject};
-use orq_api_agent_chat_13::api_pkg::agent_chat::HtmlRenderReference;
+use orq_api_agent_chat_13::api_pkg::agent_chat::{HtmlRenderReference, agent_chat_routes};
 use orq_contracts_1::mcp::daemon_api_contract::{
     DaemonEventListener, DaemonOutcome, DaemonResponse, HtmlPreview, HtmlPreviewRequest, HtmlRenderPublishRequest, UploadAttachmentMeta,
     UploadAttachmentResponse,
