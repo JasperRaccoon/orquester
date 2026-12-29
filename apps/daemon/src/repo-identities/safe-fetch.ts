@@ -63,12 +63,8 @@ export interface GuardedResponse {
   /** The URL that answered, after redirects. */
   url: URL;
   status: number;
-  /** Lowercased names; the first value of repeated headers. */
-  headers: Record<string, string>;
   /** Empty unless the status is 2xx. */
   body: Uint8Array;
-  /** True when `"truncate"` cut the body at `maxBytes`. */
-  truncated: boolean;
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -196,7 +192,7 @@ async function guardedHop(
     }
     if (statusCode < 200 || statusCode > 299) {
       body.destroy();
-      return { url, status: statusCode, headers, body: new Uint8Array(0), truncated: false };
+      return { url, status: statusCode, body: new Uint8Array(0) };
     }
 
     const declared = Number(headers["content-length"]);
@@ -207,7 +203,6 @@ async function guardedHop(
 
     const chunks: Uint8Array[] = [];
     let total = 0;
-    let truncated = false;
     try {
       for await (const chunk of body as AsyncIterable<Uint8Array>) {
         if (total + chunk.length > options.maxBytes) {
@@ -217,7 +212,6 @@ async function guardedHop(
           }
           chunks.push(chunk.subarray(0, options.maxBytes - total));
           total = options.maxBytes;
-          truncated = true;
           body.destroy();
           break;
         }
@@ -229,7 +223,7 @@ async function guardedHop(
       if (signal.aborted) throw new SafeFetchError("aborted", "Deadline passed");
       throw new SafeFetchError("network", `Reading from ${url.host} failed`);
     }
-    return { url, status: statusCode, headers, body: concat(chunks, total), truncated };
+    return { url, status: statusCode, body: Buffer.concat(chunks, total) };
   } finally {
     await agent.destroy().catch(() => undefined);
   }
@@ -295,16 +289,6 @@ function flattenHeaders(raw: Record<string, string | string[] | undefined>): Rec
   return headers;
 }
 
-function concat(chunks: Uint8Array[], total: number): Uint8Array {
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return out;
-}
-
 // ---------------------------------------------------------------------------
 // Address classification
 // ---------------------------------------------------------------------------
@@ -315,7 +299,7 @@ const BLOCKED_V4: Array<[number, number, number, number, number]> = [
   [10, 0, 0, 0, 8], // private
   [100, 64, 0, 0, 10], // CGNAT (incl. 100.100.100.200, Alibaba metadata)
   [127, 0, 0, 0, 8], // loopback
-  [169, 254, 0, 0, 16], // link-local (incl. 169.254.169.254 metadata)
+  [169, 254, 0, 0, 16], // link-local (incl. 169.254.169.254 and 169.254.170.2 metadata)
   [172, 16, 0, 0, 12], // private
   [192, 0, 0, 0, 24], // IETF protocol assignments
   [192, 0, 2, 0, 24], // TEST-NET-1
@@ -328,9 +312,6 @@ const BLOCKED_V4: Array<[number, number, number, number, number]> = [
   [240, 0, 0, 0, 4] // reserved, incl. 255.255.255.255 broadcast
 ];
 
-/** Explicitly named cloud metadata addresses (each is also inside a blocked range). */
-const METADATA_ADDRESSES = new Set(["169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254"]);
-
 /**
  * True when `ip` is anything but a public unicast address: loopback, unspecified, private,
  * link-local, CGNAT, ULA, multicast, reserved, benchmarking, documentation, metadata — and the
@@ -339,7 +320,6 @@ const METADATA_ADDRESSES = new Set(["169.254.169.254", "169.254.170.2", "100.100
  */
 export function isBlockedAddress(ip: string): boolean {
   const address = ip.trim().replace(/^\[|\]$/g, "").replace(/%.*$/, "").toLowerCase();
-  if (METADATA_ADDRESSES.has(address)) return true;
   if (isIPv4(address)) return isBlockedV4(address.split(".").map(Number));
   if (isIPv6(address)) {
     const bytes = parseIPv6(address);

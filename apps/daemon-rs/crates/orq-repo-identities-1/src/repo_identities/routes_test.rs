@@ -243,7 +243,7 @@ async fn upload_serve_replace_and_clear() {
     assert_eq!(h.inject(Inject::delete(&url)).await.json().unwrap(), json!({ "identity": null }));
 }
 
-/// upload refusals: content type, magic bytes, declared ≠ sniffed, ICO, broken SVG, empty
+/// upload refusals: content type, declared ≠ sniffed, ICO
 #[rt::test]
 async fn upload_refusals() {
     let h = Harness::new().await;

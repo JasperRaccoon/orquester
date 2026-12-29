@@ -192,7 +192,7 @@ test("upload, GET with the security headers, replace removes the old file, DELET
   assert.deepEqual((await h.inject({ method: "DELETE", url: `${repoIdentityRoutes.icon}?repoKey=${KEY}` })).json(), { identity: null });
 });
 
-test("upload refusals: content type, magic bytes, declared ≠ sniffed, ICO, broken SVG, empty", async (t) => {
+test("upload refusals: content type, declared ≠ sniffed, ICO", async (t) => {
   const h = await harness(t);
   refused(await h.upload(PNG, "image/gif"), 400, "INVALID_ICON");
   refused(await h.upload(PNG, ""), 400, "INVALID_ICON");

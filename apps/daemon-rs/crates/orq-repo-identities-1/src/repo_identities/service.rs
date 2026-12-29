@@ -202,11 +202,6 @@ impl RepoIdentitiesService {
         self.records.borrow().values().map(to_wire).collect()
     }
 
-    /// One repo's identity.
-    pub fn get(&self, repo_key: &str) -> Option<RepoIdentity> {
-        self.records.borrow().get(repo_key).map(to_wire)
-    }
-
     /// `null` or blank clears the label. The identity after the change, `None` when nothing is left of it.
     pub async fn set_label(self: &Rc<Self>, repo_key: &Value, label: &Value) -> Result<Option<RepoIdentity>> {
         let key = require_repo_key(repo_key)?;

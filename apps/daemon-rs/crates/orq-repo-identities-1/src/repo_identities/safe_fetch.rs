@@ -107,12 +107,8 @@ pub struct GuardedResponse {
     /// The URL that answered, after redirects.
     pub url: Url,
     pub status: u16,
-    /// Lowercased names; the first value of repeated headers.
-    pub headers: IndexMap<String, String>,
     /// Empty unless the status is 2xx.
     pub body: Vec<u8>,
-    /// True when [`Overflow::Truncate`] cut the body at `max_bytes`.
-    pub truncated: bool,
 }
 
 fn failed<T>(kind: SafeFetchErrorKind, message: impl Into<String>) -> Result<T> {
@@ -282,7 +278,7 @@ async fn ask(url: &Url, options: &GuardedGetOptions, agent: &Agent) -> Result<Ho
     }
     if !(200..=299).contains(&status) {
         body.destroy();
-        return Ok(Hop::Answer(GuardedResponse { url: url.clone(), status, headers, body: Vec::new(), truncated: false }));
+        return Ok(Hop::Answer(GuardedResponse { url: url.clone(), status, body: Vec::new() }));
     }
 
     let declared = headers.get("content-length").map_or(f64::NAN, |length| rt::num::number(length));
@@ -292,7 +288,6 @@ async fn ask(url: &Url, options: &GuardedGetOptions, agent: &Agent) -> Result<Ho
     }
 
     let mut read: Vec<u8> = Vec::new();
-    let mut truncated = false;
     let mut chunks = body.iter();
     while let Some(chunk) = chunks.next().await {
         let Ok(chunk) = chunk else {
@@ -307,12 +302,11 @@ async fn ask(url: &Url, options: &GuardedGetOptions, agent: &Agent) -> Result<Ho
                 return Err(too_large().into());
             }
             read.extend_from_slice(&chunk[..max_bytes - read.len()]);
-            truncated = true;
             break;
         }
         read.extend_from_slice(&chunk);
     }
-    Ok(Hop::Answer(GuardedResponse { url: url.clone(), status, headers, body: read, truncated }))
+    Ok(Hop::Answer(GuardedResponse { url: url.clone(), status, body: read }))
 }
 
 /// Resolve once and refuse the host if any answer is not a public address.
@@ -379,7 +373,7 @@ const BLOCKED_V4: &[([u8; 4], u32)] = &[
     ([10, 0, 0, 0], 8),      // private
     ([100, 64, 0, 0], 10),   // CGNAT (incl. 100.100.100.200, Alibaba metadata)
     ([127, 0, 0, 0], 8),     // loopback
-    ([169, 254, 0, 0], 16),  // link-local (incl. 169.254.169.254 metadata)
+    ([169, 254, 0, 0], 16),  // link-local (incl. 169.254.169.254 and 169.254.170.2 metadata)
     ([172, 16, 0, 0], 12),   // private
     ([192, 0, 0, 0], 24),    // IETF protocol assignments
     ([192, 0, 2, 0], 24),    // TEST-NET-1
@@ -392,17 +386,11 @@ const BLOCKED_V4: &[([u8; 4], u32)] = &[
     ([240, 0, 0, 0], 4),     // reserved, incl. 255.255.255.255 broadcast
 ];
 
-/// Explicitly named cloud metadata addresses (each is also inside a blocked range).
-const METADATA_ADDRESSES: &[&str] = &["169.254.169.254", "169.254.170.2", "100.100.100.200", "fd00:ec2::254"];
-
 /// True when `ip` is anything but a public unicast address: loopback, unspecified, private, link-local, CGNAT, ULA, multicast, reserved,
 /// benchmarking, documentation, metadata, and the IPv4-mapped/compatible/translated, NAT64 and 6to4 forms of blocked IPv4 addresses.
 /// IPv6 outside global unicast `2000::/3` is refused outright. Anything unparsable counts as blocked.
 pub fn is_blocked_address(ip: &str) -> bool {
     let address = re!(r"%.*$").replace(without_brackets(str16::trim(ip)), "").to_lowercase();
-    if METADATA_ADDRESSES.contains(&address.as_str()) {
-        return true;
-    }
     if let Ok(v4) = address.parse::<Ipv4Addr>() {
         return is_blocked_v4(v4.octets());
     }

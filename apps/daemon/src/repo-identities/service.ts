@@ -168,11 +168,6 @@ export class RepoIdentitiesService {
     return [...this.records.values()].map(toWire);
   }
 
-  get(repoKey: string): RepoIdentity | null {
-    const record = this.records.get(repoKey);
-    return record ? toWire(record) : null;
-  }
-
   /** `null` or blank clears the label. */
   async setLabel(repoKey: unknown, label: unknown): Promise<RepoIdentity | null> {
     const key = requireRepoKey(repoKey);
