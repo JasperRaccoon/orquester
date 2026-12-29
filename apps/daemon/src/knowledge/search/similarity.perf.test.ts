@@ -10,7 +10,7 @@ import { computeKnowledgeFacets } from "./facets.ts";
 import { parseKnowledgeFilters, entryMatchesFilter } from "./filters.ts";
 import { KnowledgeGraph } from "./graph.ts";
 import { KnowledgeSearch } from "./search.ts";
-import { FakeEmbedderSource, FakeStore, cpu, cpuFloor, workClock, edge, loadGraph, node, silentLogger } from "./test-fakes.ts";
+import { FakeEmbedderSource, FakeStore, cpu, cpuFloor, workClock, edge, loadGraph, node, prng, recordId, silentLogger } from "./test-fakes.ts";
 import { entryInScope, type KnowledgeScope } from "./visibility.ts";
 
 // CPU budgets are relative to same-run independent scans, so host scheduling cannot fail them.
@@ -20,27 +20,16 @@ import { entryInScope, type KnowledgeScope } from "./visibility.ts";
 const ENTRIES = 5_000;
 const DIMS = 384;
 
-function prng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 2 ** 32;
-  };
-}
-
-const id = (prefix: string, n: number, width: number) =>
-  `${prefix}${n.toString(32).padStart(width, "0")}`;
-
 async function corpus(t: test.TestContext, count = ENTRIES) {
   const random = prng(7);
   const store = new FakeStore();
-  const collections = Array.from({ length: 8 }, (_, i) => store.collection(id("kc_", i, 10), `Collection ${i}`).id);
+  const collections = Array.from({ length: 8 }, (_, i) => store.collection(recordId("kc_", i, 10), `Collection ${i}`).id);
   const vectors: Float32Array[] = [];
   const centres = Array.from({ length: 60 }, () => Array.from({ length: DIMS }, () => random() - 0.5));
   const centreTexts = centres.map((_, c) => Array.from({ length: 60 }, (_, w) => `c${c}w${w}`).join(" "));
   const entryIds: string[] = [];
   for (let i = 0; i < count; i += 1) {
-    const entryId = id("ke_", i, 12);
+    const entryId = recordId("ke_", i, 12);
     entryIds.push(entryId);
     // Entries of one centre are near-copies (possible duplicates need both meaning and text).
     store.put(

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { KnowledgeConceptRef } from "@orquester/api";
-import { cpu, cpuFloor, workClock } from "../search/test-fakes.ts";
+import { cpu, cpuFloor, prng, workClock } from "../search/test-fakes.ts";
 import { FakeVectorIndex } from "../search/fake-vector-index.ts";
 import type { KnowledgeLinkGraphView } from "./context.ts";
 import { pairCheckCandidates } from "./pair-checks.ts";
@@ -14,14 +14,6 @@ const ENTRIES = 3_000;
 const DIMS = 384;
 const CLUSTER = 40;
 const TACTICS = 12;
-
-function prng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 2 ** 32;
-  };
-}
 
 test("pair-check candidates at 3,000 entries: bounded memory, and the event loop keeps turning", async (t) => {
   const random = prng(11);

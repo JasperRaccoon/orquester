@@ -215,6 +215,18 @@ export function edge(id: string, from: string, to: string, sourceFiles: string[]
   };
 }
 
+/** A seeded generator of numbers in [0, 1). */
+export function prng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
+}
+
+/** The `n`th id of a fixture corpus: `prefix` and `width` digits. */
+export const recordId = (prefix: string, n: number, width: number): string => `${prefix}${n.toString(32).padStart(width, "0")}`;
+
 /** Process CPU excludes time descheduled by other test workers or a busy host. */
 export const cpu = (): number => { const { user, system } = process.cpuUsage(); return (user + system) / 1_000; };
 

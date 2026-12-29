@@ -6,7 +6,7 @@ import test from "node:test";
 import type { KnowledgeSearchRequest, KnowledgeVisibility } from "@orquester/api";
 import { KnowledgeGraph } from "./graph.ts";
 import { KnowledgeSearch } from "./search.ts";
-import { FakeEmbedder, FakeEmbedderSource, FakeStore, cpu, cpuFloor, edge, loadGraph, node, silentLogger } from "./test-fakes.ts";
+import { FakeEmbedder, FakeEmbedderSource, FakeStore, cpu, cpuFloor, edge, loadGraph, node, prng, recordId, silentLogger } from "./test-fakes.ts";
 
 // Search CPU is bounded against an independent same-run lexical/vector scan over the same corpus.
 // A fake embedder uses the real model's 384 dimensions; real inference has its own model gate.
@@ -15,26 +15,15 @@ const ENTRIES = 5_000;
 const CONCEPTS = 3_000;
 const KINDS = ["post", "thread", "article", "note"];
 
-function prng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 2 ** 32;
-  };
-}
-
-const id = (prefix: string, n: number, width: number) =>
-  `${prefix}${n.toString(32).padStart(width, "0")}`;
-
 test("hybrid search over 5,000 entries with filters, MMR, facets and paging: bounded CPU per corpus scan", async (t) => {
   const random = prng(42);
   const vocabulary = Array.from({ length: 3_000 }, (_, i) => `w${i.toString(36)}`);
   const store = new FakeStore();
-  const collections = Array.from({ length: 8 }, (_, i) => store.collection(id("kc_", i, 10), `Collection ${i}`).id);
+  const collections = Array.from({ length: 8 }, (_, i) => store.collection(recordId("kc_", i, 10), `Collection ${i}`).id);
   const entryIds: string[] = [];
   for (let i = 0; i < ENTRIES; i += 1) {
     const words = Array.from({ length: 40 + Math.floor(random() * 200) }, () => vocabulary[Math.floor(random() ** 2 * vocabulary.length)]!);
-    const entryId = id("ke_", i, 12);
+    const entryId = recordId("ke_", i, 12);
     entryIds.push(entryId);
     const posted = random() < 0.5 ? null : new Date(Date.parse("2024-01-01") + Math.floor(random() * 1_000) * 86_400_000).toISOString();
     store.put(

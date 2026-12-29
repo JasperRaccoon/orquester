@@ -20,7 +20,7 @@ import { pathToFileURL } from "node:url";
 import type { KnowledgeVisibility } from "@orquester/api";
 import { KnowledgeGraph } from "./graph.ts";
 import type { KnowledgeSearch as Search } from "./search.ts";
-import { FakeEmbedder, FakeEmbedderSource, FakeStore, silentLogger } from "./test-fakes.ts";
+import { FakeEmbedder, FakeEmbedderSource, FakeStore, prng, recordId, silentLogger } from "./test-fakes.ts";
 
 const { KnowledgeSearch } = await import(process.argv[2] ? pathToFileURL(resolve(process.argv[2])).href : "./search.ts") as {
   KnowledgeSearch: typeof Search;
@@ -29,19 +29,14 @@ const entries = 5_000;
 const dimensions = 384;
 const wordsPerEntry = 900;
 const samples = 35;
-let seed = 42;
-function random(): number {
-  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-  return seed / 2 ** 32;
-}
+const random = prng(42);
 const median = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
-const id = (prefix: string, n: number, width: number) => `${prefix}${n.toString(32).padStart(width, "0")}`;
 const store = new FakeStore();
-const collections = Array.from({ length: 8 }, (_, i) => store.collection(id("kc_", i, 10), `Collection ${i}`).id);
+const collections = Array.from({ length: 8 }, (_, i) => store.collection(recordId("kc_", i, 10), `Collection ${i}`).id);
 const vocabulary = Array.from({ length: 2_000 }, (_, i) => `term${i.toString(36)}`);
 for (let i = 0; i < entries; i += 1) {
   const words = Array.from({ length: wordsPerEntry }, () => vocabulary[Math.floor(random() * vocabulary.length)]!);
-  store.put(id("ke_", i, 12), words.join(" "), [collections[i % collections.length]!], { title: words.slice(0, 6).join(" ") }, true);
+  store.put(recordId("ke_", i, 12), words.join(" "), [collections[i % collections.length]!], { title: words.slice(0, 6).join(" ") }, true);
 }
 // Match KnowledgeStore's O(1), allocation-free metadata lookup; FakeStore normally copies it.
 const metadata = new Map(store.listMeta().map((meta) => [meta.id, meta]));
@@ -85,7 +80,7 @@ try {
   listStore.collection(collections[1]!, "Collection 1");
   const listEntries = 30_000;
   for (let i = 0; i < listEntries; i += 1) {
-    listStore.put(id("ke_", i, 12), "Saved note.", [collections[i % 2]!], {
+    listStore.put(recordId("ke_", i, 12), "Saved note.", [collections[i % 2]!], {
       title: `Note ${i}`,
       savedAt: new Date(Date.parse("2026-01-01") + Math.floor(random() * 30_000) * 1_000).toISOString()
     }, true);
