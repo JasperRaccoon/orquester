@@ -1,8 +1,7 @@
 //! Sending: one `https` request, and what its answer means.
-use crate::proxy::{Tunnel, Way};
 use crate::{Payload, PushSubscription, RequestDetails, RequestOptions, generate_request_details, legacy_url};
 use rt::events::Subscription;
-use rt::http::{AgentChoice, HttpHeaders, validate_header_name, validate_header_value};
+use rt::http::{AgentChoice, HttpHeaders};
 use rt::{Deferred, Error, ErrorClass, Result, https};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -70,8 +69,9 @@ pub fn mock_send_notification<F: Future<Output = Result<SendResult>> + 'static>(
 }
 
 /// `sendNotification(subscription, payload, options)`. An answer that is no 2xx is a [`WebPushError`]; a connection
-/// that fails is its own error (`ECONNREFUSED`…). As in the package, an answer cut short in its body leaves this
-/// waiting for ever, unless `timeout` ends it first (`Socket timeout`).
+/// that fails is its own error (`ECONNREFUSED`…). As in the package, an answer cut short because the peer
+/// closed leaves this waiting for ever, `timeout` or not: `timeout` (`Socket timeout`) only ends a connection that stays
+/// open and idle.
 pub async fn send_notification(subscription: &PushSubscription, payload: impl Into<Payload>, options: RequestOptions) -> Result<SendResult> {
     let mock = MOCK.with_borrow(Clone::clone);
     if let Some(mock) = mock {
@@ -92,39 +92,16 @@ async fn send(details: RequestDetails) -> Result<SendResult> {
         return Err(Error::node("RangeError", "ERR_OUT_OF_RANGE", text));
     }
     let host = url.hostname.filter(|h| !h.is_empty()).unwrap_or_else(|| "localhost".into());
-    let mut options = rt::http::RequestOptions {
-        hostname: Some(host.clone()),
+    let options = rt::http::RequestOptions {
+        hostname: Some(host),
         port,
         path: url.path,
         method: Some(details.method.into()),
         agent: details.agent.map_or(AgentChoice::Global, Into::into),
         timeout: details.timeout,
+        headers: details.headers.into(),
         ..Default::default()
     };
-    let mut tunneled = None;
-    if let Some(proxy) = &details.proxy {
-        let tunnel = Tunnel::new(proxy)?;
-        // The request is made after the tunnel, so what would refuse it is asked first.
-        if options.path.iter().flat_map(|p| p.chars()).any(|c| !('\u{21}'..='\u{ff}').contains(&c)) {
-            return Err(Error::node("TypeError", "ERR_UNESCAPED_CHARACTERS", "Request path contains unescaped characters"));
-        }
-        for (name, value) in details.headers.iter() {
-            validate_header_name(name, "Header name")?;
-            validate_header_value(name, value)?;
-        }
-        // The name TLS asks for is the one of the `Host` header.
-        let name = details.headers.iter().find(|(n, v)| n.eq_ignore_ascii_case("host") && !v.to_string().is_empty()).map(|(_, v)| v.to_string());
-        let name = name.map_or_else(|| host.clone(), |n| n.split(':').next().unwrap_or_default().into());
-        let way = tunnel.open(&host, port.unwrap_or(443)).await?;
-        if let Way::Open(s) = &way {
-            tunneled = Some(s.clone());
-        }
-        let way = RefCell::new(Some(way));
-        options.agent = AgentChoice::Global;
-        options.default_port = Some(443);
-        options.create_connection = Some(Rc::new(move |_| Ok(way.take().ok_or_else(|| Error::new("the tunnel was used"))?.into_socket(&host, &name))));
-    }
-    options.headers = details.headers.into();
 
     let answer = Deferred::<Result<SendResult>>::new();
     let request = https::request(options)?;
@@ -152,14 +129,7 @@ async fn send(details: RequestDetails) -> Result<SendResult> {
         let r = request.clone();
         move || r.destroy_with(Error::new("Socket timeout"))
     };
-    // Under a tunnel the idle connection is the one to the proxy.
-    let idle = match tunneled.zip(details.timeout) {
-        Some((s, ms)) => {
-            s.set_timeout(ms);
-            s.on_timeout(idle)
-        }
-        None => request.on_timeout(idle),
-    };
+    let idle = request.on_timeout(idle);
     match details.body {
         Some(body) => request.end_with(body),
         None => request.end(),

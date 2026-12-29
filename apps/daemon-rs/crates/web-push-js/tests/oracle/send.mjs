@@ -2,7 +2,6 @@
 // `node send.mjs > ../golden/send.json`. A run of the package, never its source: it is MPL-2.0.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import tls from "node:tls";
@@ -31,7 +30,7 @@ const play = async (s, steps) => {
   }
   if (steps.at(-1) !== "KEEP") s.end();
 };
-let steps, seen, asked, connections = 0;
+let steps, seen, connections = 0;
 const whole = (b) => {
   const end = b.indexOf("\r\n\r\n");
   if (end < 0) return null;
@@ -58,38 +57,20 @@ const server = tls.createServer({ key: read("key"), cert: read("cert") }, (s) =>
     play(s, keep ? steps.slice(0, -1).concat("HOLD") : steps);
   });
 });
-// A proxy plays its own list first; "TUNNEL" joins the caller to the server.
-let through;
-const proxy = (s) => {
-  let up = false;
-  serve(s, async ([head]) => {
-    if (up) return;
-    up = true;
-    asked.push(head);
-    if (through[0] !== "TUNNEL") return play(s, through);
-    const u = net.connect(server.address().port, "127.0.0.1");
-    u.on("error", () => {});
-    s.removeAllListeners("data");
-    await new Promise((r) => u.once("connect", r));
-    s.write("HTTP/1.1 200 OK\r\n\r\n");
-    s.pipe(u).pipe(s);
-  });
-};
-const plain = net.createServer(proxy), secure = tls.createServer({ key: read("key"), cert: read("cert") }, proxy);
-for (const s of [server, plain, secure]) await new Promise((r) => s.listen(0, "127.0.0.1", r));
-const ports = { PORT: server.address().port, PROXY: plain.address().port, SECURE: secure.address().port };
-const fill = (v) => JSON.parse(Object.entries(ports).reduce((t, [k, p]) => t.replaceAll(`{${k}}`, p), JSON.stringify(v)));
-const hide = (t) => Object.entries(ports).reduce((t, [k, p]) => t.replaceAll(String(p), `{${k}}`), t).replace(/t=[\w-]+\.[\w-]+\.[\w-]+/, "t=<jwt>").replace(/(salt|dh)=[\w-]+/, "$1=<random>").replace(/(salt|dh)=[\w-]+/, "$1=<random>");
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const port = String(server.address().port);
+const fill = (v) => JSON.parse(JSON.stringify(v).replaceAll("{PORT}", port));
+const hide = (t) => t.replaceAll(port, "{PORT}").replace(/t=[\w-]+\.[\w-]+\.[\w-]+/, "t=<jwt>");
 
 const receiver = require("node:crypto").createECDH("prime256v1"); receiver.setPrivateKey(Buffer.alloc(32, 9));
 const app = require("node:crypto").createECDH("prime256v1"); app.setPrivateKey(Buffer.alloc(32, 7));
 const keys = { p256dh: receiver.getPublicKey("base64url"), auth: "juarI8x__VnHvsOgfeAPHg" };
 const vapidDetails = { subject: "mailto:orquester@example.com", publicKey: app.getPublicKey("base64url"), privateKey: app.getPrivateKey("base64url") };
 
-// [what it is, endpoint, payload, options, the server's list, the proxy's, answer, requests seen, what the proxy was asked].
+// [what it is, endpoint, payload, options, the server's list, answer, requests seen].
 const rows = [];
-const run = async (what, endpoint, payload, options, reply = [], via = null) => {
-  [steps, through, seen, asked] = [reply, via, [], []];
+const run = async (what, endpoint, payload, options, reply = []) => {
+  [steps, seen] = [reply, []];
   const from = connections;
   const o = fill(options);
   if (o.agent) o.agent = new https.Agent();
@@ -100,7 +81,7 @@ const run = async (what, endpoint, payload, options, reply = [], via = null) => 
   const answer = await Promise.race([sent, sleep(1000).then(() => "pending")]);
   // Or the next one may go on a connection the server is closing.
   if (reply.at(-1) !== "KEEP") https.globalAgent.destroy();
-  rows.push([what, endpoint, payload, options, reply, via, JSON.parse(hide(JSON.stringify(answer))), seen.map(([n, h, b]) => [n - from, hide(h), b]), asked.map(hide)]);
+  rows.push([what, endpoint, payload, options, reply, JSON.parse(hide(JSON.stringify(answer))), seen.map(([n, h, b]) => [n - from, hide(h), b])]);
 };
 const R = (status, body = "", headers = "") => `HTTP/1.1 ${status} X\r\n${headers}Content-Length: ${body.length}\r\n\r\n${body}`;
 const E = "https://localhost:{PORT}/a/b?c=d#e", D = { vapidDetails: true };
@@ -117,7 +98,6 @@ await run("own agent", E, null, { agent: true }, [R(201), "KEEP"]);
 await run("options", E, "x", { TTL: 5, urgency: "very-low", topic: "t-1", headers: { "X-B": "é", Accept: "x" } }, [R(201), "END"]);
 await run("another host", E, "x", { headers: { host: "push.x" } }, [R(201), "END"]);
 await run("a host the certificate is not for", E, "x", { headers: { host: "h" } }, [R(201), "END"]);
-await run("aesgcm", E, "x", { contentEncoding: "aesgcm" }, [R(201), "END"]);
 await run("user and password", "https://u:p@localhost:{PORT}", null, {}, [R(201), "END"]);
 await run("http is https", "http://127.0.0.1:{PORT}/x", null, {}, [R(201), "END"]);
 await run("escapes", "https://localhost:{PORT}/a b?é='", null, {}, [R(201), "END"]);
@@ -137,27 +117,5 @@ await run("a bad header value", E, null, { headers: { a: "1\n" } });
 await run("nowhere", "", null, {});
 await run("a bad key", E, "x", { vapidDetails: true, topic: "é" });
 
-const T = ["TUNNEL"], P = { proxy: "http://127.0.0.1:{PROXY}" }, X = "https://push.x/p";
-await run("proxy", E, "x", { ...D, ...P }, [R(201), "END"], T);
-await run("proxy to 443", X, "x", P, [R(201), "END"], T);
-await run("proxy, user", X, null, { proxy: "http://u%40:p@127.0.0.1:{PROXY}" }, [R(410), "END"], T);
-await run("proxy, bad user", X, null, { proxy: "http://%zz:p@127.0.0.1:{PROXY}" }, [R(410), "END"], T);
-await run("proxy by its parts", X, null, { proxy: { host: "127.0.0.1", port: "{PROXY}", username: "u" } }, [R(201), "END"], T);
-await run("proxy without a host", E, null, { proxy: { hostname: "127.0.0.1", port: "{PROXY}" } }, [R(201), "END"], T);
-await run("secure proxy", X, null, { proxy: "https://localhost:{SECURE}" }, [R(201), "END"], T);
-await run("proxy, a host the certificate is not for", E, null, { ...P, headers: { Host: "h:1" } }, [R(201), "END"], T);
-await run("proxy says no", X, "x", P, [], ["HTTP/1.1 407 Nope\r\nX: y\r\nContent-Length: 3\r\n\r\nno!", "END"]);
-await run("proxy says no, slowly", X, "x", P, [], ["HTTP/1.1 407 Nope\r\nX: y\r\n", 50, "Content-Length: 3\r\n\r\nno!", "END"]);
-await run("proxy says no, up to the end", X, null, P, [], ["HTTP/1.1 502 Nope\r\n\r\nno", "END"]);
-await run("proxy says no, body later", X, null, P, [], ["HTTP/1.1 502 Nope\r\nContent-Length: 2\r\n\r\n", 50, "no", "END"]);
-await run("proxy ends", X, null, P, [], ["HTTP/1.1 200", "END"]);
-await run("proxy says nothing", X, null, P, [], ["\r\n\r\n", "END"]);
-await run("proxy, no header", X, null, P, [], ["HTTP/1.1 200 OK\r\nzz\r\n\r\n", "END"]);
-await run("proxy holds", X, null, { ...P, timeout: 100 }, [], ["HOLD"]);
-await run("proxy, timeout after it", X, null, { ...P, timeout: 100 }, ["HOLD"], T);
-await run("proxy refused", X, null, { proxy: "http://127.0.0.1:1" });
-await run("no proxy url", X, null, { proxy: "nope" });
-await run("proxy, a bad header", X, null, { ...P, headers: { "a b": "1" } }, [], T);
-await run("proxy, a path nobody can ask", "https://push.x/漢", null, P, [], T);
 process.stdout.write(`[\n${rows.map((r) => JSON.stringify(r)).join(",\n")}\n]\n`);
 process.exit();

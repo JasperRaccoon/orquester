@@ -33,15 +33,15 @@ const attempt = (f) => {
   return said.length ? { ...r, said: [...said] } : r;
 };
 const payload = (p) => (p && typeof p === "object" ? Buffer.from(p.bytes) : p && p.startsWith("*") ? "x".repeat(Number(p.slice(1))) : p);
-const details = (s, p, o) => { const d = push.generateRequestDetails(s, payload(p), o); return { method: d.method, headers: headers(d.headers), body: bytes(d.body), endpoint: d.endpoint, ...(d.proxy ? { proxy: d.proxy } : {}), ...(d.timeout !== undefined ? { timeout: d.timeout } : {}) }; };
+const details = (s, p, o) => { const d = push.generateRequestDetails(s, payload(p), o); return { method: d.method, headers: headers(d.headers), body: bytes(d.body), endpoint: d.endpoint, ...(d.timeout !== undefined ? { timeout: d.timeout } : {}) }; };
 
 const out = {};
 // [subscription, payload, options, answer]. A payload "*n" is n characters.
 out.details = [];
 const D = (s, p, o) => out.details.push([s, p, o, attempt(() => details(s, p, o))]);
 const V = { vapidDetails: vapid };
-for (const p of [null, "", "a", "hello", "ñ漢🔑", { bytes: [] }, { bytes: [0, 255, 10] }]) for (const o of [{}, V, { ...V, contentEncoding: "aesgcm" }]) D(sub, p, o);
-for (const n of [1, 3992, 3993, 3994, 4077, 4078, 4079, 4080, 4093, 4094, 4095, 4096, 4097, 8157, 8158, 8159, 8187, 8188, 8189, 12237, 20000]) for (const contentEncoding of ["aes128gcm", "aesgcm"]) D(sub, `*${n}`, { contentEncoding });
+for (const p of [null, "", "a", "hello", "ñ漢🔑", { bytes: [] }, { bytes: [0, 255, 10] }]) for (const o of [{}, V]) D(sub, p, o);
+for (const n of [1, 3992, 3993, 3994, 4077, 4078, 4079, 4080, 4093, 4094, 4095, 4096, 4097, 8157, 8158, 8159, 8187, 8188, 8189, 12237, 20000]) D(sub, `*${n}`, {});
 for (const s of [{ endpoint: "" }, { endpoint: MOZ }, { endpoint: MOZ, keys: { p256dh: "", auth: "" } }, { endpoint: MOZ, keys: { ...keys, auth: "" } }, { endpoint: MOZ, keys: { ...keys, p256dh: "" } }, { endpoint: MOZ, keys: { p256dh: "p", auth: "a" } }, { endpoint: MOZ, keys: { ...keys, auth: "b" } },
   { endpoint: MOZ, keys: { ...keys, auth: keys.auth + "AAAA" } }, { endpoint: MOZ, keys: { ...keys, auth: "juarI8x//VnHvsOgfeAPHg==" } }, { endpoint: MOZ, keys: { ...keys, p256dh: "A".repeat(87) } }, { endpoint: MOZ, keys: { ...keys, p256dh: keys.p256dh.replace(/.$/, "A") } }, { endpoint: MOZ, keys: { ...keys, p256dh: receiver.getPublicKey("base64") } }])
   for (const p of [null, "hi"]) D(s, p, {});
@@ -50,11 +50,11 @@ for (const o of [
   { urgency: "very-low" }, { urgency: "low" }, { urgency: "normal" }, { urgency: "high" },
   { headers: {} }, { headers: { "X-A": "1", TTL: "3" } }, { TTL: 1, headers: { TTL: "3" } }, { TTL: 1, headers: { ttl: "3" } }, { topic: "abc", headers: { Topic: "t", urgency: "low", Urgency: "x" } }, { TTL: 1, urgency: "low", headers: { urgency: "1", TTL: "3" } }, { TTL: -1, headers: { TTL: "1" } }, { headers: { headers: "1" } },
   { ...V, topic: "abc", urgency: "high", TTL: 1, headers: { "X-A": "1", "content-type": "z", Authorization: "q", "Content-Length": "5" } },
-  { gcmAPIKey: "K" }, { gcmAPIKey: "" }, { proxy: "http://p:1" }, { proxy: "" }, { ...V, gcmAPIKey: "K" }, { ...V, gcmAPIKey: "K", contentEncoding: "aesgcm" }, { TTL: -1, urgency: "low", topic: "a b" }, { topic: "a b", vapidDetails: { ...vapid, subject: "" } },
-  { ...V, headers: { "Crypto-Key": "mine" }, contentEncoding: "aesgcm" },
+  { TTL: -1, urgency: "low", topic: "a b" }, { topic: "a b", vapidDetails: { ...vapid, subject: "" } },
+  { ...V, headers: { "Crypto-Key": "mine" } },
 ]) D(sub, "hello", o);
 for (const endpoint of [FCM, GCM, "https://android.googleapis.com/gcm/sendx", "https://android.googleapis.com/gcm/sen", "http://android.googleapis.com/gcm/send", "https://fcm.googleapis.com/fcm/send", "https://fcm.googleapis.com/wp/x"])
-  for (const o of [{}, V, { gcmAPIKey: "K" }, { ...V, gcmAPIKey: "K" }]) for (const p of [null, "x"]) D({ endpoint, keys }, p, o);
+  for (const o of [{}, V]) for (const p of [null, "x"]) D({ endpoint, keys }, p, o);
 
 // Subjects and keys: what `setVapidDetails` and the option make of them.
 out.vapid = [];
@@ -65,25 +65,25 @@ for (const v of [{}, { subject: "foo" }, { subject: "http://x" }, { subject: "ht
 }
 push.setVapidDetails(null);
 
-// [audience, subject, contentEncoding, expiration, answer].
+// [audience, subject, expiration, answer].
 out.jwt = [];
 const day = Math.floor(NOW / 1000) + 86400;
-for (const [aud, sub_, enc, exp] of [["", vapid.subject, "aes128gcm"], ["x", vapid.subject, "aes128gcm"], ["https://x", vapid.subject, "aes128gcm"], ["https://x/y?z", vapid.subject, "aesgcm"], ["https://x", "mailto:ñ\"\\\u2028@b", "aes128gcm"], ["https://x", "https://localhost", "aesgcm"], ["https://x", "x", "aes128gcm"],
-  ...[0, -1, 1, day - 1, day, day + 1, day - 43200].map((e) => ["https://x", vapid.subject, "aes128gcm", e])])
-  out.jwt.push([aud, sub_, enc, exp ?? null, attempt(() => headers(push.getVapidHeaders(aud, sub_, vapid.publicKey, vapid.privateKey, enc, exp)))]);
+for (const [aud, sub_, exp] of [["", vapid.subject], ["x", vapid.subject], ["https://x", vapid.subject], ["https://x/y?z", vapid.subject], ["https://x", "mailto:ñ\"\\\u2028@b"], ["https://x", "https://localhost"], ["https://x", "x"],
+  ...[0, -1, 1, day - 1, day, day + 1, day - 43200].map((e) => ["https://x", vapid.subject, e])])
+  out.jwt.push([aud, sub_, exp ?? null, attempt(() => headers(push.getVapidHeaders(aud, sub_, vapid.publicKey, vapid.privateKey, "aes128gcm", exp)))]);
 out.jwtKeys = vapid;
 
-// [p256dh, auth, payload, contentEncoding, answer].
+// [p256dh, auth, payload, answer].
 out.encrypt = [];
-for (const [p, a, t, e] of [["", "", "", "aes128gcm"], ["a", "", "", "aes128gcm"], [keys.p256dh, "", "x", "aes128gcm"], [keys.p256dh, "b", "x", "aes128gcm"], [keys.p256dh, keys.auth, "", "aes128gcm"], [keys.p256dh, keys.auth, "", "aesgcm"], [keys.p256dh, keys.auth, "ñ", "aes128gcm"], [keys.p256dh, keys.auth, "ñ", "aesgcm"]])
-  out.encrypt.push([p, a, t, e, attempt(() => { const r = push.encrypt(p, a, t, e); return { localPublicKey: r.localPublicKey.toString("base64"), salt: r.salt, cipherText: r.cipherText.toString("base64") }; })]);
+for (const [p, a, t] of [["", "", ""], ["a", "", ""], [keys.p256dh, "", "x"], [keys.p256dh, "b", "x"], [keys.p256dh, keys.auth, ""], [keys.p256dh, keys.auth, "ñ"]])
+  out.encrypt.push([p, a, t, attempt(() => { const r = push.encrypt(p, a, t, "aes128gcm"); return { localPublicKey: r.localPublicKey.toString("base64"), salt: r.salt, cipherText: r.cipherText.toString("base64") }; })]);
 
 // What is kept between calls: [[what, ...arguments, answer]].
 out.global = [];
-const G = (what, ...a) => out.global.push([what, ...a, attempt(() => (what === "details" ? details(...a) : what === "gcm" ? push.setGCMAPIKey(...a) : push.setVapidDetails(...a)))]);
+const G = (what, ...a) => out.global.push([what, ...a, attempt(() => (what === "details" ? details(...a) : push.setVapidDetails(...a)))]);
 const three = [vapid.subject, vapid.publicKey, vapid.privateKey];
-G("vapid", ...three); G("details", sub, null, {}); G("vapid", "x", "y", "z"); G("details", sub, null, {}); G("gcm", "G"); G("details", sub, null, {}); G("details", { endpoint: GCM }, null, {}); G("details", { endpoint: FCM }, null, {}); G("details", { endpoint: GCM }, null, { gcmAPIKey: "own" }); G("details", { endpoint: GCM }, null, { gcmAPIKey: "" });
-G("details", { endpoint: MOZ }, null, { vapidDetails: null }); G("details", { endpoint: GCM }, null, { gcmAPIKey: null }); G("vapid", null); G("details", sub, null, {}); G("details", { endpoint: FCM }, null, {}); G("gcm", ""); G("details", { endpoint: FCM }, null, {}); G("gcm", null); G("details", { endpoint: FCM }, null, {}); G("details", { endpoint: GCM }, null, {});
+G("vapid", ...three); G("details", sub, null, {}); G("vapid", "x", "y", "z"); G("details", sub, null, {}); G("details", { endpoint: GCM }, null, {}); G("details", { endpoint: FCM }, null, {});
+G("details", { endpoint: MOZ }, null, { vapidDetails: null }); G("vapid", null); G("details", sub, null, {}); G("details", { endpoint: FCM }, null, {});
 
 // Where a request goes: [endpoint, { hostname, port, path } or the error, the audience or the error].
 out.urls = [];

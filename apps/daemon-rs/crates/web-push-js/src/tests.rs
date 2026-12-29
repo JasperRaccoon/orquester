@@ -69,13 +69,10 @@ fn options(v: &Value) -> RequestOptions {
         match k.as_str() {
             "vapidDetails" if v.is_null() => o.no_vapid_details = true,
             "vapidDetails" => o.vapid_details = Some(serde_json::from_value(v.clone()).unwrap()),
-            "contentEncoding" => o.content_encoding = Some(v.as_str().unwrap().parse().unwrap()),
             "urgency" => o.urgency = Some(v.as_str().unwrap().parse().unwrap()),
             "TTL" => o.ttl = v.as_f64(),
             "timeout" => o.timeout = v.as_i64(),
             "topic" => o.topic = text(v),
-            "gcmAPIKey" => o.gcm_api_key = text(v),
-            "proxy" => o.proxy = Some(v.as_str().unwrap().into()),
             "headers" => {
                 let h = o.headers.insert(HttpHeaders::new());
                 v.as_object().unwrap().iter().for_each(|(k, v)| {
@@ -94,9 +91,6 @@ fn details(s: &Value, p: &Value, o: &Value, key: &str) -> Value {
     told(generate_request_details(&subscription(s), payload(p), options(o)).map(|d| {
         let body = d.body.map(|b| if b.len() < 5000 { json!(base64::encode(b)) } else { json!([b.len(), crypto::sha256_hex(b)]) });
         let mut out = json!({ "method": d.method, "headers": headers(&d.headers, &key), "body": body, "endpoint": d.endpoint });
-        if let Some(Proxy::Url(proxy)) = d.proxy {
-            out["proxy"] = proxy.into();
-        }
         if let Some(ms) = d.timeout {
             out["timeout"] = ms.into();
         }
@@ -132,24 +126,22 @@ async fn requests_are_those_of_the_package() {
         assert_eq!(&details(&to, &Value::Null, &json!({ "vapidDetails": v }), mine), asked, "{v}");
     }
     for r in rows("jwt") {
-        let [aud, sub, encoding, exp, want] = r else { panic!() };
+        let [aud, sub, exp, want] = r else { panic!() };
         let private = golden["jwtKeys"]["privateKey"].as_str().unwrap();
-        let encoding = encoding.as_str().unwrap().parse().unwrap();
-        let got = get_vapid_headers(aud.as_str().unwrap(), sub.as_str().unwrap(), mine, private, encoding, exp.as_i64());
+        let got = get_vapid_headers(aud.as_str().unwrap(), sub.as_str().unwrap(), mine, private, exp.as_i64());
         assert_eq!(&told(got.map(|h| headers(&h, mine))), want, "{aud} {sub} {exp}");
     }
     for r in rows("encrypt") {
-        let [key, auth, payload, encoding, want] = r else { panic!() };
+        let [key, auth, payload, want] = r else { panic!() };
         let t = |v: &Value| text(v).unwrap();
-        let got = encrypt(&t(key), &t(auth), t(payload), t(encoding).parse().unwrap());
+        let got = encrypt(&t(key), &t(auth), t(payload));
         let got = got.map(|e| json!({ "localPublicKey": base64::encode(e.local_public_key), "salt": e.salt, "cipherText": base64::encode(e.cipher_text) }));
-        assert_eq!(&told(got), want, "{key} {auth} {payload} {encoding}");
+        assert_eq!(&told(got), want, "{key} {auth} {payload}");
     }
     for r in rows("global") {
         let (want, asked) = r.split_last().unwrap();
         let got = match asked[0].as_str().unwrap() {
             "vapid" => set(&asked[1..]),
-            "gcm" => told(set_gcm_api_key(asked[1].as_str()).map(|()| Value::Null)),
             _ => details(&asked[1], &asked[2], &asked[3], mine),
         };
         assert_eq!(&got, want, "{asked:?}");
