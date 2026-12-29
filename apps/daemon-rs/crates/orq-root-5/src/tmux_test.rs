@@ -33,11 +33,13 @@ fn session_env_base_preserves_an_executable_interactive_shell() {
     assert_eq!(session_env_base().get("SHELL").map(String::as_str), Some(candidate));
 }
 
-/// "hasSession throws when tmux cannot tell, instead of reading as an ended session"
+/// "hasSession and listSessions throw when tmux cannot tell, instead of reading as an ended session"
 #[rt::test]
-async fn has_session_is_an_error_when_tmux_cannot_tell() {
+async fn has_session_and_list_sessions_are_an_error_when_tmux_cannot_tell() {
     // No tmux client gets to a socket path this long.
-    assert!(Tmux::new(format!("/tmp/{}", "x".repeat(200))).has_session("any").await.is_err());
+    let tmux = Tmux::new(format!("/tmp/{}", "x".repeat(200)));
+    assert!(tmux.has_session("any").await.is_err());
+    assert!(tmux.list_sessions().await.is_err());
 }
 
 /// A tmux on a socket of its own in a temp dir (never the daemon's); its server is killed when dropped. `None` without a usable tmux.

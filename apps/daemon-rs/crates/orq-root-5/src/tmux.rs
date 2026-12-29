@@ -325,14 +325,23 @@ impl Tmux {
         Err(failure("has-session", &result))
     }
 
-    /// Ids (the `<id>` part of `orq-<id>`) of every live orquester session.
-    pub async fn list_sessions(&self) -> Vec<String> {
-        let result = self.control(&["list-sessions", "-F", "#{session_name}"]).await;
+    /// Ids (the `<id>` part of `orq-<id>`) of every live orquester session; an error when tmux cannot tell.
+    pub async fn list_sessions(&self) -> Result<Vec<String>> {
+        let names = self.session_names(TMUX_SESSION_PREFIX).await?;
+        Ok(names.iter().map(|name| name[TMUX_SESSION_PREFIX.len()..].to_owned()).collect())
+    }
+
+    /// Names of the live sessions that start with `prefix`: none when no server runs. Any other failure is an error: a caller that acts on
+    /// "absent" must never read a broken tmux as an empty one.
+    async fn session_names(&self, prefix: &str) -> Result<Vec<String>> {
+        let result = self.run(owned(&["list-sessions", "-F", "#{session_name}"]), Env::default()).await?;
         if result.code != 0 {
-            // No server running yet: nothing to reattach.
-            return Vec::new();
+            if TMUX_NO_SERVER.test(&result.stderr) {
+                return Ok(Vec::new());
+            }
+            return Err(failure("list-sessions", &result));
         }
-        result.stdout.split('\n').filter_map(|line| str16::trim(line).strip_prefix(TMUX_SESSION_PREFIX)).map(str::to_owned).collect()
+        Ok(result.stdout.split('\n').map(str16::trim).filter(|name| name.starts_with(prefix)).map(str::to_owned).collect())
     }
 
     /// Current window size of every live orquester session, by id: what reattaching restores when the on-disk record predates persisted
@@ -466,18 +475,10 @@ impl Tmux {
     }
 
     /// Names of the live service sessions whose names start with `prefix`, which must itself be inside the `orqsvc-` namespace, so a caller
-    /// reaping what this returns can never reach a user session. Empty when no server runs; any other failure is an error: a caller that
-    /// reaps on "absent" must never read a broken tmux as an empty one.
+    /// reaping what this returns can never reach a user session.
     pub async fn list_service_sessions(&self, prefix: &str) -> Result<Vec<String>> {
         assert_service_name(prefix)?;
-        let result = self.run(owned(&["list-sessions", "-F", "#{session_name}"]), Env::default()).await?;
-        if result.code != 0 {
-            if TMUX_NO_SERVER.test(&result.stderr) {
-                return Ok(Vec::new());
-            }
-            return Err(failure("list-sessions", &result));
-        }
-        Ok(result.stdout.split('\n').map(str16::trim).filter(|name| name.starts_with(prefix)).map(str::to_owned).collect())
+        self.session_names(prefix).await
     }
 
     /// Open a detached window running `bin args…` in an existing service session.

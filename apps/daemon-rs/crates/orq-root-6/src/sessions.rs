@@ -53,8 +53,8 @@ pub trait SessionTmux {
     async fn capture_pane(&self, id: &str) -> String;
     /// Whether the session lives; an error when tmux cannot tell.
     async fn has_session(&self, id: &str) -> Result<bool>;
-    /// The ids of the live sessions.
-    async fn list_sessions(&self) -> Vec<String>;
+    /// The ids of the live sessions; an error when tmux cannot tell.
+    async fn list_sessions(&self) -> Result<Vec<String>>;
     /// Each live session's window size.
     async fn window_sizes(&self) -> IndexMap<String, TerminalSize>;
     /// The sizes tmux has for a session's clients.
@@ -84,7 +84,7 @@ impl SessionTmux for Tmux {
     async fn has_session(&self, id: &str) -> Result<bool> {
         Tmux::has_session(self, id).await
     }
-    async fn list_sessions(&self) -> Vec<String> {
+    async fn list_sessions(&self) -> Result<Vec<String>> {
         Tmux::list_sessions(self).await
     }
     async fn window_sizes(&self) -> IndexMap<String, TerminalSize> {
@@ -1130,10 +1130,20 @@ impl ISessionManager for SessionManager {
     /// - in index NOT alive: drop (its command exited while we were down)
     /// - alive NOT in index: reap the orphan (default cleanup policy)
     ///
+    /// When tmux cannot list its sessions, every indexed tab is kept and nothing is reaped.
+    ///
     /// If the index could not be read (corrupt/unreadable, not merely absent) we have no trustworthy "known" set, so the orphan-reap pass is
     /// SKIPPED entirely: a single bad sessions.json must never destroy every persisted session.
     async fn reattach(&self) -> Result<()> {
-        let live: IndexSet<String> = self.tmux.list_sessions().await.into_iter().collect();
+        // `None` when tmux cannot tell: every record then counts as alive, and its attach finds out.
+        let live: Option<IndexSet<String>> = match self.tmux.list_sessions().await {
+            Ok(ids) => Some(ids.into_iter().collect()),
+            Err(error) => {
+                console::error(&format!("Could not list the tmux sessions; every tab is kept {error:?}"));
+                None
+            }
+        };
+        let may_live = |id: &str| live.as_ref().is_none_or(|live| live.contains(id));
         let SessionsIndexRead { loaded, writable, config: index, preserved } = read_sessions_index(&self.index_path).await;
         // What this build cannot read is written back as found; an index it could not read at all is never written over this run
         // (non-destructive, like the other tolerant stores).
@@ -1161,7 +1171,7 @@ impl ISessionManager for SessionManager {
         }
         for record in &index.sessions {
             // Not a PTY session (the contributor holds it), or its command exited while the daemon was down: forget it.
-            if owned(record) || !live.contains(&record.id) {
+            if owned(record) || !may_live(&record.id) {
                 continue;
             }
             let live_size = live_sizes.get(&record.id);
@@ -1200,10 +1210,10 @@ impl ISessionManager for SessionManager {
         // Panes an earlier index that could not be read left unclaimed (below): still known while they live, so a later boot never reaps them
         // as orphans.
         let mut carried = unclaimed_panes_of(&self.index_preserved.borrow());
-        carried.retain(|id| live.contains(id));
+        carried.retain(|id| may_live(id));
         known.extend(carried.iter().cloned());
 
-        let unknown = live.iter().filter(|id| !known.contains(*id)).cloned();
+        let unknown = live.iter().flatten().filter(|id| !known.contains(*id)).cloned();
         // With a corrupt index moved aside, the fresh index this run writes would not know the panes that survived the restart, and the NEXT
         // boot would reap them as orphans: they are written as `unclaimedPanes` instead (their records are in the moved-aside file), kept (never
         // attached, never reaped) for as long as they live.

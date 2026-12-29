@@ -47,7 +47,9 @@ test("sessionEnvBase preserves an executable interactive shell", (t) => {
   }
 });
 
-test("hasSession throws when tmux cannot tell, instead of reading as an ended session", async () => {
+test("hasSession and listSessions throw when tmux cannot tell, instead of reading as an ended session", async () => {
   // No tmux client gets to a socket path this long.
-  await assert.rejects(new Tmux(`/tmp/${"x".repeat(200)}`).hasSession("any"), /tmux has-session failed/);
+  const tmux = new Tmux(`/tmp/${"x".repeat(200)}`);
+  await assert.rejects(tmux.hasSession("any"), /tmux has-session failed/);
+  await assert.rejects(tmux.listSessions(), /tmux list-sessions failed/);
 });

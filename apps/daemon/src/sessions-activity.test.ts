@@ -178,6 +178,36 @@ test("tmux: a tab whose attach PTY cannot be spawned on boot keeps its record, a
   }
 });
 
+test("tmux: a boot where tmux cannot list its sessions keeps every tab and unclaimed pane", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "orquester-session-unlisted-"));
+  const indexPath = join(root, "sessions.json");
+  const record = { id: "one", title: "one", order: 0, projectPath: root, refId: "sh", kind: "shell", cwd: root, createdAt: "2026-09-21T00:00:00.000Z", cols: 80, rows: 24 };
+  await writeFile(indexPath, JSON.stringify({ version: 1, sessions: [record], unclaimedPanes: ["pane"] }), "utf8");
+  t.mock.method(console, "error", () => {});
+  const tmux = {
+    ...fakeTmux(Promise.resolve(true)),
+    listSessions: async () => {
+      throw new Error("tmux list-sessions failed (1): ");
+    },
+    windowSizes: async () => new Map(),
+    setWindowSizeLatest: async () => undefined,
+    scrubGlobalSecrets: async () => undefined,
+    sessionEnv: async () => null,
+  } as Partial<Tmux> as Tmux;
+  const mgr = new SessionManager(shRegistry([]), tmux, indexPath);
+  try {
+    await mgr.reattach();
+    assert.deepEqual(mgr.list().map((s) => [s.id, s.status]), [["one", "running"]]);
+    assert.deepEqual(mgr.unclaimedPanes(), ["pane"]);
+    const written = JSON.parse(await readFile(indexPath, "utf8")) as { sessions: Array<{ id: string }>; unclaimedPanes: string[] };
+    assert.deepEqual([written.sessions.map((s) => s.id), written.unclaimedPanes], [["one"], ["pane"]]);
+  } finally {
+    mgr.closeAll();
+    await drainSessionIndexWrites();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("tmux: a tab whose attach client ended while its pane runs on is attached again by the next input", async () => {
   const root = await mkdtemp(join(tmpdir(), "orquester-session-detached-"));
   let asked!: () => void;

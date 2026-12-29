@@ -360,18 +360,25 @@ export class Tmux {
     throw new Error(`tmux has-session failed (${result.code}): ${result.stderr.trim()}`);
   }
 
-  /** Ids (the `<id>` part of `orq-<id>`) of every live orquester session. */
+  /** Ids (the `<id>` part of `orq-<id>`) of every live orquester session; throws when tmux cannot tell. */
   async listSessions(): Promise<string[]> {
+    return (await this.sessionNames(TMUX_SESSION_PREFIX)).map((name) => name.slice(TMUX_SESSION_PREFIX.length));
+  }
+
+  /**
+   * Names of the live sessions that start with `prefix`: none when no server runs. Any other
+   * failure throws: a caller that acts on "absent" must never read a broken tmux as an empty one.
+   */
+  private async sessionNames(prefix: string): Promise<string[]> {
     const result = await this.run(["list-sessions", "-F", "#{session_name}"]);
     if (result.code !== 0) {
-      // No server running yet (nothing to reattach) → empty list.
-      return [];
+      if (TMUX_NO_SERVER.test(result.stderr)) return [];
+      throw new Error(`tmux list-sessions failed (${result.code}): ${result.stderr.trim()}`);
     }
     return result.stdout
       .split("\n")
       .map((line) => line.trim())
-      .filter((name) => name.startsWith(TMUX_SESSION_PREFIX))
-      .map((name) => name.slice(TMUX_SESSION_PREFIX.length));
+      .filter((name) => name.startsWith(prefix));
   }
 
   /**
@@ -580,17 +587,7 @@ export class Tmux {
    */
   async listServiceSessions(prefix: string): Promise<string[]> {
     assertServiceName(prefix);
-    const result = await this.run(["list-sessions", "-F", "#{session_name}"]);
-    if (result.code !== 0) {
-      // No server running → no sessions. Any other failure throws: a caller that
-      // reaps on "absent" must never read a broken tmux as an empty one.
-      if (TMUX_NO_SERVER.test(result.stderr)) return [];
-      throw new Error(`tmux list-sessions failed (${result.code}): ${result.stderr.trim()}`);
-    }
-    return result.stdout
-      .split("\n")
-      .map((line) => line.trim())
-      .filter((name) => name.startsWith(prefix));
+    return this.sessionNames(prefix);
   }
 
   /**

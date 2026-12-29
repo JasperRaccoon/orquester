@@ -38,7 +38,8 @@ async fn the_local_backend_raises_finished_attention_on_exit() {
 struct FakeTmux {
     alive: RefCell<Deferred<Result<bool>>>,
     asked: Deferred<()>,
-    live: Vec<String>,
+    /// `None`: tmux cannot tell.
+    live: Option<Vec<String>>,
     /// The session no PTY can be had for.
     refused: RefCell<Option<String>>,
     attached: RefCell<Vec<String>>,
@@ -66,8 +67,8 @@ impl SessionTmux for FakeTmux {
         let answer = self.alive.borrow().promise();
         answer.await
     }
-    async fn list_sessions(&self) -> Vec<String> {
-        self.live.clone()
+    async fn list_sessions(&self) -> Result<Vec<String>> {
+        self.live.clone().ok_or_else(|| Error::new("tmux list-sessions failed (1): "))
     }
     async fn window_sizes(&self) -> IndexMap<String, TerminalSize> {
         IndexMap::new()
@@ -86,7 +87,7 @@ impl SessionTmux for FakeTmux {
     async fn kill_session(&self, _id: &str) {}
 }
 fn fake_tmux() -> Rc<FakeTmux> {
-    Rc::new(FakeTmux { alive: RefCell::default(), asked: Deferred::new(), live: vec![], refused: RefCell::default(), attached: RefCell::default() })
+    Rc::new(FakeTmux { alive: RefCell::default(), asked: Deferred::new(), live: Some(vec![]), refused: RefCell::default(), attached: RefCell::default() })
 }
 
 /// "a create that cannot write its launch script leaves no session behind"
@@ -183,7 +184,7 @@ async fn a_tab_whose_attach_pty_cannot_be_spawned_on_boot_keeps_its_record() {
     let tmux = Rc::new(FakeTmux {
         alive: RefCell::default(),
         asked: Deferred::new(),
-        live: vec!["one".to_owned(), "two".to_owned()],
+        live: Some(vec!["one".to_owned(), "two".to_owned()]),
         refused: RefCell::new(Some("one".to_owned())),
         attached: RefCell::default(),
     });
@@ -199,6 +200,34 @@ async fn a_tab_whose_attach_pty_cannot_be_spawned_on_boot_keeps_its_record() {
     tmux.refused.take();
     manager.resize("one", 80, 24);
     assert_eq!(*tmux.attached.borrow(), ["two", "one"]);
+    manager.close_all();
+    drain_session_index_writes(None).await;
+}
+
+/// "tmux: a boot where tmux cannot list its sessions keeps every tab and unclaimed pane"
+#[rt::test]
+async fn a_boot_where_tmux_cannot_list_its_sessions_keeps_every_tab() {
+    let root = rt::testing::temp_dir("orquester-session-unlisted-");
+    let record = json!({
+        "id": "one", "title": "one", "order": 0, "projectPath": root.path(), "refId": "sh", "kind": "shell", "cwd": root.path(),
+        "createdAt": "2026-09-21T00:00:00.000Z", "cols": 80, "rows": 24
+    });
+    let index_path = root.write("sessions.json", &json!({ "version": 1, "sessions": [record], "unclaimedPanes": ["pane"] }).to_string());
+    let tmux = Rc::new(FakeTmux {
+        alive: RefCell::default(),
+        asked: Deferred::new(),
+        live: None,
+        refused: RefCell::default(),
+        attached: RefCell::default(),
+    });
+    tmux.alive.borrow().resolve(Ok(true));
+    let manager = SessionManager::new(Rc::new(OneEntry::sh(&[])), tmux, index_path.as_str(), SessionManagerOptions::default());
+    manager.reattach().await.unwrap();
+    let listed: Vec<_> = manager.list(None).into_iter().map(|session| (session.id, session.status)).collect();
+    assert_eq!(listed, [("one".to_owned(), SessionStatus::Running)]);
+    assert_eq!(manager.unclaimed_panes(), ["pane"]);
+    let written = rt::testing::read_json(&index_path);
+    assert_eq!((&written["sessions"][0]["id"], &written["unclaimedPanes"]), (&json!("one"), &json!(["pane"])));
     manager.close_all();
     drain_session_index_writes(None).await;
 }
@@ -229,7 +258,7 @@ async fn a_tab_and_an_unclaimed_account_are_kept_while_tmux_cannot_tell() {
     let tmux = Rc::new(FakeTmux {
         alive: RefCell::default(),
         asked: Deferred::new(),
-        live: vec!["pane".to_owned()],
+        live: Some(vec!["pane".to_owned()]),
         refused: RefCell::default(),
         attached: RefCell::default(),
     });

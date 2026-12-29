@@ -47,8 +47,8 @@ impl SessionTmux for FakeTmux {
     async fn has_session(&self, id: &str) -> Result<bool> {
         Ok(self.live.iter().any(|live| live == id))
     }
-    async fn list_sessions(&self) -> Vec<String> {
-        self.live.clone()
+    async fn list_sessions(&self) -> Result<Vec<String>> {
+        Ok(self.live.clone())
     }
     async fn window_sizes(&self) -> IndexMap<String, TerminalSize> {
         IndexMap::new()

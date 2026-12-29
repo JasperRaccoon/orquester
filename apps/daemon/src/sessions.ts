@@ -943,6 +943,7 @@ export class SessionManager extends SessionStore implements ISessionManager {
    *   - in index AND alive   → re-create the attach PTY (resume the tab)
    *   - in index NOT alive    → drop (its command exited while we were down)
    *   - alive NOT in index    → reap the orphan (default cleanup policy)
+   * When tmux cannot list its sessions, every indexed tab is kept and nothing is reaped.
    *
    * If the index could not be read (corrupt/unreadable, not merely absent) we
    * have no trustworthy "known" set, so we SKIP the orphan-reap pass entirely —
@@ -950,7 +951,14 @@ export class SessionManager extends SessionStore implements ISessionManager {
    * is the exact failure this phase exists to prevent.
    */
   async reattach(): Promise<void> {
-    const live = new Set(await this.tmux.listSessions());
+    // Null when tmux cannot tell: every record then counts as alive, and its attach finds out.
+    const live = await this.tmux.listSessions().then(
+      (ids) => new Set(ids),
+      (error) => {
+        console.error("Could not list the tmux sessions; every tab is kept", error);
+        return null;
+      }
+    );
     const read = await readSessionsIndex(this.indexPath);
     const { loaded: indexLoaded, config: index } = read;
     // What this build cannot read is written back as found; an index it could not read at all
@@ -981,7 +989,7 @@ export class SessionManager extends SessionStore implements ISessionManager {
       if (this.options.indexContributor?.owns(record)) {
         continue; // not a PTY session — the contributor holds it.
       }
-      if (!live.has(record.id)) {
+      if (live && !live.has(record.id)) {
         continue; // command exited while the daemon was down → forget it.
       }
       const summary: SessionSummary = {
@@ -1025,14 +1033,14 @@ export class SessionManager extends SessionStore implements ISessionManager {
 
     // Panes an earlier index that could not be read left unclaimed (below): still known while
     // they live, so a later boot never reaps them as orphans.
-    const carried = unclaimedPanesOf(this.indexPreserved).filter((id) => live.has(id));
+    const carried = unclaimedPanesOf(this.indexPreserved).filter((id) => !live || live.has(id));
     for (const id of carried) known.add(id);
 
     // Reap orphan tmux sessions (alive but unknown to the index) — but only when
     // the index was read successfully. With an unreadable index every live
     // session looks "unknown", so reaping would wipe them all; stay hands-off.
     if (indexLoaded) {
-      for (const id of live) {
+      for (const id of live ?? []) {
         if (!known.has(id)) {
           void this.tmux.killSession(id);
         }
@@ -1042,7 +1050,7 @@ export class SessionManager extends SessionStore implements ISessionManager {
     // that survived the restart, and the NEXT boot would reap them as orphans: they are written
     // as `unclaimedPanes` instead (their records are in the moved-aside file), kept — never
     // attached, never reaped — for as long as they live.
-    const unclaimed = indexLoaded ? carried : [...live].filter((id) => !known.has(id));
+    const unclaimed = indexLoaded ? carried : [...(live ?? [])].filter((id) => !known.has(id));
     this.indexPreserved = withUnclaimedPanes(this.indexPreserved, unclaimed);
     await this.holdUnclaimedAccounts(unclaimed);
 
