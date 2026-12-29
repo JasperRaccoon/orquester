@@ -24,8 +24,7 @@ import {
   useCurrentContext,
   useGridTracks,
   useProjectTabs,
-  useViewMode,
-  type ProjectTab
+  useViewMode
 } from "../../store/app";
 
 // The Knowledge view (and its graph library) loads the first time it opens, never with the app.

@@ -4,6 +4,7 @@
  */
 
 import type { SecretsErrorCode } from "@orquester/api";
+import { errorStatus } from "../error-text";
 import { asRecord } from "../json-record";
 
 const BY_CODE: Partial<Record<SecretsErrorCode, string>> = {
@@ -24,7 +25,7 @@ export function secretsErrorText(error: unknown, fallback = "Something went wron
   const code = typeof body?.code === "string" ? (body.code as SecretsErrorCode) : null;
   const known = code ? BY_CODE[code] : undefined;
   if (known) return known;
-  const status = typeof failure.status === "number" ? failure.status : null;
+  const status = errorStatus(error);
   if (status === 404) return "This Orquester server doesn't support secrets yet: update it.";
   if (status !== null) return `The daemon refused the request (${status}).`;
   return error instanceof Error && error.message ? error.message : fallback;
