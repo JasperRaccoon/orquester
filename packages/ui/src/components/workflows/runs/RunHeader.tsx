@@ -26,7 +26,7 @@ import { ConfirmDialog } from "../../ui/confirm-dialog";
 import type { RunActionsState } from "./use-run-actions";
 import { FOCUS_RING, startedByText, StatusGlyph, type RunsVariant } from "./shared";
 
-export interface RunHeaderProps {
+interface RunHeaderProps {
   run: WorkflowRunSummary;
   /** The run's live block states (for "Retry from failed block"). */
   blocks: Readonly<Record<string, WorkflowBlockRun>>;

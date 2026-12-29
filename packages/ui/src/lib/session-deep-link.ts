@@ -16,7 +16,7 @@ import { refreshProjectIndex } from "./project-index";
 import type { ProjectSummary } from "@orquester/api";
 import { listenerSet } from "./listeners";
 
-export const SESSION_OPEN_MESSAGE = "orquester:open-session";
+const SESSION_OPEN_MESSAGE = "orquester:open-session";
 
 export interface SessionDeepLink {
   sessionId: string;

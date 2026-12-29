@@ -30,7 +30,7 @@ import {
 } from "../../../lib/workflows/json-tree";
 import { FOCUS_RING, type RunsVariant } from "./shared";
 
-export interface JsonTreeProps {
+interface JsonTreeProps {
   value: unknown;
   /** The expression path of the root (`nodes.Review.output`); child paths extend it. */
   rootPath?: string;
@@ -44,7 +44,7 @@ const PAGE = 100;
 const ROOT_KEYS: readonly (string | number)[] = [];
 
 /** A copy action with its own tick. */
-export const CopyAction: React.FC<{
+const CopyAction: React.FC<{
   label: string;
   value: () => string;
   sheet?: boolean;

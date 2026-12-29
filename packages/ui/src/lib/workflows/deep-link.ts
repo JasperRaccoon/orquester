@@ -13,7 +13,7 @@
 
 import { listenerSet } from "../listeners";
 
-export const WORKFLOW_RUN_MESSAGE = "orquester:open-workflow-run";
+const WORKFLOW_RUN_MESSAGE = "orquester:open-workflow-run";
 
 export interface WorkflowDeepLink {
   workflowId: string;

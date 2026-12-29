@@ -95,7 +95,7 @@ export function jsonEntryAt(root: JsonEntry, keys: readonly (string | number)[])
 }
 
 /** A string for a preview: quoted, one line, cut at `max` characters. */
-export function previewString(text: string, max = 80): string {
+function previewString(text: string, max = 80): string {
   const flat = text.replace(/\s*\n\s*/g, " ⏎ ");
   const cut = flat.length > max ? `${flat.slice(0, Math.max(1, max - 1))}…` : flat;
   return JSON.stringify(cut).replace(/\\"/g, '"');
@@ -160,7 +160,7 @@ export function jsonDefaultExpanded(depth: number, value: unknown): boolean {
 }
 
 /** Strings longer than this show their head and a "Show all" (a 2 MiB agent reply must not freeze the view). */
-export const JSON_STRING_CLIP = 2_000;
+const JSON_STRING_CLIP = 2_000;
 
 /** A long string's head for display, and whether it was cut. */
 export function clipString(text: string, max = JSON_STRING_CLIP): { text: string; clipped: boolean } {

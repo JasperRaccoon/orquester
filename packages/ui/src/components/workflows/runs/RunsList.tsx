@@ -36,7 +36,7 @@ import { Glide } from "../../ui/glide";
 import { SkeletonRows } from "../../ui/skeleton";
 import { FOCUS_RING, startedByText, StatusGlyph, type RunsVariant } from "./shared";
 
-export interface RunsListProps {
+interface RunsListProps {
   runs: readonly WorkflowRunSummary[];
   selectedRunId: string | null;
   onSelect: (runId: string) => void;

@@ -33,7 +33,7 @@ import { SkeletonRows } from "../../ui/skeleton";
 import { blockGlyph } from "../AddBlockMenu";
 import { FOCUS_RING, StatusGlyph, type RunsVariant } from "./shared";
 
-export interface RunTimelineProps {
+interface RunTimelineProps {
   /** The run as the store holds it (`useWorkflowRun`): its frozen definition and live blocks. */
   entry: WorkflowRunEntry;
   now: number;

@@ -791,7 +791,7 @@ export const RUN_STATUS_FILTERS: readonly { id: RunStatusFilter; label: string }
   { id: "skipped", label: "Skipped" }
 ];
 
-export function runMatchesFilter(run: Pick<WorkflowRunSummary, "status">, filter: RunStatusFilter): boolean {
+function runMatchesFilter(run: Pick<WorkflowRunSummary, "status">, filter: RunStatusFilter): boolean {
   switch (filter) {
     case "all":
       return true;

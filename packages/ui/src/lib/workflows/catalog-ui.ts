@@ -67,7 +67,7 @@ const ACCENT: Record<WorkflowNodeType, BlockAccent> = {
   note: "note"
 };
 
-export function blockAccent(type: WorkflowNodeType): BlockAccent {
+function blockAccent(type: WorkflowNodeType): BlockAccent {
   return ACCENT[type] ?? "flow";
 }
 

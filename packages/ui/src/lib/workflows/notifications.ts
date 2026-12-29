@@ -123,7 +123,7 @@ export interface WorkflowAttentionEntry {
 }
 
 /** An Attention Center entry for a failed run (never a test run, never a sub-workflow's), or `null`. */
-export function attentionEntryFor(run: WorkflowRunSummary, context: NoticeContext): WorkflowAttentionEntry | null {
+function attentionEntryFor(run: WorkflowRunSummary, context: NoticeContext): WorkflowAttentionEntry | null {
   if (context.viewing || run.parentRunId || run.test) return null;
   if (runOutcomeKind(run.status) !== "failure" || !context.prefs.onFailure) return null;
   const entry: WorkflowAttentionEntry = {
