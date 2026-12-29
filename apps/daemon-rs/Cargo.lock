@@ -3455,6 +3455,7 @@ dependencies = [
  "orq-devices-3",
  "orq-devices-hosts-1",
  "orq-devices-hosts-2",
+ "orq-root-1",
  "rt",
  "serde",
  "serde_json",
