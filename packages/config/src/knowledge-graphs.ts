@@ -13,6 +13,8 @@
 
 import { z } from "zod";
 
+import { firstProblem } from "./records.ts";
+
 /** `kg_` + 10 lowercase characters (minted as base32, read as any lowercase alphanumeric). Also the graph's directory name. */
 export const KNOWLEDGE_GRAPH_ID_PATTERN = /^kg_[a-z0-9]{10}$/;
 
@@ -85,7 +87,5 @@ export type KnowledgeGraphRecordConfig = z.infer<typeof knowledgeGraphRecordSche
 export function parseKnowledgeGraphRecord(raw: unknown): KnowledgeGraphRecordConfig {
   const parsed = knowledgeGraphRecordSchema.safeParse(raw);
   if (parsed.success) return parsed.data;
-  const issue = parsed.error.issues[0];
-  const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-  throw new Error(`Not a version-1 knowledge graph record (${where}: ${issue?.message ?? "invalid"})`);
+  throw new Error(`Not a version-1 knowledge graph record (${firstProblem(parsed.error)})`);
 }

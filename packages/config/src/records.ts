@@ -42,12 +42,16 @@ export function readRecordStore<T>(
 ): { records: T[]; rejected: unknown[]; extra: Record<string, unknown> } {
   const outer = z.object({ version: z.literal(1).default(1), [key]: z.array(z.unknown()).default([]) }).safeParse(raw);
   if (!outer.success) {
-    const issue = outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-1 ${what} file (${where}: ${issue?.message ?? "invalid"})`);
+    throw new Error(`Not a version-1 ${what} file (${firstProblem(outer.error)})`);
   }
   const { good: records, bad: rejected } = readRecords(outer.data[key], schema, ...keysOf);
   // `fromEntries`, not assignment: a key such as `__proto__` stays an own key.
   const extra = Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter(([name]) => name !== "version" && name !== key));
   return { records, rejected, extra };
+}
+
+/** `<where>: <message>` of the first issue; an issue with no path is about "the file". */
+export function firstProblem(error: z.ZodError): string {
+  const issue = error.issues[0];
+  return `${issue?.path.join(".") || "the file"}: ${issue?.message ?? "invalid"}`;
 }

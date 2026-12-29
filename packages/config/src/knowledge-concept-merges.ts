@@ -18,7 +18,7 @@
 // **Any change to an existing field's TYPE or MEANING must bump the file `version`.**
 
 import { z } from "zod";
-import { readRecords } from "./records.ts";
+import { firstProblem, readRecords } from "./records.ts";
 
 export const KNOWLEDGE_CONCEPT_MERGES_VERSION = 1;
 
@@ -108,19 +108,18 @@ export function parseKnowledgeConceptMergesFile(raw: unknown): KnowledgeConceptM
       checks: z.array(z.unknown()).catch([]).default([])
     })
     .safeParse(raw);
-  if (!outer.success || raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    const issue = outer.success ? undefined : outer.error.issues[0];
-    const where = issue && issue.path.length > 0 ? issue.path.join(".") : "the file";
-    throw new Error(`Not a version-${KNOWLEDGE_CONCEPT_MERGES_VERSION} knowledge concept merges file (${where}: ${issue?.message ?? "invalid"})`);
+  if (!outer.success) {
+    throw new Error(`Not a version-${KNOWLEDGE_CONCEPT_MERGES_VERSION} knowledge concept merges file (${firstProblem(outer.error)})`);
   }
   const merges = readRecords(outer.data.merges, knowledgeConceptMergeRecordSchema, ({ id }) => id);
   const rejected = readRecords(outer.data.rejected, knowledgeConceptMergeRejectionSchema);
   const checks = readRecords(outer.data.checks, knowledgeConceptMergeCheckSchema);
   // `fromEntries`, not assignment: a key such as `__proto__` stays an own key. A `checks` that is
   // not a list is kept as it was (an unknown key's value).
-  const checksIsList = Array.isArray((raw as Record<string, unknown>).checks);
+  const record = raw as Record<string, unknown>;
+  const checksIsList = Array.isArray(record.checks);
   const extra = Object.fromEntries(
-    Object.entries(raw).filter(([key]) => key !== "version" && key !== "merges" && key !== "rejected" && !(key === "checks" && checksIsList))
+    Object.entries(record).filter(([key]) => key !== "version" && key !== "merges" && key !== "rejected" && !(key === "checks" && checksIsList))
   );
   return {
     version: 1,

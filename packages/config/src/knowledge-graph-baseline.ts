@@ -3,13 +3,15 @@
 // import, or the last update). One file in the copy's own
 // directory (`knowledgeGraphBaselinePath`), never exported.
 //
-// This module imports only zod (`@orquester/config` does not depend on `@orquester/api`).
+// This module imports only zod and `records.ts` (`@orquester/config` does not depend on `@orquester/api`).
 //
 // Tolerance (AGENTS.md): unknown keys pass through. A file this build cannot read THROWS: the copy
 // is then treated as one without a baseline (its next update is the inexact kind), never rewritten
 // from a guess.
 
 import { z } from "zod";
+
+import { firstProblem } from "./records.ts";
 
 export const KNOWLEDGE_GRAPH_BASELINE_VERSION = 1;
 
@@ -37,8 +39,7 @@ export type KnowledgeGraphBaselineRecord = z.infer<typeof knowledgeGraphBaseline
 export function parseKnowledgeGraphBaseline(raw: unknown): KnowledgeGraphBaselineRecord {
   const parsed = knowledgeGraphBaselineSchema.safeParse(raw);
   if (parsed.success) return parsed.data;
-  const issue = parsed.error.issues[0];
-  throw new Error(`Not a version-${KNOWLEDGE_GRAPH_BASELINE_VERSION} graph baseline (${issue?.path.join(".") || "the file"}: ${issue?.message ?? "invalid"})`);
+  throw new Error(`Not a version-${KNOWLEDGE_GRAPH_BASELINE_VERSION} graph baseline (${firstProblem(parsed.error)})`);
 }
 
 export function serializeKnowledgeGraphBaseline(record: KnowledgeGraphBaselineRecord): string {
