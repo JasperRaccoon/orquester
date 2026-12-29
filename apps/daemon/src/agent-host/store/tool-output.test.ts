@@ -82,7 +82,7 @@ test("a lone high surrogate at the join's end reads as U+FFFD, and becomes the 4
   assert.equal(join.window({}).text, "a😀b���c");
 });
 
-test("toolOutputWindow windows a whole join: the default and widest sizes, the end, and the flags", () => {
+test("toolOutputWindow windows a whole join: the default size, the end, and the flags", () => {
   const joined = { toolUseId: "bgshell:task-1", output: "one\n  two\n", complete: false, truncated: true };
   assert.deepEqual(toolOutputWindow(joined, { offset: 0, maxBytes: 4 }), { toolUseId: "bgshell:task-1", offset: 0, text: "one\n", totalBytes: 10, nextOffset: 4, complete: false, truncated: true });
   assert.deepEqual(toolOutputWindow(joined, { offset: 4, maxBytes: 4 }), { toolUseId: "bgshell:task-1", offset: 4, text: "  tw", totalBytes: 10, nextOffset: 8, complete: false, truncated: true });
@@ -90,15 +90,10 @@ test("toolOutputWindow windows a whole join: the default and widest sizes, the e
   assert.deepEqual(toolOutputWindow(joined, {}), { toolUseId: "bgshell:task-1", offset: 0, text: "one\n  two\n", totalBytes: 10, complete: false, truncated: true });
   // Past the end: at the end, empty, no nextOffset.
   assert.deepEqual(toolOutputWindow(joined, { offset: 99 }), { toolUseId: "bgshell:task-1", offset: 10, text: "", totalBytes: 10, complete: false, truncated: true });
-  // maxBytes below 1 is one character; above the widest window it is the widest window.
+  // maxBytes below 1 is one character.
   assert.equal(toolOutputWindow(joined, { maxBytes: 0 }).text, "o");
   const wide = { ...joined, output: "x".repeat(1_048_576 + 10) };
-  assert.equal(toolOutputWindow(wide, { maxBytes: 10 * 1_048_576 }).nextOffset, 1_048_576);
   assert.equal(toolOutputWindow(wide, {}).nextOffset, 65_536);
-  // Numbers no query string carries: an unbounded size is the widest, NaN the default, and any offset reads as bytes.
-  assert.equal(toolOutputWindow(wide, { maxBytes: Number.POSITIVE_INFINITY }).nextOffset, 1_048_576);
-  assert.equal(toolOutputWindow(wide, { maxBytes: Number.NaN }).nextOffset, 65_536);
-  assert.deepEqual([toolOutputWindow(joined, { offset: Number.NaN, maxBytes: 3 }).offset, toolOutputWindow(joined, { offset: -5, maxBytes: 3 }).offset, toolOutputWindow(joined, { offset: 1e21 }).offset, toolOutputWindow(joined, { offset: 2.7, maxBytes: 1 }).text], [0, 0, 10, "e"]);
 });
 
 // --- the real pipeline -------------------------------------------------------------------------------------------

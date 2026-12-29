@@ -115,7 +115,7 @@ fn cap_cuts_on_a_character_boundary() {
     assert!(join_tool_output(&events, "done") == Some(joined("call-1", &prefix, true, true)));
 }
 
-/// toolOutputWindow windows a whole join: the default and widest sizes, the end, and the flags
+/// toolOutputWindow windows a whole join: the default size, the end, and the flags
 #[test]
 fn window_of_a_whole_join() {
     const TASK: &str = "bgshell:task-1";
@@ -135,15 +135,10 @@ fn window_of_a_whole_join() {
     assert_eq!(tool_output_window(&whole, query(None, None)), window(0, "one\n  two\n", None));
     // Past the end: at the end, empty, no nextOffset.
     assert_eq!(tool_output_window(&whole, query(99, None)), window(10, "", None));
-    // maxBytes below 1 is one character; above the widest window it is the widest window.
+    // maxBytes below 1 is one character.
     assert_eq!(tool_output_window(&whole, query(None, 0)).text, "o");
     let wide = joined(TASK, &"x".repeat(MIB + 10), false, true);
-    assert_eq!(tool_output_window(&wide, query(None, 10 * MIB as i64)).next_offset, Some(MIB as i64));
     assert_eq!(tool_output_window(&wide, query(None, None)).next_offset, Some(65_536));
-    // Numbers no query string carries: an unbounded size is the widest, and any offset reads as bytes.
-    assert_eq!(tool_output_window(&wide, query(None, i64::MAX)).next_offset, Some(MIB as i64));
-    assert_eq!(tool_output_window(&whole, query(-5, 3)).offset, 0);
-    assert_eq!(tool_output_window(&whole, query(i64::MAX, None)).offset, 10);
 }
 
 /// `ToolOutputJoin` answers the same windows from the events themselves, as they arrive: what is left of "a lone high surrogate at the

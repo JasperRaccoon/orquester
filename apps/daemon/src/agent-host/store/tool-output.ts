@@ -34,7 +34,6 @@
 import {
   THREAD_ITEM_OUTPUT_MAX_BYTES,
   THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES,
-  THREAD_ITEM_OUTPUT_WINDOW_MAX_BYTES,
   utf8SequenceLength,
   type DomainEvent,
   type ThreadItemOutputResponse,
@@ -141,16 +140,12 @@ interface JoinCounters {
 
 /**
  * One event's part in the join of `toolUseId`: the text it appends — cut on a
- * character boundary when it crosses `maxBytes` — or undefined. A completion
- * sets `complete`; nothing is appended once the join is `truncated`, but the
- * scan goes on so a completion after the cut is still reported.
+ * character boundary when it crosses `THREAD_ITEM_OUTPUT_MAX_BYTES` — or
+ * undefined. A completion sets `complete`; nothing is appended once the join is
+ * `truncated`, but the scan goes on so a completion after the cut is still
+ * reported.
  */
-function joinStep(
-  counters: JoinCounters,
-  event: DomainEvent,
-  toolUseId: string,
-  maxBytes: number
-): string | undefined {
+function joinStep(counters: JoinCounters, event: DomainEvent, toolUseId: string): string | undefined {
   if (event.type !== "thread.activity-appended") return undefined;
   const { activity } = event.payload;
   const payload = asRecord(activity.payload);
@@ -164,12 +159,12 @@ function joinStep(
     return undefined;
   }
   const size = Buffer.byteLength(delta, "utf8");
-  if (counters.bytes + size <= maxBytes) {
+  if (counters.bytes + size <= THREAD_ITEM_OUTPUT_MAX_BYTES) {
     counters.bytes += size;
     return delta;
   }
   counters.truncated = true;
-  return utf8Head(delta, maxBytes - counters.bytes);
+  return utf8Head(delta, THREAD_ITEM_OUTPUT_MAX_BYTES - counters.bytes);
 }
 
 /**
@@ -177,9 +172,9 @@ function joinStep(
  * every `tool.output` row with that `toolUseId`, joined verbatim in log order
  * (never trimmed — a command's output is its whitespace, and the GUI's join
  * keeps it too), and `complete` once a `tool.completed` row of the call exists.
- * Past `maxBytes` of UTF-8 the join stops on a character boundary and says
- * `truncated`; the scan still runs to the end for the completion. Null when the
- * item names no call ({@link callOf}).
+ * Past `THREAD_ITEM_OUTPUT_MAX_BYTES` of UTF-8 the join stops on a character
+ * boundary and says `truncated`; the scan still runs to the end for the
+ * completion. Null when the item names no call ({@link callOf}).
  */
 export function joinToolOutput(
   events: readonly DomainEvent[],
@@ -192,7 +187,7 @@ export function joinToolOutput(
   const counters: JoinCounters = { bytes: 0, complete: false, truncated: false };
   const chunks: string[] = [];
   for (const event of events) {
-    const piece = joinStep(counters, event, toolUseId, THREAD_ITEM_OUTPUT_MAX_BYTES);
+    const piece = joinStep(counters, event, toolUseId);
     if (piece !== undefined) chunks.push(piece);
   }
   return { toolUseId, output: chunks.join(""), complete: counters.complete, truncated: counters.truncated };
@@ -222,30 +217,13 @@ function utf8Window(bytes: Uint8Array, offset: number, maxBytes: number): { star
   return { start, end };
 }
 
-/**
- * A window query as {@link utf8Window} takes it: `offset` a whole number of
- * bytes from 0 (the start when absent), `maxBytes` clamped to
- * `[1, THREAD_ITEM_OUTPUT_WINDOW_MAX_BYTES]` (the default when absent).
- */
-function windowBounds(query: ThreadItemOutputWindowQuery): { offset: number; maxBytes: number } {
-  const offset =
-    query.offset === undefined || Number.isNaN(query.offset) || query.offset < 0
-      ? 0
-      : Math.floor(Math.min(query.offset, Number.MAX_SAFE_INTEGER));
-  const maxBytes =
-    query.maxBytes === undefined || Number.isNaN(query.maxBytes)
-      ? THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES
-      : Math.min(THREAD_ITEM_OUTPUT_WINDOW_MAX_BYTES, Math.max(1, Math.floor(query.maxBytes)));
-  return { offset, maxBytes };
-}
-
-/** The window of a join's `bytes` a query asks for. */
+/** The window of a join's `bytes` a query asks for: from the start and of the default size when absent. The route clamps both. */
 function windowOf(
   bytes: Buffer,
   query: ThreadItemOutputWindowQuery,
   join: { toolUseId: string; complete: boolean; truncated: boolean }
 ): ThreadItemOutputWindowResponse {
-  const { offset, maxBytes } = windowBounds(query);
+  const { offset = 0, maxBytes = THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES } = query;
   const { start, end } = utf8Window(bytes, offset, maxBytes);
   return {
     toolUseId: join.toolUseId,
@@ -294,7 +272,7 @@ export class ToolOutputJoin {
   constructor(readonly toolUseId: string) {}
 
   push(event: DomainEvent): void {
-    const piece = joinStep(this.counters, event, this.toolUseId, THREAD_ITEM_OUTPUT_MAX_BYTES);
+    const piece = joinStep(this.counters, event, this.toolUseId);
     if (piece !== undefined) this.append(piece);
   }
 
@@ -346,7 +324,7 @@ export class ToolOutputJoin {
   /**
    * Room for `needed` bytes, doubling. The join's real size never passes the
    * cap it is counted against (a split pair only makes it smaller), so this
-   * stops growing within a few bytes of `maxBytes`.
+   * stops growing within a few bytes of it.
    */
   private reserve(needed: number): void {
     if (needed <= this.buffer.length) return;
