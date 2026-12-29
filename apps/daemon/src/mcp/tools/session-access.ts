@@ -4,11 +4,12 @@
 // below every family that uses it (`sessions.ts`, `output.ts`, `requests.ts`, `search.ts`,
 // `messages.ts`, `lineage.ts`, `watch.ts`), so none of them imports another for these.
 import type { ApprovalPreviewSection, SessionSummary } from "@orquester/api";
-import { RUNTIME_MODES, threadToolReference, UNTRUSTED_NOTICE, type RuntimeMode, type ThreadToolReference, type ThreadToolRelation } from "@orquester/api/agent-chat";
+import { agentAdapterLabel, threadToolReference, UNTRUSTED_NOTICE, type ThreadToolReference, type ThreadToolRelation } from "@orquester/api/agent-chat";
 import { canonicalProject, resolveProject, type CanonicalProject } from "../addressing.ts";
 import type { ApprovalPreview, ScopeClaim, ScopeContext, ThreadCaller, ToolCaller } from "../catalog/contract.ts";
 import type { DaemonApi } from "../daemon-api.ts";
 import { ToolError } from "../errors.ts";
+import { breadth } from "../gate/turn-policy.ts";
 import { findSession, listSessions } from "../reads.ts";
 import { clipText, MAX_ECHO_CHARS, resultBytes } from "../result.ts";
 
@@ -19,17 +20,12 @@ import { clipText, MAX_ECHO_CHARS, resultBytes } from "../result.ts";
 /** The calling chat, or null for an external caller. */
 export const threadCaller = (caller: ToolCaller): ThreadCaller | null => (caller.kind === "thread" ? caller : null);
 
-const AGENT_LABELS: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", grok: "Grok", opencode: "OpenCode" };
-
 /** The caller as a card's title names it ("An agent" for an external caller). */
-export const agentLabel = (caller: ToolCaller): string => (caller.kind === "thread" ? (AGENT_LABELS[caller.agentId] ?? caller.agentId) : "An agent");
+export const agentLabel = (caller: ToolCaller): string => (caller.kind === "thread" ? agentAdapterLabel(caller.agentId) : "An agent");
 
 // ---------------------------------------------------------------------------
 // Content rights and the scope claim
 // ---------------------------------------------------------------------------
-
-/** A permission mode's breadth; an unknown one is the narrowest (fail closed). */
-const breadth = (mode: RuntimeMode): number => RUNTIME_MODES.indexOf(mode);
 
 /**
  * Whether a chat caller may read the CONTENT of a target project without a card: its own project
