@@ -8,9 +8,14 @@ use rt::console::silent;
 use rt::stream::Duplex;
 use serde_json::json;
 
-/// The mini PC's link: the probe answers `probe`; the device root is empty.
+/// The mini PC's link: the probe answers `probe`; the device root holds at most a state file.
 struct MiniPcLink {
     probe: String,
+    /// The state file's text.
+    state_file: RefCell<Option<String>>,
+    /// The machine's processes (`WIN_PROCESSES_SCRIPT` rows).
+    processes: RefCell<Vec<Value>>,
+    leases: RefCell<Vec<StoredDeviceLease>>,
     scripts: RefCell<Vec<String>>,
 }
 #[async_trait(?Send)]
@@ -37,11 +42,14 @@ impl BoxConnection for MiniPcLink {
         Ok(Value::Null)
     }
     fn exec(&self, options: BoxExecOptions) -> rt::Result<Rc<dyn BoxProcess>> {
+        if options.args.iter().any(|arg| arg == "emu") {
+            self.processes.borrow_mut().clear();
+        }
         let script = match options.args.last() {
             Some(encoded) if options.command == "powershell.exe" => rt::buffer::to_utf16le(&rt::base64::decode(encoded)),
             _ => options.command,
         };
-        let stdout = if script.contains("Win32_OptionalFeature") { self.probe.clone() } else { "{}".to_owned() };
+        let stdout = if script.contains("Win32_OptionalFeature") { self.probe.clone() } else { json::stringify(&json!({ "processes": *self.processes.borrow() })) };
         self.scripts.borrow_mut().push(script);
         let process = FakeProcess::new(1, None, None);
         process.finish(0, stdout, "");
@@ -59,7 +67,10 @@ impl BoxConnection for MiniPcLink {
     async fn open_channel(&self, _: BoxChannelSpec) -> rt::Result<Duplex> {
         unreachable!()
     }
-    async fn read_file(&self, _: &str, _: BoxReadFileOptions) -> rt::Result<Readable> {
+    async fn read_file(&self, path: &str, _: BoxReadFileOptions) -> rt::Result<Readable> {
+        if let Some(text) = self.state_file.borrow().clone().filter(|_| path.ends_with("/android-host.json")) {
+            return Ok(Readable::from_chunks([text]));
+        }
         Err(Error::new("ENOENT"))
     }
     async fn write_file(&self, _: &str, _: BoxFileData, _: BoxWriteFileOptions) -> rt::Result<()> {
@@ -85,7 +96,7 @@ fn mini_pc(overrides: Value) -> (Rc<BoxWindowsAndroidHost>, Rc<MiniPcLink>) {
     for (key, value) in overrides.as_object().unwrap() {
         probe[key] = value.clone();
     }
-    let link = Rc::new(MiniPcLink { probe: json::stringify(&probe), scripts: RefCell::default() });
+    let link = Rc::new(MiniPcLink { probe: json::stringify(&probe), scripts: RefCell::default(), state_file: RefCell::default(), processes: RefCell::default(), leases: RefCell::default() });
     let record: StoredBox = json::from_value(json!({
         "id": "minipc",
         "provider": "byo",
@@ -100,7 +111,7 @@ fn mini_pc(overrides: Value) -> (Rc<BoxWindowsAndroidHost>, Rc<MiniPcLink>) {
         "name": ""
     }))
     .unwrap();
-    let (record, connected) = (Rc::new(record), link.clone());
+    let (record, connected, leasing) = (Rc::new(record), link.clone(), link.clone());
     let host = BoxWindowsAndroidHost::new(BoxWindowsAndroidHostDeps {
         box_id: "minipc".to_owned(),
         label: "minipc (your Windows machine)".to_owned(),
@@ -113,7 +124,7 @@ fn mini_pc(overrides: Value) -> (Rc<BoxWindowsAndroidHost>, Rc<MiniPcLink>) {
             settings.android.enabled = true;
             settings
         }),
-        active_leases: Rc::new(Vec::new),
+        active_leases: Rc::new(move || leasing.leases.borrow().clone()),
         logger: silent(),
     });
     (host, link)
@@ -152,5 +163,43 @@ async fn asks_for_disk_room_first() {
     assert_eq!(capacity.total, 0);
     let basis = capacity.basis.unwrap();
     assert_eq!((basis.cpus, basis.accel, basis.free_disk_bytes), (16, Some(DeviceHostAccel::Whpx), Some(disk)));
+    host.dispose().await.unwrap();
+}
+
+/// an emulator stopped on reattach because no lease holds it is no longer listed and frees its slot
+#[rt::test]
+async fn an_emulator_stopped_on_reattach_frees_its_slot() {
+    // Too little disk: each prepare reattaches, then stops before it downloads anything.
+    let (host, link) = mini_pc(json!({ "diskFreeBytes": 3 * 1024 * 1024 * 1024_i64 }));
+    let signal = AbortController::new().signal();
+    let record = EmulatorRecord {
+        serial: "emulator-5554".into(),
+        pid: 5001,
+        pgid: None,
+        start_ticks: None,
+        console_port: 5554,
+        grpc_port: 8554,
+        profile: "pixel-9".into(),
+        avd: "orq-pixel-9".into(),
+        lease_id: Some("ended".into()),
+        golden: false,
+        started_at: String::new(),
+        log_path: String::new(),
+    };
+    *link.state_file.borrow_mut() = Some(serialize_host_state(&HostStateFile { emulators: vec![record], ..empty_host_state() }));
+    let exe = r"C:\Users\user\.orquester\devices\android-sdk\emulator\qemu.exe";
+    link.processes.borrow_mut().push(json!([5001, 5000, "qemu-system-x86_64-headless.exe", 1_795_329_177_591_i64, 0, exe, ""]));
+    let lease = json!({
+        "id": "ended", "threadId": "t", "hostId": "box:minipc", "deviceId": null, "platform": "android", "profile": "pixel-9", "name": "Pixel 9",
+        "osVersion": "Android 15", "state": "ready", "controller": "agent", "openedBy": "agent", "createdAt": "a", "lastUsedAt": "b"
+    });
+    link.leases.borrow_mut().push(json::from_value(lease).unwrap());
+    assert!(host.prepare(link.clone(), &signal, None).await.unwrap_err().message().contains("GB free"));
+    assert_eq!(host.capacity().used, 1);
+    link.leases.borrow_mut().clear();
+    assert!(host.prepare(link.clone(), &signal, None).await.unwrap_err().message().contains("GB free"));
+    assert!(link.processes.borrow().is_empty());
+    assert_eq!(host.capacity().used, 0);
+    assert!(!host.list_devices(None).await.unwrap().iter().any(|device| device.booted));
     host.dispose().await.unwrap();
 }

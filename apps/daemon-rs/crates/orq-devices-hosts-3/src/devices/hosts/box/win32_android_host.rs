@@ -5,15 +5,15 @@
 //!
 //! Preparing ([`BoxWindowsAndroidHost::prepare`]; idempotent, reuses what runs):
 //! 1. the PowerShell probe: the device root in the signed-in user's profile, WHPX (the feature on and the hypervisor running, else the
-//!    host needs the owner, with the exact fix), memory, CPUs, disk, GPUs, desktop sessions; reattach to what `android-host.json`
+//!    host needs the owner, with the exact fix), memory, CPUs, disk, GPUs; reattach to what `android-host.json`
 //!    records;
 //! 2. the pinned archives (Node, the Temurin JRE, platform-tools, the emulator with its `package.xml`, cmdline-tools, the x86_64
 //!    `google_apis` image), each checked by SHA-256 there; then `emulator -accel-check` must report WHPX usable;
 //! 3. the pinned npm tools (the shipped lockfile, `npm ci --ignore-scripts` with the pinned Node), the scrcpy-server jar;
 //! 4. the profiles' AVDs (1536 MB guest RAM) and the first profile's golden snapshot `orq-golden`, trying `-gpu host` in the desktop
 //!    session (only with orq-agent's desktop-session helper), `-gpu angle_indirect` from the service session, then
-//!    `swiftshader_indirect`; a hardware mode that fails or renders in software is remembered in `android-host.json`
-//!    (`windowsGpuFailed`) for that GPU, driver and emulator;
+//!    `swiftshader_indirect`; a hardware mode that fails while a later one works is remembered in
+//!    `android-host.json` (`windowsGpuFailed`) for that GPU, driver and emulator;
 //! 5. adb's server, the hub (`hub-launcher.mjs` uploaded, `--require-token`, its token read from its state file there) and the
 //!    agent-device daemon, both forwarded here; agent-device on this machine.
 //!
@@ -28,12 +28,13 @@ use super::android_host::{
 };
 use super::win32_executor::{PowerShellOptions, WindowsExecutorOptions, run_power_shell, windows_box_executor};
 use super::win32_remote::{
-    WIN_INSTALL_ARCHIVE_SCRIPT, WIN_PROBE_SCRIPT, WINDOWS_ANDROID_ARTIFACTS, WINDOWS_EMULATOR_BYTES, WINDOWS_EMULATOR_PACKAGE_XML, WINDOWS_HOST_GPU_MODE,
-    WINDOWS_SOFTWARE_GPU_MODE, WINDOWS_TOOLCHAIN_DISK_BYTES, WindowsAndroidCapacityInput, WindowsAndroidEnvOptions, WindowsAndroidProbe, WindowsArtifact,
-    WindowsArtifactId, WindowsGpuAdapter, WindowsGpuAttempt, WindowsGpuMode, WindowsGpuPlanInput, WindowsLeaseLaunch, WindowsProblemsInput,
-    build_windows_android_env, has_windows_avd_ram, parse_windows_probe, patch_windows_avd_config, read_gpu_failures, try_gpu_modes, whpx_problem,
-    whpx_ready, windows_android_capacity, windows_artifact_zip, windows_capacity_basis, windows_gpu_plan, windows_gpu_signature, windows_host_gpu,
-    windows_lease_launch, windows_node_path, windows_npm_cli, windows_probe_problems, windows_renders_in_software,
+    WINDOWS_ANDROID_ARTIFACTS, WINDOWS_EMULATOR_BYTES, WINDOWS_EMULATOR_PACKAGE_XML, WINDOWS_HOST_GPU_MODE, WINDOWS_SOFTWARE_GPU_MODE,
+    WINDOWS_TOOLCHAIN_DISK_BYTES, WIN_INSTALL_ARCHIVE_SCRIPT, WIN_PROBE_SCRIPT, NoDesktopSessionError, WindowsAndroidCapacityInput,
+    WindowsAndroidEnvOptions, WindowsAndroidProbe, WindowsArtifact, WindowsArtifactId, WindowsGpuAdapter, WindowsGpuAttempt, WindowsGpuMode,
+    WindowsGpuPlanInput, WindowsLeaseLaunch, WindowsProblemsInput, build_windows_android_env, has_windows_avd_ram, parse_windows_probe,
+    patch_windows_avd_config, read_gpu_failures, try_gpu_modes, whpx_problem, whpx_ready, windows_android_capacity, windows_artifact_zip,
+    windows_capacity_basis, windows_gpu_plan, windows_gpu_signature, windows_host_gpu, windows_lease_launch, windows_node_path, windows_npm_cli,
+    windows_probe_problems, windows_renders_in_software,
 };
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
@@ -165,7 +166,7 @@ pub struct BoxWindowsAndroidHost {
     installed: RefCell<IndexMap<WindowsArtifactId, bool>>,
     /// The GPU mode the first profile's golden snapshot was made with; `None`: none yet.
     golden_gpu: RefCell<Option<String>>,
-    /// By serial. TS shares one record object: whoever changes a record changes it here, and "still this record" compares the pid (`stop_record`).
+    /// By serial. Whoever changes a record changes it here: what callers hold are copies.
     emulators: RefCell<IndexMap<String, EmulatorRecord>>,
     /// Open proxied streams per device.
     viewers: RefCell<IndexMap<String, i64>>,
@@ -346,7 +347,7 @@ impl BoxWindowsAndroidHost {
         if let Some(layout) = layout.filter(|_| self.connected() && self.env.borrow().is_some()) {
             let records: Vec<EmulatorRecord> = self.emulators.borrow().values().cloned().collect();
             for record in &records {
-                if let Err(error) = self.stop_record(record, true).await {
+                if let Err(error) = self.stop_record(record).await {
                     self.warn(format!("stopping {} on {} failed {}", record.serial, self.id, error.message()));
                 }
             }
@@ -528,7 +529,7 @@ impl DeviceHost for BoxWindowsAndroidHost {
     async fn shutdown(&self, device_id: &str, _signal: Option<&AbortSignal>) -> rt::Result<()> {
         let record = self.emulators.borrow().get(device_id).cloned();
         match record {
-            Some(record) => self.stop_record(&record, true).await,
+            Some(record) => self.stop_record(&record).await,
             None => Ok(()),
         }
     }
@@ -537,7 +538,7 @@ impl DeviceHost for BoxWindowsAndroidHost {
         // Only the emulator booted for THIS lease: a lost lease's serial may name a golden boot now.
         let record = self.emulators.borrow().get(device_id).cloned();
         match record.filter(|record| !record.golden && record.lease_id.as_ref() == Some(&lease.id)) {
-            Some(record) => self.stop_record(&record, true).await,
+            Some(record) => self.stop_record(&record).await,
             None => Ok(()),
         }
     }
@@ -1127,7 +1128,7 @@ impl BoxWindowsAndroidHost {
         let launcher = posix::join(&[&layout.devices, HUB_LAUNCHER_FILE]);
         let text = rt::fs::sync::read_file_to_string(&HUB_LAUNCHER)?;
         if self.x.read_text(&launcher).await?.as_ref() != Some(&text) {
-            self.x.write_text(&launcher, &text, None).await?;
+            self.x.write_text(&launcher, &text, Some(0o600)).await?;
         }
         let known = self.hub();
         let hub = known.unwrap_or_else(|| {
@@ -1259,7 +1260,7 @@ impl BoxWindowsAndroidHost {
         self.persist_state().await;
         for emulator in &plan.reap {
             self.deps.logger.info(&format!("[devices] {}: stopping {} ({}): no lease holds it", self.id, emulator.serial, emulator.profile));
-            let _ = self.stop_record(emulator, false).await;
+            let _ = self.stop_record(emulator).await;
         }
         Ok(())
     }
@@ -1294,17 +1295,23 @@ impl BoxWindowsAndroidHost {
         };
         signal.throw_if_aborted()?;
         progress("start-device", format!("Starting {}", profile.label));
-        let how = windows_lease_launch(golden.as_ref().map(Into::into), &self.gpu_plan().await?, self.desktop_session());
+        let plan = self.gpu_plan().await?;
+        let how = windows_lease_launch(golden.as_ref().map(Into::into), &plan, self.desktop_session());
         let mut started = self.launch(profile, &request.lease_id, how.clone(), &signal, &progress).await;
         if let Err(error) = &started
             && !signal.aborted()
             && let Some(snapshot) = how.snapshot
             && !is_device_error(error)
         {
-            // The snapshot did not load (another emulator build, a broken restore): boot it cold.
+            // The snapshot did not load (another emulator build, a broken restore): boot it cold. Nobody signed in at the desktop: in
+            // a mode that does without it.
             self.warn(format!("{} on {} did not boot from {snapshot} ({}); booting it cold", profile.id, self.id, error.message()));
             progress("start-device", format!("Starting {} (cold boot)", profile.label));
-            let cold = WindowsLeaseLaunch { gpu: how.gpu, snapshot: None, cold_boot: true };
+            let cold = if error.is::<NoDesktopSessionError>() {
+                windows_lease_launch(golden.as_ref().map(Into::into), &plan, false)
+            } else {
+                WindowsLeaseLaunch { gpu: how.gpu, snapshot: None, cold_boot: true }
+            };
             started = self.launch(profile, &request.lease_id, cold, &signal, &progress).await;
         }
         let record = match started {
@@ -1403,7 +1410,7 @@ impl BoxWindowsAndroidHost {
         if started.is_err() {
             reserved.release();
             if let Some(record) = recorded.take() {
-                let _ = self.stop_record(&record, true).await;
+                let _ = self.stop_record(&record).await;
             } else if let Some(pgid) = launched.get() {
                 let _ = signal_launcher(&*self.x, pgid, &marker, SIGKILL).await;
             }
@@ -1423,9 +1430,8 @@ impl BoxWindowsAndroidHost {
         Ok(booted)
     }
 
-    /// `held`: `record` is one of `emulators`. A record read from the state file is another object in TS, so one
-    /// held under its serial stays until the next prepare finds its process gone.
-    async fn stop_record(&self, record: &EmulatorRecord, held: bool) -> rt::Result<()> {
+    /// `record` may be the state file's copy of the one in `emulators`.
+    async fn stop_record(&self, record: &EmulatorRecord) -> rt::Result<()> {
         let layout = self.layout()?;
         let serial = &record.serial;
         let how = stop_emulator(StopEmulatorDeps {
@@ -1444,7 +1450,7 @@ impl BoxWindowsAndroidHost {
         if how == EmulatorStop::Sigkill {
             self.warn(format!("{serial} on {} needed a forced stop", self.id));
         }
-        if held && self.emulators.borrow().get(serial).is_some_and(|current| current.pid == record.pid) {
+        if self.emulators.borrow().get(serial).is_some_and(|current| current.pid == record.pid) {
             self.emulators.borrow_mut().shift_remove(serial);
         }
         let watched = self.viewers.borrow_mut().shift_remove(serial);
@@ -1581,7 +1587,7 @@ impl BoxWindowsAndroidHost {
                 extra: host.state_extra.borrow().clone(),
                 ..empty_host_state()
             });
-            if let Err(error) = host.x.write_text(&layout.state_file, &text, None).await {
+            if let Err(error) = host.x.write_text(&layout.state_file, &text, Some(0o600)).await {
                 host.warn(format!("writing {}'s state file failed {}", host.id, error.message()));
             }
         });
@@ -1624,7 +1630,10 @@ impl BoxWindowsAndroidHost {
         let name = gpu.as_ref().map_or("The GPU", |gpu| &gpu.name);
         let golden = self.golden_gpu.borrow().clone().filter(|mode| !mode.is_empty());
         match (golden.as_deref().map(WindowsGpuMode::from_name), &gpu) {
-            (Some(Some(WINDOWS_HOST_GPU_MODE)), _) => format!("{name} through the desktop session (-gpu host)"),
+            (Some(Some(WINDOWS_HOST_GPU_MODE)), _) => {
+                let without = if self.desktop_session() { "" } else { "; it is not available now, so devices start cold without it" };
+                format!("{name} through the desktop session (-gpu host){without}")
+            }
             (Some(Some(WindowsGpuMode::AngleIndirect)), _) => format!("{name} through Direct3D (ANGLE)"),
             (Some(_), _) => "Software rendering (SwiftShader)".to_owned(),
             (None, Some(gpu)) => {

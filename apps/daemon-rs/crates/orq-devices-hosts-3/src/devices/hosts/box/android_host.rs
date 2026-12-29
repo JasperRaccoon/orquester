@@ -12,8 +12,8 @@
 //! 4. the SDK, system image and the profiles' AVDs (skipped when the cache restored them);
 //! 5. the first profile's golden snapshot `orq-golden` (the cache's, or made here: cold boot, settle, guest settings, dp cutout, named
 //!    save; GPU modes tried in order, the working one recorded. An own machine with a usable GPU and an X display it can open tries
-//!    `-gpu host` first (launched with that `DISPLAY`), and a `host` boot that fails, renders in software or draws a blank screen is
-//!    remembered in `android-host.json` for that GPU and emulator, so later goldens go straight to the software modes);
+//!    `-gpu host` first (launched with that `DISPLAY`), and a `host` boot that fails, renders in software or draws a blank screen while a
+//!    software mode works is remembered in `android-host.json` for that GPU and emulator, so later goldens go straight to those);
 //! 6. the hub (detached through `hub-launcher.mjs`, uploaded; `--require-token`, the token read from its 0600 state file in the box,
 //!    never argv or logs) and the agent-device daemon, both forwarded to this machine; the local 0600 `--config`; agent-device on this
 //!    machine.
@@ -1249,13 +1249,18 @@ impl BoxAndroidHost {
         let device_density = read_avd_marker(&layout.avd, &profile.id, Some(&*self.x)).await.and_then(|marker| marker.device_density);
         let modes = self.gpu_modes(revision.as_deref());
         let host_gpu = self.usable_gpu();
-        let mut failures = Vec::new();
+        let (mut failures, mut host_failed) = (Vec::new(), None);
         for gpu in modes {
             clear_golden(&layout.avd, &profile.id, Some(&*self.x)).await?;
             let gpu_env = host_gpu.as_ref().filter(|_| gpu == HOST_GPU_MODE);
             let made = self.make_golden(profile, gpu, gpu_env, device_density, revision.as_deref(), signal, on_progress.clone());
             let error = match made.await {
                 Ok(()) => {
+                    // `host` failed where a software mode works: later goldens skip it on this GPU and emulator. When no mode works, the
+                    // machine has another problem (a full disk, a lost link).
+                    if let Some(host_gpu) = host_failed {
+                        self.remember_host_gpu(Some(gpu_signature(host_gpu, revision.as_deref()))).await;
+                    }
                     self.deps.logger.info(&format!("[devices] golden {} on {}: made with -gpu {gpu}", profile.id, self.id));
                     return Ok(Some(BoxGolden { snapshot: BOX_GOLDEN_SNAPSHOT.to_owned(), gpu: gpu.to_owned(), source: BoxGoldenSource::Built }));
                 }
@@ -1264,10 +1269,7 @@ impl BoxAndroidHost {
             if signal.aborted() {
                 return Err(error);
             }
-            // `host` failed on this GPU and emulator: later goldens go straight to the software modes.
-            if let Some(host_gpu) = gpu_env {
-                self.remember_host_gpu(Some(gpu_signature(host_gpu, revision.as_deref()))).await;
-            }
+            host_failed = host_failed.or(gpu_env);
             failures.push(format!("{gpu}: {}", error.message()));
             self.warn(format!("golden {} on {} with -gpu {gpu} failed: {}", profile.id, self.id, error.message()));
         }
@@ -1731,7 +1733,7 @@ impl BoxAndroidHost {
         })
         .await?;
         if how == EmulatorStop::Sigkill {
-            self.warn(format!("{serial} on {} needed SIGKILL to stop", self.id));
+            self.warn(format!("{serial} on {} needed a forced stop", self.id));
         }
         if self.emulators.borrow().get(serial).is_some_and(|current| current.pid == record.pid) {
             self.emulators.borrow_mut().shift_remove(serial);
@@ -2071,7 +2073,8 @@ impl BoxAndroidHost {
     }
 }
 
-// What this host and the Windows one (`win32_android_host.rs`) do alike; TS writes it out in both.
+// What this host and the Windows one (`win32_android_host.rs`) do alike (part of `BoxAndroidHostBase` in android-host-base.ts, whose
+// other members and `BoxAndroidHostBaseDeps` each host here has itself, and whose `errorText` is `Error::message`).
 
 pub(super) type CheckRenderFn = Rc<dyn Fn(String, AbortSignal) -> LocalBoxFuture<'static, rt::Result<()>>>;
 
