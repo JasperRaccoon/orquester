@@ -1206,6 +1206,7 @@ impl AccountsService {
         let cloud = account.provider == StoredProviderId::BitbucketCloud;
         let base_url = if cloud { "https://api.bitbucket.org/2.0" } else { account.base_url.as_deref().unwrap_or("") };
         let user = if cloud { account.email.as_deref().unwrap_or("") } else { &account.login };
+        // Quoted, because a shell sources this file.
         let body = [
             ("PROVIDER", account.provider.as_str()),
             ("BASE_URL", base_url),

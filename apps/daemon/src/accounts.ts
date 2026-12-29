@@ -1349,6 +1349,7 @@ export class AccountsService {
 
     const cloud = account.provider === "bitbucket-cloud";
     const envPath = this.cliEnvPath(account);
+    // Quoted, because a shell sources this file.
     const body =
       `BITBUCKET_PROVIDER=${shQuote(account.provider)}\n` +
       `BITBUCKET_BASE_URL=${shQuote(cloud ? "https://api.bitbucket.org/2.0" : account.baseUrl ?? "")}\n` +

@@ -297,7 +297,8 @@ fn plan_action(input: &DeviceActionInput, ctx: &PlanContext<'_>) -> rt::Result<A
             args: strings([given(input.app.as_ref())]),
             options: CallOptions::timeout(OPEN_TIMEOUT_MS),
         })),
-        // agent-device's `close <app>` ends the whole session; stop just the app.
+        // agent-device's `close <app>` ends the whole session; stop just the app. Quoted, because `adb shell`
+        // joins its arguments into one command line for the device's `sh`.
         DeviceActionKind::CloseApp => {
             let app = given(input.app.as_ref());
             Ok(if ios {

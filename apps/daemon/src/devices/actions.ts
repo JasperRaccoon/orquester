@@ -229,7 +229,8 @@ function planAction(input: DeviceActionInput, ctx: PlanContext): ActionPlan {
     case "open_app":
       return { via: "agent-device", command: "open", args: [input.app!], timeoutMs: OPEN_TIMEOUT_MS };
     case "close_app":
-      // agent-device's `close <app>` ends the whole session; stop just the app.
+      // agent-device's `close <app>` ends the whole session; stop just the app. Quoted, because `adb shell`
+      // joins its arguments into one command line for the device's `sh`.
       return ctx.platform === "ios"
         ? { via: "host", tool: "simctl", calls: [["terminate", ctx.deviceId, input.app!]] }
         : { via: "host", tool: "adb", calls: [["-s", ctx.deviceId, "shell", `am force-stop ${shQuote(input.app!)}`]] };
