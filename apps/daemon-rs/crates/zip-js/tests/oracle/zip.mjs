@@ -1,9 +1,8 @@
-// TZ=America/New_York node tests/oracle/zip.mjs > tests/golden/zip.json   (Node 24; yauzl from apps/daemon)
+// node tests/oracle/zip.mjs > tests/golden/zip.json   (Node 24; yauzl from apps/daemon)
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { Readable } from "node:stream";
 import zlib from "node:zlib";
 const require = createRequire(new URL("../../../../../daemon/package.json", import.meta.url));
 const yauzl = require("yauzl");
@@ -25,7 +24,7 @@ function zip(entries, { comment = "", junk = "", tail = "", zip64 = false, disk 
     const stored = e.stored ?? (method === 8 ? zlib.deflateRawSync(data) : e.flags & 1 ? Buffer.concat([Buffer.alloc(12, 7), data]) : data);
     const crc = zlib.crc32(data);
     const c = e.csize ?? stored.length, u = e.usize ?? data.length, name = B(e.name), raw = B(e.extra), localExtra = B(e.localExtra), offset = e.offset ?? at;
-    const head = [u16(e.version ?? 20), u16(e.flags ?? 0), u16(method), u16(e.time ?? 0x6c32), u16(e.date ?? 0x5a21), u32(crc), u32(c), u32(u), u16(name.length)];
+    const head = [u16(e.version ?? 20), u16(e.flags ?? 0), u16(method), u16(0x6c32), u16(0x5a21), u32(crc), u32(c), u32(u), u16(name.length)];
     push(Buffer.concat([u32(e.localSignature ?? 0x04034b50), ...head, u16(localExtra.length), name, localExtra, stored]));
     const note = B(e.comment);
     directory.push(Buffer.concat([u32(e.signature ?? 0x02014b50), u16(e.madeBy ?? 0x031e), ...head, u16(raw.length), u16(note.length), u16(0), u16(e.internal ?? 0), u32(e.mode ?? 0o100644 << 16), u32(offset), name, raw, note]));
@@ -49,7 +48,6 @@ const name = B("caf\x82.txt", "latin1");
 const latin = Buffer.from([0x63, 0x61, 0x66, 0x82, 0x2e, 0x74, 0x78, 0x74]);
 const infozip = (old, now, version = 1) => extra(0x7075, Buffer.concat([Buffer.from([version]), u32(zlib.crc32(old)), B(now)]));
 const ut = (seconds, flags = 1) => { const b = Buffer.alloc(5); b[0] = flags; b.writeInt32LE(seconds, 1); return extra(0x5455, b); };
-const ntfs = (ms) => { const t = BigInt(ms + 11644473600000) * 10000n + 1234n; return extra(0x000a, Buffer.concat([u32(0), u16(1), u16(24), u64(BigInt.asUintN(64, t)), u64(0), u64(0)])); };
 const every = Buffer.from(Array.from({ length: 256 }, (_, i) => i).filter((c) => c !== 0x5c && c !== 0x2f));
 const mixed = [{ name: "dir/", mode: (0o40755 << 16) >>> 0 }, { name: "dir/a.txt", data: text, method: 8, comment: "a note" }, { name: "b.bin", data: Buffer.from([1, 2, 3, 0]) }, { name: "empty", data: "" }, { name: "empty8", data: "", method: 8 }];
 const zips = {
@@ -58,7 +56,6 @@ const zips = {
   prefixed: zip(mixed, { prefix: "#!/bin/sh\nexit\n", junk: "between" }),
   unicode: zip([{ name: "añ☃😀/ß.txt", flags: 0x800, data: "x", comment: "☃" }, { name: Buffer.from([0x61, 0xff, 0xc3, 0x62]), flags: 0x800, data: "x" }, { name: latin, data: "y", comment: latin }, { name: every, data: "all" }]),
   infozip: zip([{ name: latin, extra: infozip(latin, "café.txt"), data: "1" }, { name: latin, extra: infozip(B("other"), "stale.txt"), data: "2" }, { name: latin, extra: infozip(latin, "v2.txt", 2), data: "3" }, { name: latin, extra: extra(0x7075, Buffer.from([1, 2, 3])), data: "4" }, { name: latin, extra: Buffer.concat([infozip(B("other"), "no"), infozip(latin, "back\\slash")]), data: "5" }]),
-  dates: zip([{ name: "ut", extra: ut(1700000000) }, { name: "utneg", extra: ut(-5) }, { name: "utnoflag", extra: ut(5, 2) }, { name: "utshort", extra: extra(0x5455, Buffer.from([1, 2])) }, { name: "ntfs", extra: ntfs(1600000000123) }, { name: "ntfsold", extra: ntfs(-11644473600000 + 5) }, { name: "ntfslen", extra: extra(0x000a, Buffer.alloc(31)) }, { name: "ntfstag", extra: extra(0x000a, Buffer.alloc(32)) }, { name: "zero", date: 0, time: 0 }, { name: "max", date: 0xffff, time: 0xffff }, { name: "gap", date: (46 << 9) | (3 << 5) | 8, time: (2 << 11) | (30 << 5) }, { name: "overlap", date: (46 << 9) | (11 << 5) | 1, time: (1 << 11) | (30 << 5) }, { name: "summer", date: (45 << 9) | (7 << 5) | 31, time: (23 << 11) | (59 << 5) | 29 }]),
   backslash: zip([{ name: "a\\b.txt", data: "x" }]),
   absolute: zip([{ name: "ok", data: "x" }, { name: "/etc/passwd", data: "x" }]),
   drive: zip([{ name: "C:evil", data: "x" }]),
@@ -119,13 +116,6 @@ process.on("uncaughtException", (e) => uncaught?.(e));
 // yauzl throws some errors inside its own callbacks: whoever waits then gets them from here.
 // Some corruption makes it wait for ever: `HANG`, where the port has to answer something.
 const guard = (promise) => { let timer; return new Promise((resolve, reject) => { uncaught = reject; timer = setTimeout(() => reject(new Error("HANG")), 400); promise.then(resolve, reject); }).finally(() => { uncaught = null; clearTimeout(timer); }); };
-class Reader extends yauzl.RandomAccessReader {
-  constructor(buffer) { super(); this.buffer = buffer; }
-  _readStreamForRange(start, end) {
-    const chunks = []; for (let at = start; at < Math.min(end, this.buffer.length); at += 1000) chunks.push(this.buffer.subarray(at, Math.min(at + 1000, end)));
-    return Readable.from(chunks);
-  }
-}
 async function read(stream) {
   return guard(new Promise((resolve, reject) => {
     const chunks = [];
@@ -139,8 +129,7 @@ async function run(buffer, mode, options = {}, streams = [{}]) {
   const o = { ...options, lazyEntries: true };
   try {
     if (mode === "buffer") zip = await guard(yauzl.fromBufferPromise(buffer, o));
-    else if (mode === "file") { const path = `${dir}/${file++}`; writeFileSync(path, buffer); zip = await guard(yauzl.openPromise(path, { ...o, autoClose: false })); rmSync(path); }
-    else zip = await guard(yauzl.fromRandomAccessReaderPromise(new Reader(buffer), buffer.length, { ...o, autoClose: false }));
+    else { const path = `${dir}/${file++}`; writeFileSync(path, buffer); zip = await guard(yauzl.openPromise(path, { ...o, autoClose: false })); rmSync(path); }
   } catch (e) { return { openError: fail(e) }; }
   const str = (x) => (Buffer.isBuffer(x) ? null : x);
   Object.assign(out, { entryCount: zip.entryCount, comment: str(zip.comment), fileSize: zip.fileSize });
@@ -149,19 +138,16 @@ async function run(buffer, mode, options = {}, streams = [{}]) {
     for (;;) {
       const { value: e, done } = await guard(it.next());
       if (done) break;
-      const r = { fields: [e.versionMadeBy, e.versionNeededToExtract, e.generalPurposeBitFlag, e.compressionMethod, e.lastModFileTime, e.lastModFileDate, e.crc32, e.fileNameLength, e.extraFieldLength, e.fileCommentLength, e.internalFileAttributes, e.externalFileAttributes], sizes: [e.compressedSize, e.uncompressedSize, e.relativeOffsetOfLocalHeader], name: str(e.fileName), comment: str(e.comment), raw: [e.fileNameRaw, e.extraFieldRaw, e.fileCommentRaw].map((b) => b.toString("hex")), extra: e.extraFields.map((f) => [f.id, f.data.toString("hex")]), flags: [e.isEncrypted(), e.isCompressed(), e.canDecodeFileData()], date: e.getLastModDate().getTime(), dos: e.getLastModDate({ forceDosFormat: true }).getTime(), utc: e.getLastModDate({ forceDosFormat: true, timezone: "UTC" }).getTime(), streams: [] };
+      const r = { fields: [e.versionMadeBy, e.versionNeededToExtract, e.generalPurposeBitFlag, e.compressionMethod, e.lastModFileTime, e.lastModFileDate, e.crc32, e.fileNameLength, e.extraFieldLength, e.fileCommentLength, e.internalFileAttributes, e.externalFileAttributes], sizes: [e.compressedSize, e.uncompressedSize, e.relativeOffsetOfLocalHeader], name: str(e.fileName), comment: str(e.comment), raw: [e.fileNameRaw, e.extraFieldRaw, e.fileCommentRaw].map((b) => b.toString("hex")), extra: e.extraFields.map((f) => [f.id, f.data.toString("hex")]), flags: [e.isEncrypted(), e.isCompressed()], streams: [] };
       for (const s of streams) {
         try { r.streams.push(digest(await read(await guard(zip.openReadStreamPromise(e, { ...s }))))); } catch (x) { r.streams.push({ error: fail(x) }); }
       }
-      try { const h = await guard(zip.readLocalFileHeaderPromise(e)); r.local = [h.fileDataStart, h.versionNeededToExtract, h.generalPurposeBitFlag, h.compressionMethod, h.lastModFileTime, h.lastModFileDate, h.crc32, h.compressedSize, h.uncompressedSize, h.fileNameLength, h.extraFieldLength, h.fileName.toString("hex"), h.extraField.toString("hex")]; } catch (x) { r.local = { error: fail(x) }; }
       out.entries.push(r);
     }
   } catch (e) { out.error = fail(e); }
   out.entriesRead = zip.entriesRead;
-  if (options.closeCheck !== false) {
-    zip.close(); zip.close();
-    out.isOpen = zip.isOpen;
-  }
+  zip.close(); zip.close();
+  out.isOpen = zip.isOpen;
   return out;
 }
 
@@ -170,9 +156,7 @@ for (const decodeFileData of [undefined, false, true]) for (const decrypt of [un
 const results = [], index = new Map(), cases = [];
 const add = (c, r) => { const k = JSON.stringify(r); if (!index.has(k)) { index.set(k, results.length); results.push(r); } cases.push({ ...c, result: index.get(k) }); };
 for (const [zipName, buffer] of Object.entries(zips))
-  for (const mode of ["buffer", "file", "reader"]) {
-    // Past 2^53 `position + length === position`: yauzl parses uninitialised memory there.
-    if (mode === "reader" && (zipName.startsWith("cut") || zipName.endsWith("53"))) continue;
+  for (const mode of ["buffer", "file"]) {
     for (const options of zipName === "big" || zipName.startsWith("cut") || zipName === "longcomment" ? [{}] : [{}, { decodeStrings: false }, { validateEntrySizes: false }, { strictFileNames: true }]) add({ zip: zipName, mode, options }, await run(buffer, mode, options));
   }
 for (const zipName of ["mixed", "encrypted", "method"]) for (const [i, s] of every_stream.entries()) add({ zip: zipName, mode: "buffer", options: {}, stream: i }, await run(zips[zipName], "buffer", {}, [s]));

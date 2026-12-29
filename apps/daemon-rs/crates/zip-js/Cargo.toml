@@ -6,7 +6,6 @@ edition.workspace = true
 [dependencies]
 rt-core.workspace = true
 rt-zlib.workspace = true
-node-tz.workspace = true
 bytes.workspace = true
 futures.workspace = true
 async-trait.workspace = true

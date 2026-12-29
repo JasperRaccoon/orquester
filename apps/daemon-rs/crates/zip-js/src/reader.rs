@@ -1,4 +1,4 @@
-//! Where a zip's bytes come from (`fd-slicer.js`, `RandomAccessReader`).
+//! Where a zip's bytes come from (`fd-slicer.js`).
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::stream::{LocalBoxStream, StreamExt};
@@ -6,7 +6,6 @@ use rt_core::error::system_error;
 use rt_core::{Error, Result};
 use std::cell::Cell;
 use std::os::unix::fs::FileExt;
-use std::rc::Rc;
 use std::sync::Arc;
 
 /// A readable of the zip library: chunks, then the end or one error.
@@ -15,44 +14,13 @@ pub type ReadStream = LocalBoxStream<'static, Result<Bytes>>;
 /// The size of one read (the stream's high water mark).
 const CHUNK: u64 = 64 * 1024;
 
-/// A zip somewhere else (a box, a URL): only ranged reads are needed.
+/// What an open zip is read through. A stream owns its data source: it outlives the reader.
 #[async_trait(?Send)]
-pub trait RandomAccessReader {
-    /// `_readStreamForRange(start, end)`: bytes `start..end`.
-    fn read_stream_for_range(&self, start: u64, end: u64) -> ReadStream;
+pub(crate) trait RandomAccessReader {
     /// `length` bytes at `position`; fewer means the end of the data.
-    async fn read(&self, position: u64, length: usize) -> Result<Bytes> {
-        let mut stream = counted(self.read_stream_for_range(position, position + length as u64), length as u64);
-        let mut out = Vec::with_capacity(length);
-        while let Some(chunk) = stream.next().await {
-            out.extend_from_slice(&chunk?);
-        }
-        Ok(out.into())
-    }
-    /// The stream entry data is read through; the default checks its length.
-    fn create_read_stream(&self, start: u64, end: u64) -> ReadStream {
-        if start == end { futures::stream::empty().boxed_local() } else { counted(self.read_stream_for_range(start, end), end - start) }
-    }
-    /// Called once: the zip file and every stream of it are done with the reader.
-    fn close(&self) {}
-}
-
-/// The reader, closed when the zip file and its streams have all let go of it.
-pub(crate) struct Shared(pub Box<dyn RandomAccessReader>);
-impl Drop for Shared {
-    fn drop(&mut self) {
-        self.0.close();
-    }
-}
-
-/// Keeps `reader` open for as long as `stream` lives.
-pub(crate) fn holding(reader: Rc<Shared>, stream: ReadStream) -> ReadStream {
-    stream
-        .map(move |chunk| {
-            let _held = &reader;
-            chunk
-        })
-        .boxed_local()
+    async fn read(&self, position: u64, length: usize) -> Result<Bytes>;
+    /// Bytes `start..end`; short data is the end of the stream, not an error.
+    fn create_read_stream(&self, start: u64, end: u64) -> ReadStream;
 }
 
 /// `AssertByteCountStream`: exactly `expected` bytes, or an error.
@@ -142,7 +110,7 @@ fn separated(n: u64) -> String {
 }
 #[async_trait(?Send)]
 impl RandomAccessReader for FileReader {
-    fn read_stream_for_range(&self, start: u64, end: u64) -> ReadStream {
+    fn create_read_stream(&self, start: u64, end: u64) -> ReadStream {
         futures::stream::unfold(Some((self.0.clone(), start)), move |state| async move {
             let (file, at) = state?;
             let length = end.saturating_sub(at).min(CHUNK);
@@ -163,10 +131,6 @@ impl RandomAccessReader for FileReader {
     async fn read(&self, position: u64, length: usize) -> Result<Bytes> {
         Self::read_at(self.0.clone(), position, length).await
     }
-    // A short file is the end of the stream, not an error.
-    fn create_read_stream(&self, start: u64, end: u64) -> ReadStream {
-        self.read_stream_for_range(start, end)
-    }
 }
 
 /// A zip in memory (`BufferSlicer`).
@@ -180,7 +144,7 @@ impl BufferReader {
 }
 #[async_trait(?Send)]
 impl RandomAccessReader for BufferReader {
-    fn read_stream_for_range(&self, start: u64, end: u64) -> ReadStream {
+    fn create_read_stream(&self, start: u64, end: u64) -> ReadStream {
         let mut rest = self.range(start, end);
         futures::stream::poll_fn(move |_| {
             let chunk = rest.split_to(rest.len().min(CHUNK as usize));
@@ -195,8 +159,5 @@ impl RandomAccessReader for BufferReader {
             rt_core::promise::tick().await;
         }
         Ok(self.range(position, position.saturating_add(length as u64)))
-    }
-    fn create_read_stream(&self, start: u64, end: u64) -> ReadStream {
-        self.read_stream_for_range(start, end)
     }
 }
