@@ -54,7 +54,7 @@ use orq_root_3::broadcaster::EventPublisher;
 use rt::abort::{AbortController, AbortSignal};
 use rt::console::{Logger, console};
 use rt::events::{Emitter, Subscription};
-use rt::promise::Deferred;
+use rt::promise::enqueue_on;
 use rt::time::{Timer, set_interval};
 use rt::{Env, Error, LocalBoxFuture, Promise, Result, fs, json, path};
 use serde_json::{Map, Value};
@@ -197,23 +197,6 @@ pub struct PluginsService {
     inflight: RefCell<IndexMap<u64, Promise<()>>>,
     next_inflight: Cell<u64>,
     stopped: Cell<bool>,
-}
-
-/// Runs `task` after everything queued, whether that failed or not. The queue moves on once whoever waits for `task` has been told.
-fn enqueue_on<T: Clone + 'static>(queue: &RefCell<Promise<()>>, task: impl Future<Output = T> + 'static) -> Promise<T> {
-    let settled = Deferred::new();
-    let previous = queue.replace(settled.promise());
-    let run = rt::spawn(async move {
-        previous.await;
-        task.await
-    });
-    let ran = run.clone();
-    rt::spawn(async move {
-        ran.await;
-        settled.resolve(());
-    })
-    .detach();
-    run
 }
 
 impl PluginsService {
@@ -1113,4 +1096,4 @@ fn installed_info(version: PluginInstalledVersion) -> PluginInstalledVersionInfo
 
 #[cfg(test)]
 #[path = "plugins_service_test.rs"]
-mod plugins_service_test;
+pub(crate) mod plugins_service_test;

@@ -64,6 +64,7 @@ use orq_config_3::config_pkg::{
     parse_agent_receipts_file, parse_agent_thread_head,
 };
 use rt::fs::{self, MkdirOptions, RmOptions};
+use rt::promise::enqueue_on;
 use rt::time::Timer;
 use rt::{Deferred, Error, LocalBoxFuture, Promise, Result, buffer, json, path, str16, time};
 use serde::Serialize;
@@ -511,23 +512,6 @@ struct Files {
     tool_output_cache: Rc<ToolOutputCache>,
     sweep_timer: RefCell<Option<Timer>>,
     replay_cursor_timer: RefCell<Option<Timer>>,
-}
-
-/// Runs `task` after everything queued, whether that failed or not. The queue moves on once whoever waits for `task` has been told.
-fn enqueue_on<T: Clone + 'static>(queue: &RefCell<Promise<()>>, task: impl Future<Output = Result<T>> + 'static) -> Promise<Result<T>> {
-    let settled = Deferred::new();
-    let previous = queue.replace(settled.promise());
-    let next = rt::spawn(async move {
-        previous.await;
-        task.await
-    });
-    let ran = next.clone();
-    rt::spawn(async move {
-        let _ = ran.await;
-        settled.resolve(());
-    })
-    .detach();
-    next
 }
 
 /// The store over `options.root_dir`. Reads and creates nothing yet, and starts the two background sweeps: call it on the event loop, and

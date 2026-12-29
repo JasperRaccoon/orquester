@@ -8,6 +8,7 @@ use orq_agent_host_checkpoints_1::plugins::ts_rust::installer::TS_CHECKER_ENGINE
 use orq_api_5::api_pkg::PluginBoxToolingState;
 use orq_config_3::config_pkg::{ts_rust_plugin_dir, tsrs_engine_dir};
 use rt::fs::{MkdirOptions, RmOptions, WriteFileOptions};
+use rt::promise::Deferred;
 use rt::testing::{TempDir, temp_dir};
 use serde_json::json;
 use std::time::Duration;
@@ -257,10 +258,10 @@ impl Harness {
     }
 }
 
-fn version(installed: &Option<PluginInstalledVersionInfo>) -> Option<&str> {
+pub(crate) fn version(installed: &Option<PluginInstalledVersionInfo>) -> Option<&str> {
     installed.as_ref().map(|installed| installed.version.as_str())
 }
-async fn rm(path: &str) {
+pub(crate) async fn rm(path: &str) {
     fs::rm(path, RmOptions { recursive: true, ..Default::default() }).await.unwrap();
 }
 #[track_caller]

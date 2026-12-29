@@ -123,6 +123,23 @@ pub fn spawn<T: Clone + 'static>(fut: impl Future<Output = T> + 'static) -> Prom
     promise
 }
 
+/// Runs `task` after everything queued, whether that failed or not. The queue moves on once whoever waits for `task` has been told.
+pub fn enqueue_on<T: Clone + 'static>(queue: &RefCell<Promise<()>>, task: impl Future<Output = T> + 'static) -> Promise<T> {
+    let settled = Deferred::new();
+    let previous = queue.replace(settled.promise());
+    let run = spawn(async move {
+        previous.await;
+        task.await
+    });
+    let ran = run.clone();
+    spawn(async move {
+        ran.await;
+        settled.resolve(());
+    })
+    .detach();
+    run
+}
+
 /// `Promise.all`: every future runs at once; the first rejection is returned, the others keep running.
 pub async fn all<T: Clone + 'static>(futs: impl IntoIterator<Item = impl Future<Output = Result<T>> + 'static>) -> Result<Vec<T>> {
     let running: Vec<_> = futs.into_iter().map(spawn).collect();
