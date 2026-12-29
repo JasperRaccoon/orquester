@@ -97,7 +97,12 @@ impl CachedCatalog {
                     }
                 }
             }
-            let _read = me.in_flight.take();
+            if mine == me.generation.get() {
+                let _read = me.in_flight.take();
+            } else if me.stale() {
+                // `expire()` overtook this read: whoever waits on it gets the newer one.
+                me.refresh().await;
+            }
         });
         // A read that ended without waiting has already cleared `in_flight`.
         if !read.is_settled() {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { FakeChatHost } from "./testing/fake-chat-host.ts";
-import { FakeClock } from "./testing/fake-clock.ts";
+import { FakeClock, flushAsync } from "./testing/fake-clock.ts";
 import { createValidationCatalog } from "./validation-catalog.ts";
 
 test("nothing is known before the client is attached; ready() then reads the host's catalogue", async () => {
@@ -77,4 +77,27 @@ test("expire() reads again at once — even inside a failure's backoff — and k
   await catalog.ready();
   assert.ok(api.requests > failed);
   assert.deepEqual(catalog.current(), first);
+});
+
+test("ready() waits for the newer read when expire() overtakes the one it started, and only one read follows", async () => {
+  const host = new FakeChatHost({ clock: new FakeClock("2026-09-28T12:00:00.000Z") });
+  // Every read begins with the registry: each one is held there until the test answers it.
+  const held: (() => void)[] = [];
+  const api = countingApi(async (method, path) => {
+    if (path === "/api/registry") await new Promise<void>((resolve) => held.push(resolve));
+    return host.request(method as never, path);
+  });
+  const catalog = createValidationCatalog({ api: () => api as never });
+  let saved = false;
+  const save = catalog.ready().then(() => { saved = true; });
+  catalog.expire();
+  const newer = catalog.ready();
+  held[0]!();
+  await flushAsync();
+  assert.equal(saved, false, "the overtaken read's answer was dropped");
+  assert.equal(catalog.current(), undefined);
+  assert.equal(held.length, 2, "current() joins the newer read");
+  held[1]!();
+  await Promise.all([save, newer]);
+  assert.ok(catalog.current());
 });

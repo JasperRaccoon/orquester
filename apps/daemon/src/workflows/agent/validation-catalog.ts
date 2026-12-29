@@ -34,8 +34,6 @@ export function createValidationCatalog(opts: {
   api: () => DaemonApi | null;
   logger?: { debug(msg: string, meta?: Record<string, unknown>): void };
 }): ValidationCatalog {
-  const now = Date.now;
-  const ttl = VALIDATION_CATALOG_TTL_MS;
   let value: WorkflowAgentCatalog | undefined;
   let readAt = Number.NEGATIVE_INFINITY;
   /** After a failed read: no new read before this. */
@@ -52,21 +50,23 @@ export function createValidationCatalog(opts: {
       .then((agents) => {
         if (mine !== generation) return;
         value = toWorkflowAgentCatalog(agents);
-        readAt = now();
+        readAt = Date.now();
         retryAt = Number.NEGATIVE_INFINITY;
       })
       .catch((error: unknown) => {
-        if (mine === generation) retryAt = now() + ttl;
+        if (mine === generation) retryAt = Date.now() + VALIDATION_CATALOG_TTL_MS;
         opts.logger?.debug("workflow validation catalogue read failed", { error: error instanceof Error ? error.message : String(error) });
       })
-      .finally(() => {
-        inFlight = null;
+      .then(() => {
+        if (mine === generation) inFlight = null;
+        // `expire()` overtook this read: whoever waits on it gets the newer one.
+        else if (stale()) return refresh();
       });
     return inFlight;
   };
   const stale = (): boolean => {
-    const at = now();
-    return at - readAt >= ttl && at >= retryAt;
+    const at = Date.now();
+    return at - readAt >= VALIDATION_CATALOG_TTL_MS && at >= retryAt;
   };
 
   return {
