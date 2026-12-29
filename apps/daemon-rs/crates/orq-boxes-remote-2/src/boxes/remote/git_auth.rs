@@ -36,7 +36,7 @@ use rt::json::{Map, Value};
 use rt::stream::{Bytes, Duplex};
 use rt::{Error, LocalBoxFuture, Promise, Result, base64, buffer, str16};
 use serde_json::json;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::fmt;
 use std::rc::Rc;
@@ -214,16 +214,9 @@ pub struct BoxGitConfig {
     pub target: BoxGitSshTarget,
     /// In order, for `git config --global --add <key> <value>`: the `url.<ssh>.insteadOf <https>` rewrites.
     pub entries: Vec<BoxGitConfigEntry>,
-    /// The same entries as gitconfig text (a file for `[include] path = …`, or appended to `~/.gitconfig`).
-    pub gitconfig: String,
     /// known_hosts content for the box: the git host's keys from `known_hosts` (and Orquester's pins for github.com), nothing for any
     /// other host. Empty when the host knows none: the box then cannot verify the host, and the host-side agent refuses to bind to it.
     pub known_hosts: String,
-}
-
-/// A git config value or subsection name, quoted as git's config parser reads it.
-fn git_config_quote(value: &str) -> String {
-    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// What the box setup writes for a project box whose workspace has `account` (`known_hosts`: the host's known_hosts text for the
@@ -236,10 +229,8 @@ pub fn box_git_config(account: &BoxGitEndpoint, known_hosts: &str) -> Option<Box
         .iter()
         .map(|prefix| BoxGitConfigEntry { key: format!("url.{}.insteadOf", target.ssh_base), value: prefix.clone() })
         .collect();
-    let rewrites: String = target.https_prefixes.iter().map(|prefix| format!("\tinsteadOf = {}\n", git_config_quote(prefix))).collect();
-    let gitconfig = format!("[url {}]\n{rewrites}", git_config_quote(&target.ssh_base));
     let known_hosts = known_hosts_text(&target, known_hosts);
-    Some(BoxGitConfig { target, entries, gitconfig, known_hosts })
+    Some(BoxGitConfig { target, entries, known_hosts })
 }
 
 /// The SSH form of a clone URL of the account's host (`https://github.com/o/r.git` → `git@github.com:o/r.git`; any `user@` in the
@@ -535,15 +526,15 @@ pub fn parse_ssh_private_key(text: &str) -> Result<ParsedSshPrivateKey> {
 }
 
 /// The identity of an account: its public key (`public_key`, from the account record) and private key (the file `key_path`). `None`
-/// when the account has no usable key or the key file does not match the public key it advertises.
-pub async fn load_account_identity(public_key: &str, key_path: &str) -> Option<SshIdentity> {
-    let advertised = public_key_blob(public_key)?;
-    let type_ = SshKeyType::from_name(&advertised.type_)?;
-    let parsed = parse_ssh_private_key(&rt::fs::read_file_to_string(key_path).await.ok()?).ok()?;
+/// when the account advertises no usable key or the key file does not match it; an `Err` when the file cannot be read or parsed.
+pub async fn load_account_identity(public_key: &str, key_path: &str) -> Result<Option<SshIdentity>> {
+    let Some(advertised) = public_key_blob(public_key) else { return Ok(None) };
+    let Some(type_) = SshKeyType::from_name(&advertised.type_) else { return Ok(None) };
+    let parsed = parse_ssh_private_key(&rt::fs::read_file_to_string(key_path).await?)?;
     if parsed.type_ != type_ || parsed.public_blob.is_some_and(|blob| blob != advertised.blob) {
-        return None;
+        return Ok(None);
     }
-    Some(SshIdentity { type_, blob: advertised.blob, comment: advertised.comment, key: parsed.key })
+    Ok(Some(SshIdentity { type_, blob: advertised.blob, comment: advertised.comment, key: parsed.key }))
 }
 
 // Signatures by a host key (session-bind)
@@ -850,28 +841,23 @@ pub type ResolveSshAgentPolicy = Box<dyn FnOnce() -> LocalBoxFuture<'static, Res
 pub fn serve_ssh_agent(stream: impl Into<Duplex>, resolve_policy: ResolveSshAgentPolicy, on_error: Option<Rc<dyn Fn(&Error)>>) {
     let stream: Duplex = stream.into();
     let resolve_policy = Cell::new(Some(resolve_policy));
-    let session = move || -> Option<Promise<Rc<SshAgentSession>>> {
-        let policy = resolve_policy.take()?();
-        let on_error = on_error.clone();
-        Some(rt::spawn(async move {
-            let policy = policy.await.unwrap_or_else(|error| {
-                if let Some(on_error) = &on_error {
-                    on_error(&error);
-                }
-                None
-            });
-            Rc::new(SshAgentSession::new(policy))
-        }))
-    };
-    let session: Rc<dyn Fn() -> Promise<Rc<SshAgentSession>>> = {
-        let resolved: RefCell<Option<Promise<Rc<SshAgentSession>>>> = RefCell::new(None);
-        Rc::new(move || {
-            if let Some(started) = session() {
-                *resolved.borrow_mut() = Some(started);
-            }
-            resolved.borrow().clone().unwrap_or_else(|| Promise::resolved(Rc::new(SshAgentSession::new(None))))
-        })
-    };
+    let resolved: OnceCell<Promise<Rc<SshAgentSession>>> = OnceCell::new();
+    let session = Rc::new(move || {
+        let start = || {
+            let policy = resolve_policy.take().expect("the policy is resolved once")();
+            let on_error = on_error.clone();
+            rt::spawn(async move {
+                let policy = policy.await.unwrap_or_else(|error| {
+                    if let Some(on_error) = &on_error {
+                        on_error(&error);
+                    }
+                    None
+                });
+                Rc::new(SshAgentSession::new(policy))
+            })
+        };
+        resolved.get_or_init(start).clone()
+    });
     let pending: RefCell<Vec<u8>> = RefCell::default();
     let queue = RefCell::new(Promise::resolved(()));
     let weak = stream.downgrade();
@@ -913,7 +899,7 @@ pub fn serve_ssh_agent(stream: impl Into<Duplex>, resolve_policy: ResolveSshAgen
 pub async fn box_agent_policy(context: &BoxRequestContext, deps: &BoxGitAuthDeps) -> Result<Option<SshAgentPolicy>> {
     let Some(account) = account_for_box(context, &deps.workspace_account).await? else { return Ok(None) };
     let Some(target) = box_git_ssh_target(&account.endpoint()) else { return Ok(None) };
-    let Some(identity) = load_account_identity(&account.public_key, &account.key_path).await else { return Ok(None) };
+    let Some(identity) = load_account_identity(&account.public_key, &account.key_path).await? else { return Ok(None) };
     let known_hosts = (deps.known_hosts)(&target.host, target.port).await?;
     Ok(Some(SshAgentPolicy { identity, user: target.user, host_keys: trusted_host_keys(&target.host, target.port, &known_hosts) }))
 }
@@ -938,7 +924,7 @@ pub fn register_box_git_auth(hub: &dyn BoxHub, deps: BoxGitAuthDeps) {
                     if let Some(warn) = &logger {
                         let mut meta = Map::new();
                         meta.insert("boxId".into(), box_id.as_str().into());
-                        meta.insert("error".into(), error.name().into());
+                        meta.insert("error".into(), error.code().unwrap_or(error.name()).into());
                         warn("box ssh-agent key load failed", &meta);
                     }
                 })),

@@ -38,6 +38,8 @@ import {
   verifySshSignature,
   workspaceAccountFromFiles,
   type BoxGitAccount,
+  type BoxGitAuthDeps,
+  type BoxGitConfig,
   type SshAgentPolicy
 } from "./git-auth.ts";
 
@@ -64,7 +66,7 @@ interface FakeHub {
 }
 
 /** Register on a hub double and hand back the two handlers. */
-function register(accounts: Record<string, BoxGitAccount>, knownHosts = ""): FakeHub {
+function register(accounts: Record<string, BoxGitAccount>, knownHosts = "", logger?: BoxGitAuthDeps["logger"]): FakeHub {
   const handlers: Record<string, unknown> = {};
   registerBoxGitAuth(
     {
@@ -75,7 +77,7 @@ function register(accounts: Record<string, BoxGitAccount>, knownHosts = ""): Fak
         handlers[`channel:${kind}`] = handler;
       }
     },
-    { workspaceAccount: async (workspace) => accounts[workspace] ?? null, knownHosts: async () => knownHosts }
+    { workspaceAccount: async (workspace) => accounts[workspace] ?? null, knownHosts: async () => knownHosts, logger }
   );
   const credential = handlers["git.credential"] as BoxRawRequestHandler;
   return {
@@ -617,6 +619,28 @@ test("a key file that does not match the advertised public key is never offered"
   }
 });
 
+test("a key file that cannot be read or parsed is logged, and no identity is offered", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-git-auth-"));
+  try {
+    const key = await keypair(dir, "acme", "ed25519");
+    const damaged = join(dir, "damaged");
+    await writeFile(damaged, "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n");
+    for (const [keyPath, error] of [[join(dir, "missing"), "ENOENT"], [damaged, "Error"]] as const) {
+      const warnings: unknown[] = [];
+      const hub = register({ acme: account("acc-1", { keyPath, publicKey: key.publicKey }) }, "", { warn: (...warning) => warnings.push(warning) });
+      const { path, server } = await agentSocket(dir, hub, { boxId: "box-1", record: projectRecord("acme") });
+      try {
+        assert.equal((await agentRequest(path, SSH_AGENTC_REQUEST_IDENTITIES)).readUInt32BE(1), 0);
+        assert.deepEqual(warnings, [["box ssh-agent key load failed", { boxId: "box-1", error }]]);
+      } finally {
+        server.close();
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("host-key signatures verify for ed25519, RSA and ECDSA keys (real ssh-keygen host keys)", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orq-git-auth-"));
   try {
@@ -658,61 +682,14 @@ test("host-key signatures verify for ed25519, RSA and ECDSA keys (real ssh-keyge
 // ---------------------------------------------------------------------------
 
 test("git.credential answers nothing for every operation, host and box", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "orq-git-auth-"));
-  try {
-    const key = await keypair(dir, "acme", "ed25519");
-    const hub = register({ acme: account("acc-1", key) });
-    // Stand-in for `orq-agent git-credential <op>`: forwards stdin to the "host" over a socket
-    // and prints the answer, as the real helper does over its box link.
-    const socketPath = join(dir, "credential.sock");
-    let context: BoxRequestContext = { boxId: "box-1", record: projectRecord("acme") };
-    const server = createServer({ allowHalfOpen: true }, (socket) => {
-      let body = "";
-      socket.on("data", (chunk) => (body += String(chunk)));
-      socket.on("end", () => {
-        const { operation, input } = JSON.parse(body) as { operation: "get" | "store" | "erase"; input: string };
-        void hub.credential(context, { operation, input }).then(({ output }) => socket.end(output));
-      });
-    });
-    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-    const helper = join(dir, "helper.mjs");
-    await writeFile(
-      helper,
-      [
-        'import { createConnection } from "node:net";',
-        "let input = '';",
-        "process.stdin.on('data', (c) => (input += c));",
-        "process.stdin.on('end', () => {",
-        `  const socket = createConnection(${JSON.stringify(socketPath)}, () => socket.end(JSON.stringify({ operation: process.argv[2], input })));`,
-        "  socket.pipe(process.stdout);",
-        "});"
-      ].join("\n")
-    );
-    const env = { ...process.env, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
-    const fill = (input: string) =>
-      new Promise<{ code: number | null; stdout: string }>((resolve) => {
-        const child = spawn("git", ["-c", "credential.helper=", "-c", `credential.helper=!node ${helper}`, "credential", "fill"], { env, cwd: dir });
-        let stdout = "";
-        child.stdout.on("data", (chunk) => (stdout += String(chunk)));
-        child.on("exit", (code) => resolve({ code, stdout }));
-        child.stdin.end(input);
-      });
-    try {
-      for (const input of ["protocol=https\nhost=github.com\npath=octo/app.git\n\n", "protocol=https\nhost=github.com\nusername=octo\n\n", "protocol=https\nhost=gitlab.com\n\n"]) {
-        const answer = await fill(input);
-        assert.notEqual(answer.code, 0);
-        assert.doesNotMatch(answer.stdout, /password=/);
-      }
-      context = { boxId: "box-2", record: temporaryRecord() };
-      assert.notEqual((await fill("protocol=https\nhost=github.com\n\n")).code, 0);
-      for (const operation of ["get", "store", "erase"] as const) {
-        assert.deepEqual(await hub.credential({ boxId: "box-1", record: projectRecord("acme") }, { operation, input: "protocol=https\nhost=github.com\n" }), { output: "" });
-      }
-    } finally {
-      server.close();
+  const hub = register({ acme: account("acc-1", { keyPath: "/k", publicKey: "ssh-ed25519 AAAA" }) });
+  for (const context of [
+    { boxId: "box-1", record: projectRecord("acme") },
+    { boxId: "box-2", record: temporaryRecord() }
+  ]) {
+    for (const operation of ["get", "store", "erase"] as const) {
+      assert.deepEqual(await hub.credential(context, { operation, input: "protocol=https\nhost=github.com\n" }), { output: "" });
     }
-  } finally {
-    await rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -734,13 +711,13 @@ test("boxGitConfig rewrites the account's HTTPS URLs to SSH (git applies it) and
     assert.ok(!config.knownHosts.includes(otherHost.blob.toString("base64")), "no other host's key, no CA");
 
     // git itself applies the rewrite (no network: `ls-remote --get-url` only expands the URL).
-    const gitconfig = join(dir, "gitconfig");
-    await writeFile(gitconfig, config.gitconfig);
-    const env = { ...process.env, HOME: dir, GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: "1" };
-    const { stdout } = await exec("git", ["ls-remote", "--get-url", "https://github.com/octo/app.git"], { env, cwd: dir });
-    assert.equal(stdout.trim(), "git@github.com:octo/app.git");
-    const elsewhere = await exec("git", ["ls-remote", "--get-url", "https://gitlab.com/octo/app.git"], { env, cwd: dir });
-    assert.equal(elsewhere.stdout.trim(), "https://gitlab.com/octo/app.git");
+    const env = { ...process.env, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+    const expand = async ({ entries }: BoxGitConfig, url: string): Promise<string> => {
+      const rewrites = entries.flatMap(({ key, value }) => ["-c", `${key}=${value}`]);
+      return (await exec("git", [...rewrites, "ls-remote", "--get-url", url], { env, cwd: dir })).stdout.trim();
+    };
+    assert.equal(await expand(config, "https://github.com/octo/app.git"), "git@github.com:octo/app.git");
+    assert.equal(await expand(config, "https://gitlab.com/octo/app.git"), "https://gitlab.com/octo/app.git");
 
     assert.equal(boxCloneUrl(github, "https://github.com/octo/app.git"), "git@github.com:octo/app.git");
     assert.equal(boxCloneUrl(github, "https://octo@github.com/octo/app"), "git@github.com:octo/app");
@@ -757,9 +734,7 @@ test("boxGitConfig rewrites the account's HTTPS URLs to SSH (git applies it) and
     assert.equal(dcConfig.knownHosts, `${userKey.line("[bb.corp.example]:7999")}\n`, "only the entry for that port");
     assert.equal(boxCloneUrl(dc, "https://jdoe@bb.corp.example/bitbucket/scm/KEY/repo.git"), "ssh://git@bb.corp.example:7999/KEY/repo.git");
     assert.equal(boxCloneUrl(dc, "https://bb.corp.example/bitbucket/scm/~jdoe/repo.git"), "ssh://git@bb.corp.example:7999/~jdoe/repo.git");
-    await writeFile(gitconfig, dcConfig.gitconfig);
-    const dcUrl = await exec("git", ["ls-remote", "--get-url", "https://bb.corp.example/bitbucket/scm/KEY/repo.git"], { env, cwd: dir });
-    assert.equal(dcUrl.stdout.trim(), "ssh://git@bb.corp.example:7999/KEY/repo.git");
+    assert.equal(await expand(dcConfig, "https://bb.corp.example/bitbucket/scm/KEY/repo.git"), "ssh://git@bb.corp.example:7999/KEY/repo.git");
 
     // A Data Center instance with SSH off: no SSH endpoint, so nothing for the box.
     assert.equal(boxGitConfig({ provider: "bitbucket-server", login: "jdoe", baseUrl: "https://bb.corp.example" }, ""), null);

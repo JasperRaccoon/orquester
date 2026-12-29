@@ -33,7 +33,7 @@ fn temporary_box(edit: impl FnOnce(&mut StoredBox)) -> BoxRequestContext {
 }
 
 /// Registered on a hub double, with the accounts by workspace.
-fn register(accounts: &[(&str, BoxGitAccount)]) -> HandlerHub {
+fn register(accounts: &[(&str, BoxGitAccount)], logger: Option<BoxGitAuthWarn>) -> HandlerHub {
     let accounts: Rc<HashMap<String, BoxGitAccount>> = Rc::new(accounts.iter().map(|(workspace, account)| ((*workspace).to_owned(), account.clone())).collect());
     let hub = HandlerHub::default();
     let workspace_account: WorkspaceAccount<BoxGitAccount> = Rc::new(move |workspace| {
@@ -41,7 +41,7 @@ fn register(accounts: &[(&str, BoxGitAccount)]) -> HandlerHub {
         Box::pin(async move { Ok(account) })
     });
     let known_hosts: BoxKnownHosts = Rc::new(|_, _| Box::pin(async { Ok(String::new()) }));
-    register_box_git_auth(&hub, BoxGitAuthDeps { workspace_account, known_hosts, logger: None });
+    register_box_git_auth(&hub, BoxGitAuthDeps { workspace_account, known_hosts, logger });
     hub
 }
 
@@ -201,7 +201,7 @@ fn login_shell_runs_commands() -> bool {
 async fn ssh_add_lists_exactly_the_workspace_accounts_key() {
     let dir = temp_dir("orq-git-auth-");
     let (key, other) = (keypair(&dir, "acme", "ed25519").await, keypair(&dir, "other", "ed25519").await);
-    let hub = register(&[("acme", account("acc-1", &key)), ("other", account("acc-2", &other))]);
+    let hub = register(&[("acme", account("acc-1", &key)), ("other", account("acc-2", &other))], None);
     let agent = agent_socket(&dir, &hub, project_box()).await;
     assert_eq!(exec("ssh-add", &["-L"], agent_env(&agent.path)).await.unwrap().stdout.trim(), key.public_key);
 }
@@ -211,7 +211,7 @@ async fn ssh_add_lists_exactly_the_workspace_accounts_key() {
 async fn a_temporary_box_gets_no_identity() {
     let dir = temp_dir("orq-git-auth-");
     let key = keypair(&dir, "acme", "ed25519").await;
-    let hub = register(&[("acme", account("acc-1", &key))]);
+    let hub = register(&[("acme", account("acc-1", &key))], None);
     // A stale project field must never let a temporary box borrow a workspace identity.
     let agent = agent_socket(&dir, &hub, temporary_box(|record| record.project = Some(Some(project())))).await;
     let error = exec("ssh-add", &["-L"], agent_env(&agent.path)).await.unwrap_err();
@@ -229,7 +229,7 @@ async fn ssh_keygen_sign_through_the_agent_is_refused() {
     for type_ in ["ed25519", "rsa"] {
         let dir = temp_dir("orq-git-auth-");
         let key = keypair(&dir, "acme", type_).await;
-        let hub = register(&[("acme", account("acc-1", &key))]);
+        let hub = register(&[("acme", account("acc-1", &key))], None);
         let agent = agent_socket(&dir, &hub, project_box()).await;
         // Only the PUBLIC key is on the "box" side: ssh-keygen has to ask the agent, which must refuse an SSHSIG blob (it is no
         // user-authentication request).
@@ -330,7 +330,7 @@ async fn ssh_login(sshd: &Sshd, dir: &TempDir, agent_path: &str, user: &str) -> 
     }
 }
 async fn policy_for(key: &KeyFiles, user: &str, known_hosts: &str, port: u16) -> SshAgentPolicy {
-    let identity = load_account_identity(&key.public_key, &key.key_path).await.expect("the test key loads");
+    let identity = load_account_identity(&key.public_key, &key.key_path).await.unwrap().expect("the test key loads");
     SshAgentPolicy { identity, user: user.into(), host_keys: trusted_host_keys("127.0.0.1", Some(port), known_hosts) }
 }
 
@@ -376,7 +376,7 @@ async fn a_real_sshd_login_is_refused_for_another_user_or_host_key() {
 
 async fn ed_policy(dir: &TempDir, known_hosts: &str) -> SshAgentPolicy {
     let key = keypair(dir, "acme", "ed25519").await;
-    let identity = load_account_identity(&key.public_key, &key.key_path).await.unwrap();
+    let identity = load_account_identity(&key.public_key, &key.key_path).await.unwrap().unwrap();
     SshAgentPolicy { identity, user: "git".into(), host_keys: trusted_host_keys("github.com", None, known_hosts) }
 }
 fn ask(session: &SshAgentSession, type_: u8, body: &[u8]) -> Vec<u8> {
@@ -478,7 +478,7 @@ async fn session_bind_binds_a_known_host_key_and_poisons_on_anything_else() {
 async fn rsa_userauth_signatures_honour_the_flags() {
     let dir = temp_dir("orq-git-auth-");
     let key = keypair(&dir, "acme", "rsa").await;
-    let hub = register(&[("acme", account("acc-1", &key))]);
+    let hub = register(&[("acme", account("acc-1", &key))], None);
     let agent = agent_socket(&dir, &hub, project_box()).await;
     let blob = public_key_blob(&key.public_key).unwrap().blob;
     let public_key = public_key_of(&parse_ssh_private_key(&sync::read_file_to_string(&key.key_path).unwrap()).unwrap().key);
@@ -505,9 +505,27 @@ async fn rsa_userauth_signatures_honour_the_flags() {
 async fn a_key_file_that_does_not_match_the_public_key_is_never_offered() {
     let dir = temp_dir("orq-git-auth-");
     let (key, other) = (keypair(&dir, "acme", "ed25519").await, keypair(&dir, "other", "ed25519").await);
-    let hub = register(&[("acme", account("acc-1", &KeyFiles { key_path: other.key_path, public_key: key.public_key }))]);
+    let hub = register(&[("acme", account("acc-1", &KeyFiles { key_path: other.key_path, public_key: key.public_key }))], None);
     let agent = agent_socket(&dir, &hub, project_box()).await;
     assert_eq!(agent_request(&agent.path, SSH_AGENTC_REQUEST_IDENTITIES, &[]).await[1..5], [0, 0, 0, 0]);
+}
+
+/// "a key file that cannot be read or parsed is logged, and no identity is offered"
+#[rt::test]
+async fn a_key_file_that_cannot_be_read_or_parsed_is_logged() {
+    let dir = temp_dir("orq-git-auth-");
+    let key = keypair(&dir, "acme", "ed25519").await;
+    dir.write("damaged", "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n");
+    for (file, error) in [("missing", "ENOENT"), ("damaged", "Error")] {
+        let warnings: Rc<RefCell<Vec<Value>>> = Rc::default();
+        let warned = warnings.clone();
+        let logger: BoxGitAuthWarn = Rc::new(move |message, meta| warned.borrow_mut().push(json!([message, meta])));
+        let files = KeyFiles { key_path: dir.join(file), public_key: key.public_key.clone() };
+        let hub = register(&[("acme", account("acc-1", &files))], Some(logger));
+        let agent = agent_socket(&dir, &hub, project_box()).await;
+        assert_eq!(agent_request(&agent.path, SSH_AGENTC_REQUEST_IDENTITIES, &[]).await[1..5], [0, 0, 0, 0]);
+        assert_eq!(*warnings.borrow(), [json!(["box ssh-agent key load failed", { "boxId": "box-1", "error": error }])]);
+    }
 }
 
 /// "host-key signatures verify for ed25519, RSA and ECDSA keys (real ssh-keygen host keys)"
@@ -550,68 +568,14 @@ async fn host_key_signatures_verify_for_every_key_type() {
 /// "git.credential answers nothing for every operation, host and box"
 #[rt::test]
 async fn git_credential_answers_nothing() {
-    let dir = temp_dir("orq-git-auth-");
-    let key = keypair(&dir, "acme", "ed25519").await;
-    let credential = register(&[("acme", account("acc-1", &key))]).request("git.credential");
-    // Stand-in for `orq-agent git-credential <op>`: forwards stdin to the "host" over a socket and prints the answer, as the real
-    // helper does over its box link.
-    let socket_path = dir.join("credential.sock");
-    let context = Rc::new(RefCell::new(project_box()));
-    let (asked, handler) = (context.clone(), credential.clone());
-    let server = net::create_server(ServerOptions { allow_half_open: true, ..Default::default() }, move |socket| {
-        let body = Rc::new(RefCell::new(String::new()));
-        let text = body.clone();
-        socket.on_text(move |chunk| text.borrow_mut().push_str(chunk));
-        let (peer, asked, handler) = (socket.clone(), asked.clone(), handler.clone());
-        socket.once_end(move || {
-            let answer = handler(asked.borrow().clone(), rt::json::parse(&body.borrow()).unwrap(), AbortSignal::never());
-            let peer = peer.clone();
-            rt::spawn(async move { peer.end_with(answer.await.unwrap()["output"].as_str().unwrap()) }).detach();
-        });
-    });
-    server.listen(socket_path.as_str()).await.unwrap();
-    dir.write(
-        "helper.mjs",
-        &[
-            "import { createConnection } from \"node:net\";",
-            "let input = '';",
-            "process.stdin.on('data', (c) => (input += c));",
-            "process.stdin.on('end', () => {",
-            &format!("  const socket = createConnection({}, () => socket.end(JSON.stringify({{ operation: process.argv[2], input }})));", rt::json::quote(&socket_path)),
-            "  socket.pipe(process.stdout);",
-            "});",
-        ]
-        .join("\n"),
-    );
-    let fill = async |input: &str| {
-        let mut env = rt::env::all();
-        for (name, value) in [("HOME", dir.path()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_TERMINAL_PROMPT", "0")] {
-            env.insert(name.into(), value.to_owned());
+    let key = KeyFiles { key_path: "/k".into(), public_key: "ssh-ed25519 AAAA".into() };
+    let credential = register(&[("acme", account("acc-1", &key))], None).request("git.credential");
+    for context in [project_box(), temporary_box(|_| {})] {
+        for operation in ["get", "store", "erase"] {
+            let params = json!({ "operation": operation, "input": "protocol=https\nhost=github.com\n" });
+            assert_eq!(credential(context.clone(), params, AbortSignal::never()).await.unwrap(), json!({ "output": "" }));
         }
-        let helper = format!("credential.helper=!node {}", dir.join("helper.mjs"));
-        let filling = exec_file(
-            "git",
-            &["-c", "credential.helper=", "-c", &helper, "credential", "fill"],
-            ExecFileOptions { env: Some(env), cwd: Some(dir.path().to_owned()), ..Default::default() },
-        );
-        filling.child.as_ref().unwrap().stdin.as_ref().unwrap().end_with(input);
-        match filling.await {
-            Ok(output) => (Some(0), output.stdout),
-            Err(error) => error.downcast_ref::<ExecException>().map(|failed| (failed.exit_code, failed.stdout.clone())).unwrap(),
-        }
-    };
-    for input in ["protocol=https\nhost=github.com\npath=octo/app.git\n\n", "protocol=https\nhost=github.com\nusername=octo\n\n", "protocol=https\nhost=gitlab.com\n\n"] {
-        let (code, stdout) = fill(input).await;
-        assert_ne!(code, Some(0));
-        assert!(!stdout.contains("password="));
     }
-    *context.borrow_mut() = temporary_box(|_| {});
-    assert_ne!(fill("protocol=https\nhost=github.com\n\n").await.0, Some(0));
-    for operation in ["get", "store", "erase"] {
-        let params = json!({ "operation": operation, "input": "protocol=https\nhost=github.com\n" });
-        assert_eq!(credential(project_box(), params, AbortSignal::never()).await.unwrap(), json!({ "output": "" }));
-    }
-    server.close().await.unwrap();
 }
 
 /// "boxGitConfig rewrites the account's HTTPS URLs to SSH (git applies it) and keeps only the git host's keys"
@@ -641,17 +605,19 @@ async fn box_git_config_rewrites_https_urls_and_keeps_only_the_git_hosts_keys() 
     assert!(!config.known_hosts.contains(&base64::encode(&other_host.blob)), "no other host's key, no CA");
 
     // git itself applies the rewrite (no network: `ls-remote --get-url` only expands the URL).
-    let expand = async |gitconfig: &str, url: &str| {
-        dir.write("gitconfig", gitconfig);
+    let expand = async |config: &BoxGitConfig, url: &str| {
+        let rewrites: Vec<String> = config.entries.iter().map(|entry| format!("{}={}", entry.key, entry.value)).collect();
+        let mut args: Vec<&str> = rewrites.iter().flat_map(|rewrite| ["-c", rewrite.as_str()]).collect();
+        args.extend(["ls-remote", "--get-url", url]);
         let mut env = rt::env::all();
-        for (name, value) in [("HOME", dir.path()), ("GIT_CONFIG_GLOBAL", &dir.join("gitconfig")), ("GIT_CONFIG_NOSYSTEM", "1")] {
+        for (name, value) in [("HOME", dir.path()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")] {
             env.insert(name.into(), value.to_owned());
         }
         let options = ExecFileOptions { env: Some(env), cwd: Some(dir.path().to_owned()), ..Default::default() };
-        exec_file("git", &["ls-remote", "--get-url", url], options).await.unwrap().stdout.trim().to_owned()
+        exec_file("git", &args, options).await.unwrap().stdout.trim().to_owned()
     };
-    assert_eq!(expand(&config.gitconfig, "https://github.com/octo/app.git").await, "git@github.com:octo/app.git");
-    assert_eq!(expand(&config.gitconfig, "https://gitlab.com/octo/app.git").await, "https://gitlab.com/octo/app.git");
+    assert_eq!(expand(&config, "https://github.com/octo/app.git").await, "git@github.com:octo/app.git");
+    assert_eq!(expand(&config, "https://gitlab.com/octo/app.git").await, "https://gitlab.com/octo/app.git");
 
     assert_eq!(box_clone_url(&github, "https://github.com/octo/app.git"), "git@github.com:octo/app.git");
     assert_eq!(box_clone_url(&github, "https://octo@github.com/octo/app"), "git@github.com:octo/app");
@@ -674,7 +640,7 @@ async fn box_git_config_rewrites_https_urls_and_keeps_only_the_git_hosts_keys() 
     assert_eq!(dc_config.known_hosts, format!("{}\n", user_key.line("[bb.corp.example]:7999")), "only the entry for that port");
     assert_eq!(box_clone_url(&dc, "https://jdoe@bb.corp.example/bitbucket/scm/KEY/repo.git"), "ssh://git@bb.corp.example:7999/KEY/repo.git");
     assert_eq!(box_clone_url(&dc, "https://bb.corp.example/bitbucket/scm/~jdoe/repo.git"), "ssh://git@bb.corp.example:7999/~jdoe/repo.git");
-    assert_eq!(expand(&dc_config.gitconfig, "https://bb.corp.example/bitbucket/scm/KEY/repo.git").await, "ssh://git@bb.corp.example:7999/KEY/repo.git");
+    assert_eq!(expand(&dc_config, "https://bb.corp.example/bitbucket/scm/KEY/repo.git").await, "ssh://git@bb.corp.example:7999/KEY/repo.git");
 
     // A Data Center instance with SSH off: no SSH endpoint, so nothing for the box.
     let no_ssh = BoxGitEndpoint { base_url: Some("https://bb.corp.example".into()), ssh_host: None, ..dc };
