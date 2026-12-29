@@ -15,7 +15,6 @@ export { ToolError, expectOk } from "../mcp/errors.ts";
 export { listSessions, readThread, sendCommand } from "../mcp/reads.ts";
 export { turnBaseline } from "../mcp/wait.ts";
 export type { TurnBaseline } from "../mcp/wait.ts";
-export { assistantTextForTurn } from "../mcp/views.ts";
 export {
   findAgent,
   loadAgents,

@@ -25,10 +25,6 @@ use rt::{Result, num, str16};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-/// The main agent's answer in a turn (`thread_head.rs`, where the host's head reads it too), and the states a turn ends in:
-/// re-exported for the daemon's readers that import them from here.
-pub use orq_api_agent_chat_13::api_pkg::agent_chat::{SETTLED_TURN_STATES, assistant_text_for_turn};
-
 const VIEW_TEXT_CAP: usize = 16_384;
 /// The most a session detail takes, in UTF-8 bytes of its JSON: `ok()`'s cap less room for what a tool returns beside it (`seq`,
 /// `applied`, …, well under 1 KB). send_message and implement_plan, which add `pending`, fit the detail again in what their own
@@ -623,10 +619,14 @@ pub fn pending_approval_views(snap: &ThreadSnapshotPayload) -> Vec<PendingApprov
         .iter()
         .map(|a| {
             let args = raw_request_activity(&snap.items, "approval.requested", &a.request_id).and_then(|raw| get(&raw.payload, &["args"]));
-            let mut decisions = a.options.clone().filter(|options| !options.is_empty()).unwrap_or_else(default_decisions);
-            for option in &mut decisions {
-                option.warning = option.warning.take().filter(|warning| !warning.is_empty());
-            }
+            let shown = |o: &ApprovalOption| ApprovalOption {
+                decision: o.decision,
+                label: o.label.clone(),
+                warning: o.warning.clone().filter(|warning| !warning.is_empty()),
+                origin: rt::Origin::new(),
+            };
+            let advertised = a.options.as_deref().filter(|options| !options.is_empty());
+            let decisions = advertised.map_or_else(default_decisions, |options| options.iter().map(shown).collect());
             PendingApprovalView {
                 request_id: a.request_id.clone(),
                 kind: a.request_kind,
@@ -780,17 +780,11 @@ pub fn fit_detail(mut detail: SessionDetail, budget: i64) -> SessionDetail {
     detail
 }
 
-/// The latest settled turn's answer, as the parent's timeline shows it (`last_reply_of`, the rule the host's thread head applies: the
-/// re-emitted Claude copies left out). `cap`: the most characters the text keeps, 16 384 when `None`.
-pub fn last_reply(snap: &ThreadSnapshotPayload, cap: Option<usize>) -> Option<ThreadHeadReply> {
-    last_reply_of(snap, cap.unwrap_or(VIEW_TEXT_CAP))
-}
-
-/// A head's last reply (read with `reply_chars` ≥ `cap`) within `cap` characters (16 384 when `None`): the same text and flag as
-/// [`last_reply`] over the snapshot of the same `seq`, since a cut of a cut at the larger cap is the cut at the smaller.
-pub fn reply_within(reply: Option<&ThreadHeadReply>, cap: Option<usize>) -> Option<ThreadHeadReply> {
+/// A head's last reply (read with `reply_chars` ≥ `cap`) within `cap` characters: the same text and flag as
+/// [`last_reply_of`] over the snapshot of the same `seq`, since a cut of a cut at the larger cap is the cut at the smaller.
+pub fn reply_within(reply: Option<&ThreadHeadReply>, cap: usize) -> Option<ThreadHeadReply> {
     let reply = reply?;
-    let capped = cap_text(&reply.text, cap.unwrap_or(VIEW_TEXT_CAP) as i64);
+    let capped = cap_text(&reply.text, cap as i64);
     Some(ThreadHeadReply {
         turn_id: reply.turn_id.clone(),
         text: capped.text.to_owned(),
@@ -872,7 +866,7 @@ pub fn session_detail(s: &SessionSummary, snap: &ThreadSnapshotPayload, ctx: &Vi
         pending: PendingRequestViews { approvals: pending_approval_views(snap), questions: pending_question_views(snap) },
         subagents: roster.rows.iter().map(|r| subagent_view(r, &roster.progress)).collect(),
         plan: plan_view(snap),
-        last_reply: last_reply(snap, None),
+        last_reply: last_reply_of(snap, VIEW_TEXT_CAP),
         subagents_truncated: false,
     };
     fit_detail(detail, SESSION_DETAIL_BYTES)

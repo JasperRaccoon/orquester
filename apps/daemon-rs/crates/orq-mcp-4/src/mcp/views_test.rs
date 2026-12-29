@@ -274,7 +274,7 @@ fn advertised_decisions_win_over_the_default_four() {
     let snap = ThreadSnapshotPayload {
         pending: pending(json!({
             "approvals": [{ "requestId": "r2", "requestKind": "permission", "createdAt": stamp(1),
-                "options": [{ "decision": "accept", "label": "Allow once" }, { "decision": "decline", "label": "Deny", "warning": "w" }] }],
+                "options": [{ "decision": "accept", "label": "Allow once", "hint": "from another host version" }, { "decision": "decline", "label": "Deny", "warning": "w" }] }],
             "userInputs": [{ "requestId": "q2", "createdAt": stamp(2), "dismissible": true, "responseMode": "message",
                 "questions": [{ "id": "x", "header": "H", "question": "X?", "options": [], "multiSelect": true, "allowCustomAnswer": true }] }]
         })),

@@ -17,7 +17,6 @@ pub use orq_agent_chat_2::agent_chat::activity_ladder::resolve_chat_activity;
 pub use orq_mcp_1::mcp::errors::{ToolError, expect_ok};
 pub use orq_mcp_3::mcp::agents::{AgentView, find_agent, load_agents, resolve_model_selection, validate_account_id};
 pub use orq_mcp_4::mcp::reads::{list_sessions, read_thread, send_command};
-pub use orq_mcp_4::mcp::views::assistant_text_for_turn;
 pub use orq_mcp_5::mcp::wait::{TurnBaseline, turn_baseline};
 pub use orq_mcp_6::mcp::daemon_api::DaemonApi;
 

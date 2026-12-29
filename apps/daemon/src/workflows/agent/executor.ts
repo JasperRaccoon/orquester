@@ -37,6 +37,7 @@ import {
   type WorkflowSessionOwner
 } from "@orquester/api";
 import {
+  assistantTextForTurn,
   buildPlanImplementationPrompt,
   failureReasonOfActivity,
   latestContextWindowTokens,
@@ -48,7 +49,6 @@ import {
 } from "@orquester/api/agent-chat";
 import type { AccountPolicy } from "@orquester/config";
 import {
-  assistantTextForTurn,
   listSessions,
   readThread,
   sendCommand,

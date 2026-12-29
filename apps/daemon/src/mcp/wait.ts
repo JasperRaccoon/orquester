@@ -13,14 +13,13 @@ import { listSessions, readThreadHead } from "./reads.ts";
 import { fitJsonBytes } from "./result.ts";
 import { replyWithin } from "./views.ts";
 
-interface WatchState { sessions: ReadonlyMap<string, SessionSummary>; closed: ReadonlySet<string> }
 /**
  * What a watch holds: ONE session — whose close, or absence from the first read, rejects the watch with
  * SESSION_NOT_FOUND at once rather than running it to the timeout — or every session `select` admits. Never both,
  * so the two cannot disagree.
  */
 export type WatchScope = { sessionId: string; select?: never } | { select: (s: SessionSummary) => boolean; sessionId?: never };
-type WatchOptions<T> = WatchScope & { api: DaemonApi; evaluate: (state: WatchState) => T | null; timeoutMs: number; signal: AbortSignal; now: () => number; settleMs?: number };
+type WatchOptions<T> = WatchScope & { api: DaemonApi; evaluate: (sessions: ReadonlyMap<string, SessionSummary>) => T | null; timeoutMs: number; signal: AbortSignal; now: () => number; settleMs?: number };
 
 const DEFAULT_SETTLE_MS = 300;
 const DEFAULT_REREAD_MS = 10_000;
@@ -58,14 +57,14 @@ async function watchSessions<T>(opts: WatchOptions<T>): Promise<T | null> {
   const notify = () => { const w = wake; wake = null; w?.(); };
   let latched: { hit: T } | { error: unknown } | null = null;
   // A single-session watch ends on that session's close, whatever the caller's evaluate would make of it.
-  const evaluate = (state: WatchState): T | null => {
-    if (only !== undefined && state.closed.has(only)) throw new ToolError("SESSION_NOT_FOUND", `Session "${only}" was closed while waiting.`);
-    return opts.evaluate(state);
+  const evaluate = (): T | null => {
+    if (only !== undefined && closed.has(only)) throw new ToolError("SESSION_NOT_FOUND", `Session "${only}" was closed while waiting.`);
+    return opts.evaluate(sessions);
   };
   const check = (): { hit: T } | { error: unknown } | null => {
     if (latched !== null) return latched;
     try {
-      const hit = evaluate({ sessions, closed });
+      const hit = evaluate();
       if (hit !== null) latched = { hit };
     } catch (error) {
       latched = { error };
@@ -150,7 +149,7 @@ async function watchSessions<T>(opts: WatchOptions<T>): Promise<T | null> {
           await sleep(settleMs);
           if (opts.signal.aborted) return null;
           await reload();
-          const settled = evaluate({ sessions, closed });
+          const settled = evaluate();
           if (settled !== null) return settled;
           latched = null;
           continue;
@@ -217,8 +216,8 @@ export async function waitForTurn(api: DaemonApi, sessionId: string, baseline: T
   let last: SessionSummary | null = null;
   const hit = await watchSessions<{ outcome: TurnOutcome; summary: SessionSummary }>({
     api, sessionId, timeoutMs: opts.timeoutMs, signal: opts.signal, now: opts.now, settleMs: 0,
-    evaluate: (state) => {
-      const s = state.sessions.get(sessionId);
+    evaluate: (sessions) => {
+      const s = sessions.get(sessionId);
       if (!s) return null;
       last = s;
       const outcome = turnOutcome(s, baseline);
@@ -242,7 +241,7 @@ export async function waitForAttention(api: DaemonApi, opts: WatchScope & { afte
   const scope: WatchScope = opts.sessionId === undefined ? { select: opts.select } : { sessionId: opts.sessionId };
   const hit = await watchSessions<SessionSummary[]>({
     ...scope, api, timeoutMs: opts.timeoutMs, signal: opts.signal, now: opts.now,
-    evaluate: (state) => { const q = [...state.sessions.values()].filter((s) => attentionQualifies(s, opts.after)); return q.length ? q : null; }
+    evaluate: (sessions) => { const q = [...sessions.values()].filter((s) => attentionQualifies(s, opts.after)); return q.length ? q : null; }
   });
   if (!hit) return { sessions: [], cursor: opts.after, timedOut: true };
   // The latest instant, spelled as the daemon wrote it.

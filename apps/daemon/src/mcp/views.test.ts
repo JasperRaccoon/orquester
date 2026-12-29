@@ -66,7 +66,7 @@ test("sessionDetail merges the head, context window, pending requests, plan, ros
 });
 
 test("pending views: advertised decisions win over the default four; a message-mode question is dismissible", () => {
-  const snap = snapshot({ pending: { approvals: [{ requestId: "r2", requestKind: "permission", createdAt: stamp(1), options: [{ decision: "accept", label: "Allow once" }, { decision: "decline", label: "Deny", warning: "w" }] }],
+  const snap = snapshot({ pending: { approvals: [{ requestId: "r2", requestKind: "permission", createdAt: stamp(1), options: [{ decision: "accept", label: "Allow once", ...{ hint: "from another host version" } }, { decision: "decline", label: "Deny", warning: "w" }] }],
     userInputs: [{ requestId: "q2", createdAt: stamp(2), dismissible: true, responseMode: "message", questions: [{ id: "x", header: "H", question: "X?", options: [], multiSelect: true, allowCustomAnswer: true }] }] } });
   assert.deepEqual(pendingApprovalViews(snap)[0].decisions, [{ decision: "accept", label: "Allow once" }, { decision: "decline", label: "Deny", warning: "w" }]);
   assert.deepEqual(pendingApprovalViews(snapshot({ pending: { approvals: [{ requestId: "r3", requestKind: "command", createdAt: stamp(3), options: [] }], userInputs: [] } }))[0].decisions.map((x) => x.decision), ["accept", "acceptForSession", "decline", "cancel"]);
@@ -143,8 +143,6 @@ test("a turn with no answer at all ends on its last commentary, as the GUI's tim
   assert.equal(sessionDetail(chatSummary(), snapshot({ items: [message("assistant", "Fixed.", { turnId: "t1" }), message("assistant", "Checking once more.", { turnId: "t1", messageKind: "commentary" })] }), ctx).lastReply?.text, "Fixed.");
 });
 
-// ---- One rule decides whether a plan is actionable, judged on the snapshot. ----
-
 test("plan.actionable is judged on the snapshot with the host's own rule, never on the summary flag one poll behind", () => {
   const plan = (id: string) => activity("turn.proposed.completed", { planId: id, planMarkdown: `# ${id}` });
   const implementing = (id: string) => message("user", `PLEASE IMPLEMENT THIS PLAN:\n# ${id}`, { turnId: "t2" });
@@ -154,8 +152,6 @@ test("plan.actionable is judged on the snapshot with the host's own rule, never 
   // Just proposed: the summary has not flagged it yet.
   assert.equal(sessionDetail(chatSummary({ hasActionableProposedPlan: false }), snapshot({ items: [plan("p1")] }), ctx).plan?.actionable, true);
 });
-
-// ---- Late fixes (A): a session detail keeps within the result cap. ----
 
 /** A roster row as the host folds it; `text` supplies its title, progress and error. */
 function rosterRow(i: number, status: string, text: (label: string) => string): never {
@@ -213,8 +209,6 @@ test("a session detail keeps within the result cap: 100 long subagents beside a 
   const keptLive = allLive.subagents.map((s) => s.id);
   assert.deepEqual(keptLive, ids.slice(ids.length - keptLive.length), "the newest live rows");
 });
-
-// ---- A plan and a reply too wide for one result are cut by bytes. ----
 
 /** Whether `cut` is a head of `whole` ending on a code-point boundary: no lone high surrogate at its end. */
 const headOf = (cut: string, whole: string) => whole.startsWith(cut) && !/[\uD800-\uDBFF]$/.test(cut);

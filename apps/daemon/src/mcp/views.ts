@@ -1,5 +1,5 @@
 import { SYSTEM_ACCOUNT_ID, type AgentAccountsResponse, type RegistryResponse, type SessionSummary } from "@orquester/api";
-import { agentChatRoutes, assistantTextForTurn, isUnfinishedGoal, lastReplyOf, parseAgentGoal, parseThreadGoal, SETTLED_TURN_STATES as TURN_SETTLED_STATES, startedTurns, type ThreadHeadReply } from "@orquester/api/agent-chat";
+import { agentChatRoutes, isUnfinishedGoal, lastReplyOf, parseAgentGoal, parseThreadGoal, startedTurns, type ThreadHeadReply } from "@orquester/api/agent-chat";
 import type { AccountHomeKind, AdapterCapabilities, AgentAdapterId, AgentGoalStatus, ApprovalDecision, ApprovalOption, LatestTurnSummary, ProviderOptionSelection, ProviderRequestKind, RuntimeMode, RuntimeSubagent, ThreadActivityItem, ThreadItem, ThreadSessionStatus, ThreadSnapshotPayload, ThreadTokenUsage, UserInputQuestion } from "@orquester/api/agent-chat";
 import { resolveChatActivity, type ChatActivityRung } from "../agent-chat/activity-ladder.ts";
 import { projectNamesFor, type ProjectRef } from "./addressing.ts";
@@ -17,8 +17,6 @@ const VIEW_TEXT_CAP = 16_384;
  * what their own fields leave (`fitDetail`, tools/messages.ts).
  */
 const SESSION_DETAIL_BYTES = MAX_RESULT_BYTES - 1_000;
-/** completed | failed | interrupted | cancelled — the fold's own set (`thread.ts`), typed for callers holding a plain string. */
-export const SETTLED_TURN_STATES: ReadonlySet<string> = TURN_SETTLED_STATES;
 /** The default four with the GUI's labels (`banner-model.ts` `DEFAULT_APPROVAL_OPTIONS`), listed approve-first. */
 const DEFAULT_APPROVAL_DECISIONS: readonly ApprovalOption[] = [
   { decision: "accept", label: "Approve" },
@@ -314,24 +312,10 @@ export function fitDetail(detail: SessionDetail, budget: number): SessionDetail 
 }
 
 /**
- * The main agent's answer in a turn (`@orquester/api`'s `thread-head.ts`, where the host's head reads it too):
- * re-exported for the daemon's readers that import it from here.
- */
-export { assistantTextForTurn };
-
-/**
- * The latest settled turn's answer, as the parent's timeline shows it (`lastReplyOf`, the rule the host's thread head
- * applies: the re-emitted Claude copies left out). `cap`: the most characters the text keeps.
- */
-export function lastReply(snap: ThreadSnapshotPayload, cap = VIEW_TEXT_CAP): SessionDetail["lastReply"] | null {
-  return lastReplyOf(snap, cap);
-}
-
-/**
  * A head's last reply (read with `replyChars` ≥ `cap`) within `cap` characters: the same text and flag as
- * {@link lastReply} over the snapshot of the same `seq` — a cut of a cut at the larger cap is the cut at the smaller.
+ * `lastReplyOf` over the snapshot of the same `seq` — a cut of a cut at the larger cap is the cut at the smaller.
  */
-export function replyWithin(reply: ThreadHeadReply | null | undefined, cap = VIEW_TEXT_CAP): SessionDetail["lastReply"] | null {
+export function replyWithin(reply: ThreadHeadReply | null | undefined, cap: number): SessionDetail["lastReply"] | null {
   if (!reply) return null;
   const capped = capText(reply.text, cap);
   return { turnId: reply.turnId, text: capped.text, truncated: reply.truncated || capped.truncated, completedAt: reply.completedAt };
@@ -382,7 +366,7 @@ export function sessionDetail(s: SessionSummary, snap: ThreadSnapshotPayload, ct
   const detail: SessionDetail = { ...base, chat, pending: { approvals: pendingApprovalViews(snap), questions: pendingQuestionViews(snap) }, subagents: roster.rows.map((r) => subagentView(r, roster.progress)) };
   const plan = planView(snap);
   if (plan) detail.plan = plan;
-  const reply = lastReply(snap);
+  const reply = lastReplyOf(snap, VIEW_TEXT_CAP);
   if (reply) detail.lastReply = reply;
   return fitDetail(detail, SESSION_DETAIL_BYTES);
 }

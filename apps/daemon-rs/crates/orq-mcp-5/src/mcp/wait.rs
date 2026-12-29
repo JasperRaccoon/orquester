@@ -54,13 +54,7 @@ impl fmt::Debug for WatchScope {
     }
 }
 
-/// What a watch holds now. Shared maps: a copy is taken only when an event changes one an evaluation still reads.
-struct WatchState {
-    sessions: Rc<IndexMap<String, SessionSummary>>,
-    closed: Rc<IndexSet<String>>,
-}
-
-type Evaluate<T> = Box<dyn Fn(&WatchState) -> Option<T>>;
+type Evaluate<T> = Box<dyn Fn(&IndexMap<String, SessionSummary>) -> Option<T>>;
 
 struct WatchOptions<T> {
     scope: WatchScope,
@@ -141,8 +135,9 @@ struct Watch<T> {
     only: Option<String>,
     select: Rc<dyn Fn(&SessionSummary) -> bool>,
     evaluate: Evaluate<T>,
+    /// Shared: copied only when an event changes the map an evaluation still reads.
     sessions: RefCell<Rc<IndexMap<String, SessionSummary>>>,
-    closed: RefCell<Rc<IndexSet<String>>>,
+    closed: RefCell<IndexSet<String>>,
     /// Activity published while a list read is in flight, which that read may predate; `None` between reads.
     heard: RefCell<Option<IndexMap<String, Option<SessionActivity>>>>,
     wake: RefCell<Option<Deferred<()>>>,
@@ -162,7 +157,7 @@ impl<T: Clone + 'static> Watch<T> {
     }
 
     fn close(&self, id: &str) {
-        Rc::make_mut(&mut *self.closed.borrow_mut()).insert(id.to_owned());
+        self.closed.borrow_mut().insert(id.to_owned());
     }
 
     fn set(&self, session: SessionSummary) {
@@ -179,8 +174,8 @@ impl<T: Clone + 'static> Watch<T> {
         if let Some(only) = self.only.as_deref().filter(|only| self.is_closed(only)) {
             return Err(ToolError::new("SESSION_NOT_FOUND", format!("Session \"{only}\" was closed while waiting.")).into());
         }
-        let state = WatchState { sessions: self.sessions.borrow().clone(), closed: self.closed.borrow().clone() };
-        Ok((self.evaluate)(&state))
+        let sessions = self.sessions.borrow().clone();
+        Ok((self.evaluate)(&sessions))
     }
 
     /// The latched hit or failure, else what the state is now, latched when it ends the watch.
@@ -454,8 +449,8 @@ pub async fn wait_for_turn(api: &dyn DaemonApi, session_id: &str, baseline: &Tur
         api,
         WatchOptions {
             scope: WatchScope::Session(session_id.to_owned()),
-            evaluate: Box::new(move |state| {
-                let s = state.sessions.get(&id)?;
+            evaluate: Box::new(move |sessions| {
+                let s = sessions.get(&id)?;
                 seen.replace(Some(s.clone()));
                 let outcome = turn_outcome(s, &baseline)?;
                 Some(TurnWaitResult { outcome, summary: Some(s.clone()) })
@@ -504,8 +499,8 @@ pub async fn wait_for_attention(api: &dyn DaemonApi, opts: WaitForAttentionOptio
         api,
         WatchOptions {
             scope: opts.scope,
-            evaluate: Box::new(move |state| {
-                let q: Vec<_> = state.sessions.values().filter(|s| attention_qualifies(s, &after)).cloned().collect();
+            evaluate: Box::new(move |sessions| {
+                let q: Vec<_> = sessions.values().filter(|s| attention_qualifies(s, &after)).cloned().collect();
                 (!q.is_empty()).then_some(q)
             }),
             timeout_ms: opts.timeout_ms,
@@ -675,7 +670,7 @@ pub fn work_report(s: &SessionSummary, thread: &ThreadHeadResponse) -> WorkRepor
             report.turn_error = true;
         }
     }
-    let reply = reply_within(thread.last_reply.as_ref().and_then(Option::as_ref), Some(WORK_REPLY_MAX_CHARS));
+    let reply = reply_within(thread.last_reply.as_ref().and_then(Option::as_ref), WORK_REPLY_MAX_CHARS);
     if let Some(reply) = reply.filter(|reply| !str16::trim(&reply.text).is_empty()) {
         let fitted = fit_json_bytes(&reply.text, WORK_REPLY_MAX_BYTES);
         report.reply = Some(fitted.text.to_owned());
