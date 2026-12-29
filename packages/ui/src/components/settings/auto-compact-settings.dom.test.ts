@@ -66,14 +66,16 @@ async function open(limits: AgentPrefs["autoCompactLimits"]): Promise<AgentPrefs
 
 const field = (model: string) => document.querySelector<HTMLInputElement>(`input[aria-label^="Autocompact limit for ${model},"]`)!;
 
-const enter = (input: HTMLInputElement) =>
-  act(async () => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+const enter = (input: HTMLInputElement, keyCode = 13) =>
+  act(async () => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode, bubbles: true })));
 
 it("saves a typed limit for its own model, held to what the model takes, beside the others", async () => {
   const sent = await open({ claude: { "opus-id": 800_000 } });
   assert.equal(field("Opus").value, "800");
   await type(field("GPT"), "1000");
   assert.deepEqual(sent, [], "nothing is saved while typing");
+  await enter(field("GPT"), 229);
+  assert.deepEqual(sent, [], "nor by the Enter that confirms an input-method candidate");
   await enter(field("GPT"));
   assert.deepEqual(sent, [{ claude: { "opus-id": 800_000 }, codex: { gpt: 828_400 } }]);
   assert.equal(field("GPT").value, "828.4");

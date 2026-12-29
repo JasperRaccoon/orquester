@@ -4,6 +4,7 @@ import { useStore } from "zustand";
 import type { MachineProblem, TailnetHttpsStatus, TailnetPreviewShare } from "@orquester/api";
 import { errorText } from "../../lib/error-text";
 import { copyText } from "../../lib/clipboard";
+import { isComposingKey } from "../../lib/ime";
 import { loadTailnet, setTailnetHttps, setTailnetPreviews, tailnetStore } from "../../lib/tailnet/store";
 import { confirmUsersOfError, problemOfError } from "../../lib/tailnet/validate";
 import { useAppStore } from "../../store/app";
@@ -252,7 +253,7 @@ export const TailnetSettings: React.FC = () => {
             value={sharePort}
             onChange={(event) => setSharePort(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && portValid && busy === null) void share();
+              if (event.key === "Enter" && !isComposingKey(event) && portValid && busy === null) void share();
             }}
           />
           <Button size="sm" variant="outline" disabled={!portValid || busy !== null || !https?.available} onClick={() => void share()}>

@@ -8,6 +8,7 @@ import { getRegistryIcon } from "../../icons";
 import { useProviderSnapshot } from "../../lib/agent-chat/hooks";
 import { refreshProvider } from "../../lib/agent-chat/providers";
 import { useRegistry } from "../../hooks";
+import { isComposingKey } from "../../lib/ime";
 import { useAppStore } from "../../store/app";
 import { describeSubagentCacheTtl } from "../../lib/subagent-cache-ttl";
 import { Badge, EmptyState, SettingRow, SettingsPage, SettingsSection, useSave } from "./primitives";
@@ -140,7 +141,7 @@ export const AgentsSettings: React.FC = () => {
             onChange={(e) => setTimeoutDraft(e.target.value)}
             onBlur={commitTimeout}
             onKeyDown={(e) => {
-              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Enter" && !isComposingKey(e)) e.currentTarget.blur();
             }}
           />
           <span className="text-xs text-neutral-400">min</span>

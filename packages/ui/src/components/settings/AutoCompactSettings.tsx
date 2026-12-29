@@ -9,6 +9,7 @@ import {
   type AutoCompactModel
 } from "../../lib/agent-chat/auto-compact";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { useProviderSnapshots } from "../../lib/agent-chat/hooks";
 import { useAppStore } from "../../store/app";
 import { formatContextTokens } from "../agent-chat/status/context-meter";
@@ -87,7 +88,7 @@ const LimitRow: React.FC<{
           onChange={(event) => setDraft(event.target.value)}
           onBlur={commit}
           onKeyDown={(event) => {
-            if (event.key === "Enter") commit();
+            if (event.key === "Enter" && !isComposingKey(event)) commit();
           }}
         />
         {draft !== "" && (

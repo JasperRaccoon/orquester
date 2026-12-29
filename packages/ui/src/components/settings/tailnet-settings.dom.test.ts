@@ -8,7 +8,7 @@ import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { TailnetHttpsStatus } from "@orquester/api";
-import { buttonNamed, installDom } from "../../testing/dom";
+import { buttonNamed, installDom, key, q, type } from "../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -103,5 +103,25 @@ describe("TailnetSettings", () => {
 
     await act(async () => buttonNamed("Allow without sudo")!.click());
     assert.equal(buttonNamed("Allow without sudo"), undefined);
+  });
+
+  it("the Enter that confirms an input-method candidate shares no port", async () => {
+    const shared: number[] = [];
+    const api = {
+      getTailnetHttps: async () => status(),
+      listTailnetPreviews: async () => [],
+      shareTailnetPreview: async (port: number) => {
+        shared.push(port);
+        throw new Error("not in this test");
+      }
+    };
+    useAppStore.setState({ api: api as never, connectionStatus: "connected" } as never);
+    await act(async () => root.render(createElement(TailnetSettings)));
+    const port = q<HTMLInputElement>("#tailnet-share-port");
+    await type(port, "5173");
+    await act(async () => void key(port, { key: "Enter", keyCode: 229 }));
+    assert.deepEqual(shared, []);
+    await act(async () => void key(port, { key: "Enter", keyCode: 13 }));
+    assert.deepEqual(shared, [5173]);
   });
 });

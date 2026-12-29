@@ -1,5 +1,6 @@
 /**
- * Settings → Harnesses in a DOM: Retry on a failed row runs the command that failed.
+ * Settings → Harnesses in a DOM: Retry on a failed row runs the command that failed, and the timeout
+ * field leaves the Enter of an input method alone.
  */
 
 import assert from "node:assert/strict";
@@ -7,7 +8,7 @@ import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 import type { RegistryEntry } from "@orquester/api";
-import { buttonNamed, click, installDom } from "../../testing/dom";
+import { buttonNamed, click, installDom, key, q } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM reads them when it loads.
 let act: typeof import("react-dom/test-utils").act;
@@ -62,4 +63,15 @@ it("Retry runs the update again for an installed agent, and the installer for on
   await open(failed("codex", { enabled: false, installCmd: "npm i", updateCmd: "codex update" }));
   await click(buttonNamed("Retry"));
   assert.deepEqual(calls, ["update custom", "update claude", "install codex"]);
+});
+
+it("the Enter that confirms an input-method candidate leaves the timeout field open", async () => {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root!.render(createElement(AgentsSettings)));
+  const field = q<HTMLInputElement>("#claude-stream-timeout");
+  field.focus();
+  key(field, { key: "Enter", keyCode: 229 });
+  assert.equal(document.activeElement?.id, field.id);
+  key(field, { key: "Enter", keyCode: 13 });
+  assert.notEqual(document.activeElement?.id, field.id);
 });
