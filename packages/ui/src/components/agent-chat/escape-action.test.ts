@@ -17,6 +17,7 @@ const base: ChatEscapeInput = {
   drillInOpen: false,
   turnActive: false,
   repeat: false,
+  composing: false,
   secondPress: false,
   rewindAvailable: false
 };
@@ -53,6 +54,12 @@ test("a blocking layer keeps the key: Escape closes the modal, not the thread", 
     resolveChatEscape({ ...base, blockingLayerOpen: true, turnActive: true }),
     "ignore"
   );
+});
+
+test("an Escape that dismisses an input-method candidate stops nothing", () => {
+  assert.equal(resolveChatEscape({ ...base, composing: true, turnActive: true }), "ignore");
+  assert.equal(resolveChatEscape({ ...base, composing: true, drillInOpen: true }), "ignore");
+  assert.equal(chatEscapeSequenceStep({ ...base, composing: true }), "reset");
 });
 
 test("focus inside the composer belongs to the composer's own arm, not this one", () => {

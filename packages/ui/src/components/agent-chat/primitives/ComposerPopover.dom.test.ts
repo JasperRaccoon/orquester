@@ -11,7 +11,7 @@ import { afterEach, before, beforeEach, describe, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
 
-import { installDom } from "../../../testing/dom";
+import { installDom, key } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -117,5 +117,16 @@ describe("ComposerPopover inside a shadow root", () => {
     press(sibling);
     assert.equal(menu(), false, "a press elsewhere in the shadow root");
     assert.equal(chosen, 0);
+  });
+
+  it("leaves the Escape of an input-method candidate to the input method", () => {
+    // jsdom has no layout, and Escape is the visible chat's alone.
+    trigger().getClientRects = () => [{}] as unknown as DOMRectList;
+    press(trigger());
+    key(document.body, { key: "Escape", isComposing: true });
+    key(document.body, { key: "Escape", keyCode: 229 });
+    assert.ok(menu(), "the popover stays open");
+    key(document.body, { key: "Escape" });
+    assert.equal(menu(), false);
   });
 });

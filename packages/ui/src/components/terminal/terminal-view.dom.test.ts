@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { afterEach, before, it } from "node:test";
 import { createElement } from "react";
 import type { Root } from "react-dom/client";
-import { buttonNamed, installDom, matchMediaStub } from "../../testing/dom";
+import { buttonNamed, installDom, key, matchMediaStub } from "../../testing/dom";
 
 // Loaded once the DOM globals exist: React DOM and xterm read them when they load.
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
 let OrquesterProvider: typeof import("../../context/orquester-context").OrquesterProvider;
 let TerminalView: typeof import("./TerminalView").TerminalView;
+let openTerminalFind: typeof import("./TerminalFind").openTerminalFind;
 let useAppStore: typeof import("../../store/app").useAppStore;
 
 let root: Root;
@@ -54,6 +55,7 @@ before(async () => {
   ({ createRoot } = await import("react-dom/client"));
   ({ OrquesterProvider } = await import("../../context/orquester-context"));
   ({ TerminalView } = await import("./TerminalView"));
+  ({ openTerminalFind } = await import("./TerminalFind"));
   ({ useAppStore } = await import("../../store/app"));
 });
 
@@ -128,4 +130,15 @@ it("copies a selection with Ctrl+C where the browser has no clipboard API", asyn
   });
   assert.deepEqual(copied.map((text) => text.trim()), ["hello"]);
   assert.equal(dom.window.document.activeElement, input, "the terminal keeps the keyboard");
+});
+
+it("keeps the find bar open on the Escape of an input-method candidate", async () => {
+  const { mount } = await openTerminal();
+  await act(async () => openTerminalFind("s1"));
+  const field = () => mount.querySelector<HTMLInputElement>('[aria-label="Find text"]');
+  key(field()!, { key: "Escape", isComposing: true });
+  key(field()!, { key: "Escape", keyCode: 229 });
+  assert.ok(field());
+  key(field()!, { key: "Escape" });
+  assert.equal(field(), null);
 });

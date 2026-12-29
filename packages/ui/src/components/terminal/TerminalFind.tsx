@@ -78,7 +78,7 @@ export const TerminalFind: React.FC<{
           inputRef.current?.select();
           return;
         }
-        if (event.key !== "Escape") return;
+        if (event.key !== "Escape" || isComposingKey(event)) return;
         event.preventDefault();
         event.stopPropagation();
         onClose();

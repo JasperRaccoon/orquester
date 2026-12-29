@@ -76,6 +76,11 @@ export interface ChatEscapeInput {
    */
   repeat: boolean;
   /**
+   * `isComposingKey`: the Escape dismisses an input-method candidate — in the
+   * question card's answer, say — and is the input method's alone.
+   */
+  composing: boolean;
+  /**
    * This Escape completes a double press: the listener's
    * `createEscapeSequence()` answered `true` for it. The listener only presses
    * the sequence for an Escape {@link chatEscapeSequenceStep} says counts, so a
@@ -182,6 +187,7 @@ function isIdleChatEscape(input: ChatEscapeGate): boolean {
   return (
     input.key === "Escape" &&
     !input.repeat &&
+    !input.composing &&
     !input.defaultPrevented &&
     input.isActiveTab &&
     !input.blockingLayerOpen &&
@@ -222,7 +228,7 @@ export function chatEscapeSequenceStep(input: ChatEscapeGate): "press" | "keep" 
  * an idle Escape does, and only the second of two.
  */
 export function resolveChatEscape(input: ChatEscapeInput): ChatEscapeAction {
-  if (input.key !== "Escape" || input.defaultPrevented || input.repeat) {
+  if (input.key !== "Escape" || input.defaultPrevented || input.repeat || input.composing) {
     return "ignore";
   }
   if (

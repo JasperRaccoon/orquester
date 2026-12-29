@@ -4,6 +4,7 @@ import { Check } from "lucide-react";
 import { useOpenLayer } from "../../../hooks/use-open-layer";
 import { cn } from "../../../lib/cn";
 import { dismissWhenChatTabLeaves, isChatTabListenerActive, ownChatSessionOf } from "../../../lib/agent-chat-active-tab";
+import { isComposingKey } from "../../../lib/ime";
 import { usePortalContainer } from "../../../lib/portal-container";
 
 /**
@@ -216,6 +217,7 @@ export function ComposerPopover({
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isComposingKey(event)) return;
       if (event.key !== "Escape") {
         const panel = panelRef.current;
         if (

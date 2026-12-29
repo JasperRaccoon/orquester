@@ -19,6 +19,7 @@ import type {
 import { sanitizeAgentProfileSnapshot } from "../../../../lib/agent-profile/sanitize";
 import { agentProfileStore } from "../../../../lib/agent-profile/store";
 import { cn } from "../../../../lib/cn";
+import { isComposingKey } from "../../../../lib/ime";
 import { ActivityPulse } from "../../../ui/activity-pulse";
 import { Badge } from "../../../ui/badge";
 import { Skeleton } from "../../../ui/skeleton";
@@ -308,7 +309,7 @@ export const GitSource: React.FC<{
             setScanError(null);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && scanned === null && !scanning) {
+            if (event.key === "Enter" && !isComposingKey(event) && scanned === null && !scanning) {
               event.preventDefault();
               void scan();
             }

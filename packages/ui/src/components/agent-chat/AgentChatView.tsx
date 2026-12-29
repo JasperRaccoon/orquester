@@ -65,6 +65,7 @@ import {
   type RewindTarget
 } from "../../lib/agent-chat/rewind.logic";
 import { cn } from "../../lib/cn";
+import { isComposingKey } from "../../lib/ime";
 import { randomId } from "../../lib/random-id";
 import {
   createViewerReads,
@@ -1023,7 +1024,8 @@ export function AgentChatView({ session, projectPath, active }: AgentChatViewPro
         ...chatEscapeTargetGate(event.target as EscapeTargetLike | null, sessionId),
         drillInOpen: state.drillInAgentId !== null,
         turnActive: state.turnActive,
-        repeat: event.repeat
+        repeat: event.repeat,
+        composing: isComposingKey(event)
       };
       const step = chatEscapeSequenceStep(gate);
       if (step === "reset") {

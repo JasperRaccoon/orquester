@@ -20,7 +20,7 @@ import type { ApiClient } from "../../../lib/api-client";
 import { deferred } from "../../../lib/deferred.test-helpers";
 import { resetSessionProfiles } from "../../../lib/session-profiles/store";
 import { useAppStore } from "../../../store/app";
-import { buttonNamed, click, installDom, matchMediaStub, settle, type } from "../../../testing/dom";
+import { buttonNamed, click, installDom, key, matchMediaStub, settle, type } from "../../../testing/dom";
 
 let act: typeof import("react-dom/test-utils").act;
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -270,6 +270,20 @@ describe("Agent Profiles — filling a profile", () => {
     assert.match(dialog()!.textContent ?? "", /ship/);
     await click(buttonNamed("Import 1", dialog()!));
     assert.deepEqual(calls("take")[0]!.args, ["p1", "imp1", { revision: "1", picks: ["commands/ship.md"], agents: "all", onConflict: "fail" }]);
+  });
+
+  it("Git: the Enter of an input-method candidate does not scan", async () => {
+    await openDeveloper();
+    await importFrom("From a Git repository");
+    const url = dialog()!.querySelector<HTMLInputElement>('input[type="url"]')!;
+    await type(url, "https://github.com/acme/repo");
+    key(url, { key: "Enter", isComposing: true });
+    key(url, { key: "Enter", keyCode: 229 });
+    await settle();
+    assert.equal(calls("scanGit").length, 0);
+    key(url, { key: "Enter" });
+    await settle();
+    assert.equal(calls("scanGit").length, 1);
   });
 
   it("Git: the URL cannot be changed while its scan runs", async () => {

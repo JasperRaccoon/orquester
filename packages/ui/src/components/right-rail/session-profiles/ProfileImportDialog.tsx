@@ -31,6 +31,7 @@ import {
 } from "@orquester/api";
 
 import { sanitizeAgentProfileSnapshot } from "../../../lib/agent-profile/sanitize";
+import { isComposingKey } from "../../../lib/ime";
 import { useSessionProfileList } from "../../../lib/session-profiles/hooks";
 import { agentLabel, PROFILE_KIND_LABELS, PROFILE_KIND_ORDER, scopeLabel } from "../../../lib/session-profiles/logic";
 import { sanitizeGlobalSource, sanitizeSessionProfileDetail, sanitizeSessionProfileImport } from "../../../lib/session-profiles/sanitize";
@@ -656,7 +657,7 @@ const ScanBody: React.FC<{ source: "git" | "upload" }> = ({ source }) => {
               setScanError(null);
             }}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && scan === null && !scanning) {
+              if (event.key === "Enter" && !isComposingKey(event) && scan === null && !scanning) {
                 event.preventDefault();
                 void scanGit();
               }
