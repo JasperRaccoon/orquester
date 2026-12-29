@@ -14,8 +14,7 @@
 // forced back to 0600 after every write. Records this build cannot read are written back verbatim.
 
 import { randomBytes } from "node:crypto";
-import { chmod, readFile, realpath, rename, stat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { chmod, readFile, rename } from "node:fs/promises";
 
 import {
   normalizeSecretCommand,
@@ -35,7 +34,6 @@ import type { CallerPrincipal } from "@orquester/api/agent-chat";
 import {
   createDefaultSecretsFile,
   parseSecretsFile,
-  secretScopeKey,
   serializeSecretsFile,
   SECRET_ALLOWED_COMMANDS_MAX,
   SECRET_ALLOWED_ID_PATTERN,
@@ -46,12 +44,10 @@ import {
   type StoredSecret,
   type StoredSecretAllowedCommand
 } from "@orquester/config";
-import { assertInsideFsRoot } from "@orquester/config/fs";
 
 import { writeFileAtomic } from "../agent-hooks.ts";
 import { GitService } from "../git.ts";
-import { describeProjectPath } from "../recent-projects.ts";
-import { repoKeyOf } from "../workflows/git-remote/remote-url.ts";
+import { repositoryKey, resolveProjectDirectory } from "../saved-prompts.ts";
 
 export class SecretsError extends Error {
   constructor(
@@ -84,7 +80,6 @@ export interface SecretsServiceOptions {
   /** After every change: names only. */
   publish?: (payload: SecretsChangedPayload) => void;
   logger?: SecretsLogger;
-  now?: () => number;
 }
 
 /** The secrets one run receives, resolved for its project: name → value (host-only). */
@@ -99,7 +94,7 @@ function newId(prefix: "sec" | "cmd"): string {
   return `${prefix}_${randomBytes(12).toString("base64url")}`;
 }
 
-function excerpt(value: string, max = 120): string {
+function excerpt(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
@@ -176,12 +171,10 @@ export class SecretsService {
   private blockedReason: string | null = null;
   private readonly logger: SecretsLogger;
   private readonly git: Pick<GitService, "remoteUrl" | "topLevel">;
-  private readonly now: () => number;
 
   constructor(private readonly options: SecretsServiceOptions) {
     this.logger = options.logger ?? console;
     this.git = options.git ?? new GitService();
-    this.now = options.now ?? Date.now;
   }
 
   async load(): Promise<void> {
@@ -196,24 +189,19 @@ export class SecretsService {
       this.block(`secrets.json could not be read (${code ?? "unknown error"})`);
       return;
     }
-    let raw: unknown;
     try {
-      raw = JSON.parse(text);
-    } catch {
-      raw = undefined;
-    }
-    // A newer build's file (another version): never moved aside or written over — read-only until it is back.
-    const version = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as { version?: unknown }).version : undefined;
-    if (typeof version === "number" && version !== 1) {
-      this.block(`secrets.json is version ${version}, which this build cannot read`);
-      return;
-    }
-    try {
-      this.data = parseSecretsFile(JSON.parse(text));
+      const raw: unknown = JSON.parse(text);
+      // A newer build's file (another version): never moved aside or written over — read-only until it is back.
+      const version = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as { version?: unknown }).version : undefined;
+      if (typeof version === "number" && version !== 1) {
+        this.block(`secrets.json is version ${version}, which this build cannot read`);
+        return;
+      }
+      this.data = parseSecretsFile(raw);
     } catch (error) {
       // A JSON parse error names a position only: it never quotes a value.
       const detail = error instanceof SyntaxError ? "not JSON" : error instanceof Error ? error.message : "invalid";
-      const aside = `${this.options.file}.corrupt-${new Date(this.now()).toISOString().replace(/[:.]/g, "-")}`;
+      const aside = `${this.options.file}.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}`;
       try {
         await rename(this.options.file, aside);
       } catch (moveError) {
@@ -221,7 +209,6 @@ export class SecretsService {
         this.block(`secrets.json is unreadable (${detail}) and could not be moved aside (${code ?? "unknown error"})`);
         return;
       }
-      this.data = createDefaultSecretsFile();
       this.logger.warn(`secrets.json is unreadable (${detail}); moved it to ${aside} and started with no secrets.`);
       return;
     }
@@ -253,7 +240,7 @@ export class SecretsService {
   /** The project's secrets (its folder's and its repo's) and the global ones; without a project, the global ones. */
   async list(projectPath: unknown): Promise<SecretsListResponse> {
     const project = projectPath === undefined || projectPath === null || projectPath === "" ? null : await this.resolveProjectPath(projectPath);
-    const repoKey = await this.repositoryKey(project);
+    const repoKey = await repositoryKey(this.git, project);
     const secrets = this.data.secrets
       .filter((secret) => secret.projectPath === null || (project !== null && this.applies(secret, project, repoKey)))
       .map((secret) => this.summary(secret))
@@ -268,7 +255,7 @@ export class SecretsService {
    */
   async resolveForRun(names: readonly string[], projectPath: string | null): Promise<ResolvedRunSecrets> {
     const project = projectPath === null ? null : await this.resolveProjectPath(projectPath).catch(() => null);
-    const repoKey = await this.repositoryKey(project);
+    const repoKey = await repositoryKey(this.git, project);
     const secrets: StoredSecret[] = [];
     const values: Record<string, string> = Object.create(null) as Record<string, string>;
     const missing: string[] = [];
@@ -323,13 +310,13 @@ export class SecretsService {
       const name = checkName(fields.name);
       const value = checkValue(fields.value);
       const projectPath = fields.projectPath === undefined || fields.projectPath === null ? null : await this.resolveProjectPath(fields.projectPath);
-      const repoKey = await this.repositoryKey(projectPath);
+      const repoKey = await repositoryKey(this.git, projectPath);
       if (this.data.secrets.length + this.data.rejected.length >= SECRETS_MAX) {
         throw new SecretsError(409, "SECRETS_FULL", `There are ${SECRETS_MAX} secrets already; delete one first.`);
       }
       this.requireFreeName(name, projectPath, repoKey, null);
-      const at = new Date(this.now()).toISOString();
-      const secret: StoredSecret = { id: newId("sec"), name, projectPath, ...(repoKey !== null ? { repoKey } : { repoKey: null }), value, createdAt: at, updatedAt: at, allowed: [] };
+      const at = new Date().toISOString();
+      const secret: StoredSecret = { id: newId("sec"), name, projectPath, repoKey, value, createdAt: at, updatedAt: at, allowed: [] };
       const next = cloneFile(this.data);
       next.secrets.push(secret);
       await this.commit(next, { id: secret.id });
@@ -351,7 +338,7 @@ export class SecretsService {
         secret.name = name;
       }
       if (fields.value !== undefined) secret.value = checkValue(fields.value);
-      secret.updatedAt = new Date(this.now()).toISOString();
+      secret.updatedAt = new Date().toISOString();
       await this.commit(next, { id });
       return this.summary(secret);
     });
@@ -384,7 +371,7 @@ export class SecretsService {
       );
       if (!same) {
         this.requireRoomForCommand(secret);
-        secret.allowed.push({ id: newId("cmd"), command, machineId, cwd, envNames, createdAt: new Date(this.now()).toISOString(), source: "user" });
+        secret.allowed.push({ id: newId("cmd"), command, machineId, cwd, envNames, createdAt: new Date().toISOString(), source: "user" });
         await this.commit(next, { id });
       }
       return this.summary(secret);
@@ -472,7 +459,7 @@ export class SecretsService {
           envNames,
           exact: true,
           ...(pin !== undefined ? { projectPath: pin } : {}),
-          createdAt: new Date(this.now()).toISOString(),
+          createdAt: new Date().toISOString(),
           source: "card"
         });
         changed.push(id);
@@ -492,7 +479,7 @@ export class SecretsService {
     return this.serial(async () => {
       if (this.blockedReason !== null) return;
       const next = cloneFile(this.data);
-      const at = new Date(this.now()).toISOString();
+      const at = new Date().toISOString();
       const changed: string[] = [];
       for (const id of secretIds) {
         const secret = next.secrets.find((entry) => entry.id === id);
@@ -556,7 +543,7 @@ export class SecretsService {
       if (secret.id === except || secret.name !== name) return false;
       if (projectPath === null) return secret.projectPath === null;
       if (secret.projectPath === null) return false;
-      return secret.projectPath === projectPath || (repoKey !== null && secret.repoKey === repoKey) || secretScopeKey(secret) === secretScopeKey({ projectPath, repoKey });
+      return secret.projectPath === projectPath || (repoKey !== null && secret.repoKey === repoKey);
     });
     if (taken) {
       throw new SecretsError(409, "SECRET_EXISTS", `There is already a ${projectPath === null ? "global" : "project"} secret named ${name}. Replace its value instead.`);
@@ -601,7 +588,6 @@ export class SecretsService {
 
   /** Persist `next` (inside {@link serial}), then make it the live data and tell clients. A failed write changes nothing. */
   private async commit(next: SecretsFile, ...changes: SecretsChangedPayload[]): Promise<void> {
-    if (this.blockedReason !== null) throw new SecretsError(503, "SECRETS_UNAVAILABLE", `Secrets are read-only: ${this.blockedReason}.`);
     try {
       await writeFileAtomic(this.options.file, `${JSON.stringify(serializeSecretsFile(next), null, 2)}\n`, 0o600, false);
       await chmod(this.options.file, 0o600);
@@ -620,47 +606,15 @@ export class SecretsService {
     }
   }
 
-  /**
-   * The stored form of a secret's project, as saved prompts store theirs: exactly
-   * `<workspacesDir>/<workspace>/<project>`, realpath'd inside the sandbox root, an existing
-   * directory; spelled as `ProjectSummary.path` (the raw join, symlinks not resolved).
-   */
-  async resolveProjectPath(value: unknown): Promise<string> {
-    if (typeof value !== "string" || value.length === 0 || !isAbsolute(value)) {
-      throw invalid("projectPath must be an absolute project directory, or null for a global secret.");
-    }
-    const workspacesDir = this.options.workspacesDir();
-    const described = describeProjectPath(workspacesDir, value);
-    if (!described) throw invalid(`projectPath must be a project directory, <workspaces>/<workspace>/<project>: ${excerpt(value)}`);
-    const path = join(workspacesDir, described.workspace, described.name);
-    try {
-      await assertInsideFsRoot(this.options.fsRoot(), path);
-    } catch {
-      throw invalid(`projectPath is outside the sandbox: ${excerpt(value)}`);
-    }
-    let isDirectory = false;
-    try {
-      isDirectory = (await stat(path)).isDirectory();
-    } catch {
-      // Missing or unreadable: not a project.
-    }
-    if (!isDirectory) throw invalid(`projectPath is not an existing directory: ${excerpt(value)}`);
-    return path;
-  }
-
-  /** The project's repo identity: only a project that IS its repository's top level has one (as saved prompts). */
-  private async repositoryKey(project: string | null): Promise<string | null> {
-    if (project === null) return null;
-    try {
-      const top = await this.git.topLevel(project);
-      if (top === null) return null;
-      const [topReal, projectReal] = await Promise.all([realpath(top), realpath(project)]);
-      if (topReal !== projectReal) return null;
-      const remote = await this.git.remoteUrl(project);
-      return remote === null ? null : repoKeyOf(remote);
-    } catch {
-      return null;
-    }
+  /** The stored form of a secret's project, as saved prompts store theirs. */
+  resolveProjectPath(value: unknown): Promise<string> {
+    return resolveProjectDirectory(value, {
+      workspacesDir: this.options.workspacesDir(),
+      fsRoot: this.options.fsRoot(),
+      owner: "secret",
+      quoteMax: 120,
+      refuse: invalid
+    });
   }
 }
 
