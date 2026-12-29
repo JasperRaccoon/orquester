@@ -1,7 +1,7 @@
 //! Port of packages/config/src/index.ts: `browsers.json`, `desktops.json`, `todos.json`, `recent-projects.json`,
 //! `saved-prompts.json` and `push.json`.
-use indexmap::IndexMap;
 use super::auth_sessions::{first_problem, read_records, without_keys};
+use indexmap::IndexMap;
 use rt::json::{self, Value};
 use rt::{Error, num, string_enum};
 use serde::{Deserialize, Serialize};
