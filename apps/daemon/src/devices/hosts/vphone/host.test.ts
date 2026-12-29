@@ -382,6 +382,28 @@ test("after a restart the host reattaches to a running VM from its record", asyn
   assert.ok(!mac.execs.some((exec) => exec.args[1] === "launch"));
 });
 
+test("a VM that does not answer after a restart keeps neither the others nor a cancelled list waiting", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "orq-vphone-"));
+  const token = "a".repeat(64);
+  let answer = () => undefined as void;
+  const silent = await startFakeVphoned({ token, rpc: RPC, healthAfter: new Promise<void>((resolve) => { answer = resolve; }) });
+  const live = await startFakeVphoned({ token, rpc: RPC });
+  cleanups.push(() => silent.close(), () => live.close());
+  await mkdir(join(dir, "state"), { recursive: true });
+  for (const [id, vphoned] of [["lease11", silent], ["lease12", live]] as const) {
+    await writeFile(join(dir, "state", `orq-${id}.json`), JSON.stringify({ name: `orq-${id}`, leaseId: id, boxPort: vphoned.port, token, procId: `vphone-orq-${id}`, osVersion: "iOS 26.1" }));
+  }
+  const { host, logs } = await setup({}, {}, [lease("lease11", "orq-lease11"), lease("lease12", "orq-lease12")], dir);
+  await live.waitForCall("device.screen");
+  assert.ok(!logs.some((line) => line.includes("did not answer after a restart")), "the silent VM was still being tried");
+  const caller = new AbortController();
+  const listing = host.listDevices(caller.signal);
+  caller.abort(new Error("gone"));
+  await assert.rejects(listing, /gone/);
+  answer();
+  assert.deepEqual((await host.listDevices()).map((device) => device.id).sort(), ["orq-lease11", "orq-lease12"]);
+});
+
 test("a VM that did not answer once after a restart is attached the next time the devices are listed", async () => {
   const dir = await mkdtemp(join(tmpdir(), "orq-vphone-"));
   const token = "a".repeat(64);

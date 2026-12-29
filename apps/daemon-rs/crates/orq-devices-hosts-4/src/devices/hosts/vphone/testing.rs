@@ -137,6 +137,8 @@ pub struct FakeVphonedOptions {
     pub unhealthy_first: i64,
     /// Told of each such 503 (TS wraps the real client's `health` to see its failures).
     pub on_unhealthy: Option<Rc<dyn Fn()>>,
+    /// The `/v1/health` answers wait for this.
+    pub health_after: Option<Deferred<()>>,
     /// The `/v1/events` answers wait for this.
     pub answers_after: Option<Deferred<()>>,
 }
@@ -348,12 +350,22 @@ pub async fn start_fake_vphoned(options: FakeVphonedOptions) -> rt::Result<Rc<Fa
         let chunks = Rc::new(RefCell::new(Vec::<u8>::new()));
         let into = chunks.clone();
         request.on_data(move |chunk| into.borrow_mut().extend_from_slice(chunk));
-        let (serving, whole, response) = (serving.clone(), request.downgrade(), response.clone());
+        let (serving, whole, response, url) = (serving.clone(), request.downgrade(), response.clone(), request.url());
         request.on_end(move || {
-            if let Some(request) = whole.upgrade()
-                && let Err(error) = serving.serve(&request, chunks.take(), &response)
-            {
-                rt::tick::uncaught(&error);
+            let Some(request) = whole.upgrade() else { return };
+            let (guest, body, response) = (serving.clone(), chunks.take(), response.clone());
+            let answer = move || {
+                if let Err(error) = guest.serve(&request, body, &response) {
+                    rt::tick::uncaught(&error);
+                }
+            };
+            match serving.options.health_after.clone().filter(|_| url == "/v1/health") {
+                Some(after) => rt::spawn(async move {
+                    after.promise().await;
+                    answer();
+                })
+                .detach(),
+                None => answer(),
             }
         });
     });

@@ -113,6 +113,8 @@ export interface FakeVphonedOptions {
   rpc?: Record<string, unknown | ((params: Record<string, unknown>) => unknown)>;
   /** Answer health with 503 this many times first (a guest still booting). */
   unhealthyFirst?: number;
+  /** The `/v1/health` answers wait for this. */
+  healthAfter?: Promise<void>;
   /** The `/v1/events` answers wait for this. */
   answersAfter?: Promise<void>;
 }
@@ -175,9 +177,10 @@ export async function startFakeVphoned(options: FakeVphonedOptions): Promise<Fak
     const url = new URL(request.url ?? "/", "http://vphoned");
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
+    request.on("end", async () => {
       const body = Buffer.concat(chunks);
       if (request.method === "GET" && url.pathname === "/v1/health") {
+        await options.healthAfter;
         if (unhealthy > 0) {
           unhealthy -= 1;
           return void response.writeHead(503).end();

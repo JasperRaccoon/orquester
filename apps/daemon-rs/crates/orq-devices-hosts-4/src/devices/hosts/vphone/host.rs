@@ -21,6 +21,7 @@ use super::readiness::{
 };
 use super::snapshot::VphoneSnapshot;
 use async_trait::async_trait;
+use futures::future::{Either, join_all, select};
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
     BoxDetachSpec, BoxProcReleaseParams, BoxProcSignalParams, DeviceCapacity, DeviceHostBoxInfo, DeviceHostKind, DeviceHostReadiness, DeviceHostStatus,
@@ -49,6 +50,7 @@ use rt::{Deferred, Error, Promise, num};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashSet, VecDeque};
+use std::pin::pin;
 use std::rc::{Rc, Weak};
 
 pub use super::cli::VphoneBoxLink;
@@ -603,35 +605,38 @@ impl VphoneDeviceHost {
 
     async fn reattach_once(&self) {
         let Some(link) = (self.deps.link)().filter(|link| link.connected()) else { return };
-        for lease in (self.deps.active_leases)() {
-            let Some(name) = lease.device_id.filter(|name| !name.is_empty() && !self.machines.borrow().contains_key(name) && is_ours(name)) else { continue };
-            let Some(record) = self.load_record(&name).await else { continue };
-            record.lease_id.replace(lease.id.clone());
-            let attached: rt::Result<()> = async {
-                let forward = link.forward_to_host(record.box_port.get(), Default::default()).await?;
-                let client = Rc::new(VphoneGuestClient::new(VphoneGuestEndpoint { port: forward.host_port(), token: record.token.clone() }));
-                record.forward.replace(Some(forward));
-                record.client.replace(Some(client.clone()));
-                client.health(VphoneCallOptions { signal: None, timeout_ms: Some(10_000) }).await?;
-                record.screen.set(read_screen(&client, None).await);
-                Ok(())
-            }
-            .await;
-            if let Err(error) = attached {
-                record.close_forward().await;
-                self.warn(format!("[devices] research iPhone {name} did not answer after a restart"), error.message());
-                continue;
-            }
-            if self.disposed.get() || !(self.deps.active_leases)().iter().any(|active| active.id == lease.id) {
-                record.close_forward().await;
-                continue;
-            }
-            if !lease.os_version.is_empty() {
-                record.os_version.replace(lease.os_version);
-            }
-            self.machines.borrow_mut().insert(name, record);
-            self.emit();
+        // Together: each VM that does not answer takes its whole timeout.
+        join_all((self.deps.active_leases)().into_iter().map(|lease| self.reattach_lease(&link, lease))).await;
+    }
+
+    async fn reattach_lease(&self, link: &Rc<VphoneBoxLink>, lease: StoredDeviceLease) {
+        let Some(name) = lease.device_id.filter(|name| !name.is_empty() && !self.machines.borrow().contains_key(name) && is_ours(name)) else { return };
+        let Some(record) = self.load_record(&name).await else { return };
+        record.lease_id.replace(lease.id.clone());
+        let attached: rt::Result<()> = async {
+            let forward = link.forward_to_host(record.box_port.get(), Default::default()).await?;
+            let client = Rc::new(VphoneGuestClient::new(VphoneGuestEndpoint { port: forward.host_port(), token: record.token.clone() }));
+            record.forward.replace(Some(forward));
+            record.client.replace(Some(client.clone()));
+            client.health(VphoneCallOptions { signal: None, timeout_ms: Some(10_000) }).await?;
+            record.screen.set(read_screen(&client, None).await);
+            Ok(())
         }
+        .await;
+        if let Err(error) = attached {
+            record.close_forward().await;
+            self.warn(format!("[devices] research iPhone {name} did not answer after a restart"), error.message());
+            return;
+        }
+        if self.disposed.get() || !(self.deps.active_leases)().iter().any(|active| active.id == lease.id) {
+            record.close_forward().await;
+            return;
+        }
+        if !lease.os_version.is_empty() {
+            record.os_version.replace(lease.os_version);
+        }
+        self.machines.borrow_mut().insert(name, record);
+        self.emit();
     }
 
     fn record_path(&self, name: &str) -> String {
@@ -793,8 +798,16 @@ impl DeviceHost for VphoneDeviceHost {
         None
     }
     /// Leases whose VM is not attached yet are tried first: a device missing here ends its lease.
-    async fn list_devices(&self, _signal: Option<&AbortSignal>) -> rt::Result<Vec<DeviceSummary>> {
-        self.reattach().await;
+    async fn list_devices(&self, signal: Option<&AbortSignal>) -> rt::Result<Vec<DeviceSummary>> {
+        let tried = self.reattach();
+        match signal {
+            Some(signal) => {
+                if let Either::Left((reason, _)) = select(pin!(signal.wait()), tried).await {
+                    return Err(reason);
+                }
+            }
+            None => tried.await,
+        }
         let summary = |machine: &Rc<VphoneMachineRecord>| DeviceSummary {
             key: device_key(&self.id, &machine.name),
             host_id: self.id.clone(),

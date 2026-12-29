@@ -38,6 +38,7 @@ import {
 import type { StoredDeviceLease } from "@orquester/config";
 import { asRecord } from "@orquester/config/json";
 
+import { abortable } from "../../../abortable.ts";
 import type { BoxConnection, BoxHostForward, BoxProcess } from "../../../boxes/contracts.ts";
 import { DeviceError, errorText, isDeviceError } from "../../errors.ts";
 import type {
@@ -303,8 +304,9 @@ export class VphoneDeviceHost implements DeviceHost {
   }
 
   /** Leases whose VM is not attached yet are tried first: a device missing here ends its lease. */
-  async listDevices(): Promise<DeviceSummary[]> {
-    await this.reattach();
+  async listDevices(signal?: AbortSignal): Promise<DeviceSummary[]> {
+    const tried = this.reattach();
+    await (signal ? abortable(tried, signal, () => signal.reason) : tried);
     return [...this.machines.values()].map((machine) => ({
       key: deviceKey(this.id, machine.name),
       hostId: this.id,
@@ -661,28 +663,31 @@ export class VphoneDeviceHost implements DeviceHost {
   private async reattachOnce(): Promise<void> {
     const link = this.deps.link();
     if (!link?.connected) return;
-    for (const lease of this.deps.activeLeases()) {
-      const name = lease.deviceId;
-      if (!name || this.machines.has(name) || !this.isOurs(name)) continue;
-      const record = await this.loadRecord(name);
-      if (!record) continue;
-      record.leaseId = lease.id;
-      try {
-        record.forward = await link.forwardToHost(record.boxPort);
-        record.client = new VphoneGuestClient({ port: record.forward.hostPort, token: record.token });
-        await record.client.health({ timeoutMs: 10_000 });
-        record.screen = await readScreen(record.client);
-        if (this.disposed || !this.deps.activeLeases().some((active) => active.id === lease.id)) {
-          await record.forward.close().catch(() => undefined);
-          continue;
-        }
-        record.osVersion = lease.osVersion || record.osVersion;
-        this.machines.set(name, record);
-        this.emit();
-      } catch (error) {
-        await record.forward?.close().catch(() => undefined);
-        this.deps.logger.warn(`[devices] research iPhone ${name} did not answer after a restart`, errorText(error));
+    // Together: each VM that does not answer takes its whole timeout.
+    await Promise.all(this.deps.activeLeases().map((lease) => this.reattachLease(link, lease)));
+  }
+
+  private async reattachLease(link: VphoneBoxLink, lease: StoredDeviceLease): Promise<void> {
+    const name = lease.deviceId;
+    if (!name || this.machines.has(name) || !this.isOurs(name)) return;
+    const record = await this.loadRecord(name);
+    if (!record) return;
+    record.leaseId = lease.id;
+    try {
+      record.forward = await link.forwardToHost(record.boxPort);
+      record.client = new VphoneGuestClient({ port: record.forward.hostPort, token: record.token });
+      await record.client.health({ timeoutMs: 10_000 });
+      record.screen = await readScreen(record.client);
+      if (this.disposed || !this.deps.activeLeases().some((active) => active.id === lease.id)) {
+        await record.forward.close().catch(() => undefined);
+        return;
       }
+      record.osVersion = lease.osVersion || record.osVersion;
+      this.machines.set(name, record);
+      this.emit();
+    } catch (error) {
+      await record.forward?.close().catch(() => undefined);
+      this.deps.logger.warn(`[devices] research iPhone ${name} did not answer after a restart`, errorText(error));
     }
   }
 

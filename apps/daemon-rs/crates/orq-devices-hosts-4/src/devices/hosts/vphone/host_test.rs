@@ -539,6 +539,33 @@ async fn after_a_restart_the_host_reattaches_to_a_running_vm_from_its_record() {
     vphoned.close().await;
 }
 
+/// "a VM that does not answer after a restart keeps neither the others nor a cancelled list waiting"
+#[rt::test]
+async fn a_vm_that_does_not_answer_after_a_restart_keeps_nobody_waiting() {
+    let dir = temp_dir("orq-vphone-");
+    let token = "a".repeat(64);
+    let answer = Deferred::new();
+    let options = || FakeVphonedOptions { token: token.clone(), rpc: rpc(), ..Default::default() };
+    let silent = start_fake_vphoned(FakeVphonedOptions { health_after: Some(answer.clone()), ..options() }).await.unwrap();
+    let live = start_fake_vphoned(options()).await.unwrap();
+    write_record(&dir, "lease11", silent.port, &token);
+    write_record(&dir, "lease12", live.port, &token);
+    let leases = vec![lease("lease11", "orq-lease11"), lease("lease12", "orq-lease12")];
+    let w = setup(SetupOptions { leases, dir: Some(dir), ..Default::default() }).await;
+    live.wait_for_call("device.screen", 0).await;
+    assert!(!w.logs.text().contains("did not answer after a restart"), "the silent VM was still being tried");
+    let caller = AbortController::new();
+    caller.abort_with(Error::new("gone"));
+    assert_eq!(w.host.list_devices(Some(&caller.signal())).await.unwrap_err().message(), "gone");
+    answer.resolve(());
+    let mut devices: Vec<_> = w.host.list_devices(None).await.unwrap().into_iter().map(|device| device.id).collect();
+    devices.sort();
+    assert_eq!(devices, ["orq-lease11", "orq-lease12"]);
+    w.close().await;
+    silent.close().await;
+    live.close().await;
+}
+
 /// "a VM that did not answer once after a restart is attached the next time the devices are listed"
 #[rt::test]
 async fn a_vm_that_did_not_answer_once_after_a_restart_is_attached_the_next_time_the_devices_are_listed() {
