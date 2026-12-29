@@ -6,7 +6,6 @@
 use super::*;
 use orq_boxes_service_2::session_tools::instructions::KnowledgeGraphNames;
 use rt::console::Logger;
-use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
@@ -144,16 +143,11 @@ async fn for_session_is_fresh() {
 
 /// isWorker and ownerKindOf read the owner's kind whatever the owner union holds
 #[rt::test]
-async fn is_worker_and_owner_kind_of() {
+async fn is_worker_reads_the_owners_kind() {
     let (_, visibility) = world();
     assert!(visibility.is_worker("worker").await);
     for id in ["global", "workflow", "saas", "nobody", "throws"] {
         assert!(!visibility.is_worker(id).await, "{id}");
-    }
-    assert_eq!(owner_kind_of(&json!({ "kind": "knowledge-indexer", "runId": "r1" })).as_deref(), Some("knowledge-indexer"));
-    assert_eq!(owner_kind_of(&json!({ "kind": "workflow", "workflowId": "w", "runId": "r" })).as_deref(), Some("workflow"));
-    for owner in [json!(null), json!("workflow"), json!({ "kind": 3 }), json!({})] {
-        assert_eq!(owner_kind_of(&owner), None);
     }
 }
 

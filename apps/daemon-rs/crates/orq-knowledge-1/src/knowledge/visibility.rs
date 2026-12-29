@@ -34,7 +34,6 @@ use orq_boxes_service_2::session_tools::manifest::ManifestKnowledge;
 use orq_knowledge_linking_1::knowledge::ports::KnowledgeVisibilityPort;
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
 use orq_session_profiles_1::session_profiles::knowledge::ProfileKnowledgeSelection;
-use rt::json::Value;
 use rt::{Error, LocalBoxFuture, Result};
 use std::rc::Rc;
 
@@ -82,11 +81,6 @@ pub trait KnowledgeVisibilityDeps {
     fn logger(&self) -> Option<Rc<dyn KnowledgeLogger>> {
         None
     }
-}
-
-/// An owner record's `kind`, whatever the owner union holds (`WorkflowSessionOwner`, `KnowledgeSessionOwner`, a newer one).
-pub fn owner_kind_of(owner: &Value) -> Option<String> {
-    owner.as_object()?.get("kind")?.as_str().map(str::to_owned)
 }
 
 const NONE: KnowledgeVisibility = KnowledgeVisibility::Collections { ids: Vec::new() };
