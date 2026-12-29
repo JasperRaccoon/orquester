@@ -21,13 +21,6 @@ use std::rc::Rc;
 const STAMP: &str = "2026-11-10T12:00:00.000Z";
 const DECIDE: &str = "/api/workflow-runs/run-1/gates/gate-1/decide";
 
-/// `{ ...value, ...over }`.
-fn with(mut value: Value, over: Value) -> Value {
-    let Value::Object(over) = over else { panic!("not an object") };
-    value.as_object_mut().unwrap().extend(over);
-    value
-}
-
 struct Sandbox {
     _root: Root,
     api: Rc<FakeDaemonApi>,

@@ -32,12 +32,6 @@ const PREVIEW_WF: &str = "/api/workflows/wf-1/expression-preview";
 
 type Port = Rc<FakeApprovalPort>;
 
-/// `{ ...value, ...over }`.
-fn with(mut value: Value, over: Value) -> Value {
-    let Value::Object(over) = over else { panic!("not an object") };
-    value.as_object_mut().unwrap().extend(over);
-    value
-}
 /// `[...a, ...b]`.
 fn concat(mut a: Value, b: Value) -> Value {
     let Value::Array(b) = b else { panic!("not an array") };

@@ -24,12 +24,11 @@ use orq_root_7::daemon_index::{
 };
 use orq_session_profiles_1::session_profiles::store::{SessionProfileReader, StoredSessionProfile, StoredSessionProfileList};
 use rt::abort::AbortSignal;
-use rt::fs::{MkdirOptions, sync};
 use rt::json::{Value, to_value};
-use rt::testing::{TempDir, temp_dir};
 use rt::{Error, Result};
 use std::cell::RefCell;
 use std::rc::Rc;
+pub use orq_mcp_3::mcp::testing::{Root, list, pluck, text_of};
 pub use rt::json::with;
 
 #[path = "../common/mod.rs"]
@@ -219,29 +218,6 @@ pub async fn ticks(n: usize) {
     }
 }
 
-/// `realpath(mkdtemp(prefix))` with `dirs` in it, gone with the test.
-pub struct Root {
-    _dir: TempDir,
-    pub path: String,
-}
-impl Root {
-    pub fn new(prefix: &str, dirs: &[&str]) -> Self {
-        let dir = temp_dir(prefix);
-        let path = sync::realpath(dir.path()).unwrap();
-        let root = Self { _dir: dir, path };
-        for sub in dirs {
-            root.mkdir(sub);
-        }
-        root
-    }
-    pub fn join(&self, relative: &str) -> String {
-        format!("{}/{relative}", self.path)
-    }
-    pub fn mkdir(&self, relative: &str) {
-        sync::mkdir(&self.join(relative), MkdirOptions::RECURSIVE).unwrap();
-    }
-}
-
 /// The daemon's own client of `app`, over the sandbox `workspaces`; nothing else is wired.
 pub fn inject_api(app: &Fastify, workspaces: &str) -> Rc<InjectDaemonApi> {
     InjectDaemonApi::new(InjectDaemonApiOptions::new(app, Rc::new(Broadcaster::new()), workspaces, workspaces))
@@ -303,20 +279,4 @@ pub fn cards(port: &FakeApprovalPort) -> usize {
 /// Whether one of the card's sections of `kind` passes `test`.
 pub fn has_section(card: &Value, kind: &str, test: impl Fn(&Value) -> bool) -> bool {
     card["sections"].as_array().unwrap().iter().any(|section| section["kind"] == kind && test(section))
-}
-
-/// The entries of a list.
-#[track_caller]
-pub fn list(value: &Value) -> &[Value] {
-    value.as_array().unwrap()
-}
-
-/// One string field of each entry of a list.
-pub fn pluck(entries: &Value, key: &str) -> Vec<String> {
-    list(entries).iter().map(|entry| text_of(entry, key)).collect()
-}
-
-/// A string field, "" when it is no string.
-pub fn text_of(value: &Value, key: &str) -> String {
-    value[key].as_str().unwrap_or_default().to_owned()
 }

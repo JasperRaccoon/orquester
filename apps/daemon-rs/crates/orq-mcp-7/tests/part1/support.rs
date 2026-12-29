@@ -3,15 +3,15 @@
 use mcp_sdk::types::CallToolResult;
 use orq_contracts_1::mcp::daemon_api_contract::{DaemonApi, DaemonMethod, DaemonResponse};
 use orq_mcp_3::mcp::testing::{FakeDaemonApi, ResponderCall};
+pub use orq_mcp_3::mcp::testing::{Root, list, pluck, text_of};
 use orq_mcp_7::mcp::executor::{CallEnv, ExecutorDeps, ToolCall, execute_tool_call};
 use orq_mcp_catalog_1::mcp::catalog::approval_double::{FakeApprovalPort, test_caller};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
     AnyOrquesterTool, ApprovalPort, ApprovalRequest, CallContext, CallTurn, ScopeContext, ThreadCaller, ToolCaller,
 };
 use rt::abort::AbortSignal;
-use rt::fs::{MkdirOptions, sync};
 use rt::json;
-use rt::testing::{TempDir, temp_dir};
+pub use rt::json::with;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -36,29 +36,6 @@ pub fn chat_of(project: &str) -> ThreadCaller {
         workspace: project.rsplit('/').nth(1).unwrap_or_default().into(),
         cwd: if project.is_empty() { "/".into() } else { project.into() },
         ..test_caller()
-    }
-}
-
-/// `realpath(mkdtemp(prefix))` with `dirs` in it, gone with the test.
-pub struct Root {
-    _dir: TempDir,
-    pub path: String,
-}
-impl Root {
-    pub fn new(prefix: &str, dirs: &[&str]) -> Self {
-        let dir = temp_dir(prefix);
-        let path = sync::realpath(dir.path()).unwrap();
-        for sub in dirs {
-            sync::mkdir(&format!("{path}/{sub}"), MkdirOptions::RECURSIVE).unwrap();
-        }
-        Self { _dir: dir, path }
-    }
-    pub fn join(&self, relative: &str) -> String {
-        format!("{}/{relative}", self.path)
-    }
-    /// `writeFile(join(root, relative), data)`; its directory exists.
-    pub fn write(&self, relative: &str, data: impl AsRef<[u8]>) {
-        sync::write_file(&self.join(relative), data).unwrap();
     }
 }
 
@@ -123,26 +100,6 @@ pub fn code(result: &CallToolResult) -> String {
 
 pub fn message(result: &CallToolResult) -> String {
     text_of(&body(result), "message")
-}
-
-/// A string field, "" when it is no string.
-pub fn text_of(value: &Value, key: &str) -> String {
-    value[key].as_str().unwrap_or_default().to_owned()
-}
-
-/// `{ ...value, ...patch }`.
-pub fn with(mut value: Value, patch: Value) -> Value {
-    json::spread(value.as_object_mut().unwrap(), &patch);
-    value
-}
-
-pub fn list(value: &Value) -> &[Value] {
-    value.as_array().unwrap()
-}
-
-/// One field of each entry of a list.
-pub fn pluck(entries: &Value, key: &str) -> Vec<String> {
-    list(entries).iter().map(|entry| text_of(entry, key)).collect()
 }
 
 /// Checks the refusal's code; its message.
