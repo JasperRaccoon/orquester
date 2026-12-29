@@ -1909,9 +1909,9 @@ export function createIngestion(options: IngestionOptions): Ingestion {
       files: [],
       // The turn's REAL anchor, or null — never a synthesised one. The
       // `itemId` on a `turn.diff.updated` frame names the diff item, not an
-      // assistant message, so `assistant:<diffItemId>` used to name a message
+      // assistant message, so `assistant:<diffItemId>` would name a message
       // that never exists; the fold's `payload.assistantMessageId ??
-      // turn.assistantMessageId` then made that phantom permanent, because
+      // turn.assistantMessageId` would make that phantom permanent, because
       // `stampAssistantMessage` only ever fills a null. Emitting null lets the
       // fold keep what it stamped from the real assistant message.
       assistantMessageId: activeSegmentId(state, turnId, "assistant"),
