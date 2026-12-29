@@ -16,12 +16,14 @@
  */
 
 import { spawn } from "node:child_process";
-import { readFileSync, watch } from "node:fs";
+import { existsSync, readdirSync, readFileSync, watch } from "node:fs";
 import { dirname } from "node:path";
 
 const scenario = process.env.GROK_MOCK_SCENARIO ?? "happy";
 const agentVersion = process.env.GROK_MOCK_VERSION ?? "1.0.34";
 const sessionId = "01a0c19e-de22-78c0-a72a-7e230ccfbec0";
+/** The project's own commands, one file each, as the CLI lists them beside its built-in ones. */
+const projectCommands = existsSync(".grok/commands") ? readdirSync(".grok/commands").map((file) => file.replace(/\.md$/, "")) : [];
 
 /**
  * `GROK_MOCK_SCENARIO=replay` plays a recorded capture back
@@ -281,7 +283,8 @@ function handle(frame) {
           { name: "compact", description: "Compress conversation history" },
           { name: "always-approve", description: "Toggle always-approve mode" },
           { name: "context", description: "Show context window usage" },
-          { name: "loop", description: "Run a loop" }
+          { name: "loop", description: "Run a loop" },
+          ...projectCommands.map((name) => ({ name, description: "A command of this project" }))
         ]
       }
     });

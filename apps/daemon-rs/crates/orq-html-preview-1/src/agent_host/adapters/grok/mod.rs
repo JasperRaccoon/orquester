@@ -701,17 +701,20 @@ impl GrokAdapter {
     fn with_workspaces(&self, mut snapshot: ProviderSnapshot) -> ProviderSnapshot {
         // A live session's `available_commands_update` carries the REAL catalog (69 commands against the 7 `initialize` advertises), so any live
         // session beats the probe, and the last update wins because the list grows as plugins load (observation 20). Only a Global session's: an
-        // Agent Profile's or a box's list names commands no other chat has.
-        let sessions = self.all_sessions();
-        let global = sessions.iter().filter(|session| session.is_global());
-        let live = global.map(|session| session.slash_commands()).find(|commands| !commands.is_empty());
-        if let Some(live) = live {
-            snapshot.slash_commands = merge_commands(&snapshot.slash_commands, &live);
-        }
+        // Agent Profile's or a box's list names commands no other chat has. A project's own session beats another project's: the list holds the
+        // project's commands.
+        let mut live = self.all_sessions();
+        live.retain(|session| session.is_global() && !session.slash_commands().is_empty());
+        let probed = std::mem::take(&mut snapshot.slash_commands);
+        let commands_in = |cwd: Option<&str>| {
+            let own = live.iter().find(|session| session.summary().cwd.as_deref() == cwd);
+            own.or(live.first()).map_or_else(|| probed.clone(), |session| merge_commands(&probed, &session.slash_commands()))
+        };
+        snapshot.slash_commands = commands_in(None);
         let overlays = self.workspace_snapshots.borrow();
         if !overlays.is_empty() {
             snapshot.origin = snapshot.origin.then("workspaceSnapshots");
-            let with_commands = |overlay: &WorkspaceSnapshot| WorkspaceSnapshot { slash_commands: snapshot.slash_commands.clone(), ..overlay.clone() };
+            let with_commands = |overlay: &WorkspaceSnapshot| WorkspaceSnapshot { slash_commands: commands_in(Some(&overlay.cwd)), ..overlay.clone() };
             snapshot.workspace_snapshots = Some(overlays.values().map(with_commands).collect());
         }
         snapshot

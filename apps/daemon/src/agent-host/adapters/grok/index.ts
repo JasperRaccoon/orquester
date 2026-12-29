@@ -837,16 +837,17 @@ class GrokAdapter implements AgentAdapter {
     // 69 commands against the 7 `initialize` advertises — so any live session
     // beats the probe, and the last update wins because the list grows as
     // plugins load (observation 20). Only a Global session's: an Agent
-    // Profile's or a box's list names commands no other chat has.
-    const live = [...this.sessions.values()]
-      .filter((session) => session.isGlobal)
-      .map((session) => session.slashCommands)
-      .find((list) => list.length > 0);
-    const slashCommands = live === undefined ? snapshot.slashCommands : mergeCommands(snapshot.slashCommands, live);
-    const overlays = [...this.workspaceSnapshots.values()].map((overlay) => ({ ...overlay, slashCommands }));
+    // Profile's or a box's list names commands no other chat has. A project's
+    // own session beats another project's: the list holds the project's commands.
+    const live = [...this.sessions.values()].filter((session) => session.isGlobal && session.slashCommands.length > 0);
+    const commandsIn = (cwd?: string): SlashCommand[] => {
+      const session = live.find((candidate) => candidate.summary.cwd === cwd) ?? live[0];
+      return session === undefined ? snapshot.slashCommands : mergeCommands(snapshot.slashCommands, session.slashCommands);
+    };
+    const overlays = [...this.workspaceSnapshots.values()].map((overlay) => ({ ...overlay, slashCommands: commandsIn(overlay.cwd) }));
     return {
       ...snapshot,
-      slashCommands,
+      slashCommands: commandsIn(),
       ...(overlays.length === 0 ? {} : { workspaceSnapshots: overlays })
     };
   }

@@ -402,12 +402,9 @@ async fn an_autocompact_limit_is_the_processs_threshold() {
     r.dispose().await;
 }
 
-/// the session's own catalog: its live commands and the skills `grok inspect` lists under its env (Agent Profiles composer)
-#[rt::test]
-async fn the_sessions_own_catalog() {
-    // A `grok` that answers `inspect` itself (skills under the env's GROK_HOME, so the test sees the session's own env was used) and hands everything
-    // else to the mock ACP peer.
-    let dir = temp_dir("grok-catalog-");
+/// A `grok` that answers `inspect` itself (skills under the env's GROK_HOME, so a test sees the session's own env was used) and hands everything
+/// else to the mock ACP peer.
+fn inspecting_grok(dir: &TempDir) -> String {
     let skills = r#"{"skills":[{"name":"profile-skill","description":"Mine","source":{"type":"user","path":"%s/skills/s1/SKILL.md"}}]}"#;
     let lines = [
         "#!/bin/sh".to_owned(),
@@ -422,6 +419,14 @@ async fn the_sessions_own_catalog() {
     ];
     let bin = dir.write("grok", lines.join("\n"));
     fs::chmod(&bin, 0o755).unwrap();
+    bin
+}
+
+/// the session's own catalog: its live commands and the skills `grok inspect` lists under its env (Agent Profiles composer)
+#[rt::test]
+async fn the_sessions_own_catalog() {
+    let dir = temp_dir("grok-catalog-");
+    let bin = inspecting_grok(&dir);
     let r = rig_with(RigOptions { bin: Some(Some(bin)), env: vec![("GROK_HOME", dir.join("home"))], ..Default::default() }).await;
     assert_eq!(r.adapter.session_catalog("t1").await.unwrap(), None, "no session");
     r.start().await;
@@ -445,6 +450,32 @@ async fn the_sessions_own_catalog() {
     assert!(!refused(&catalog_names), "the refused names stay out");
     let path = dir.join("home/skills/s1/SKILL.md");
     assert_eq!(catalog["skills"], json!([{ "name": "profile-skill", "path": path, "enabled": true, "scope": "user", "description": "Mine" }]));
+    r.dispose().await;
+}
+
+/// a project's menu offers the commands of its own chat, not of another project's
+#[rt::test]
+async fn a_projects_menu_offers_the_commands_of_its_own_chat() {
+    let dir = temp_dir("grok-projects-");
+    let r = rig_with(RigOptions { bin: Some(Some(inspecting_grok(&dir))), ..Default::default() }).await;
+    for (thread_id, command) in [("t1", "deploy-a"), ("t2", "deploy-b")] {
+        let cwd = join(&[&r.cwd, thread_id]);
+        let commands = join(&[&cwd, ".grok", "commands"]);
+        fs::mkdir(&commands, MkdirOptions::RECURSIVE).unwrap();
+        fs::write_file(&join(&[&commands, &format!("{command}.md")]), "Deploy.").unwrap();
+        r.open(StartSessionInput { thread_id: thread_id.to_owned(), cwd: cwd.clone(), ..r.input() }).await.unwrap();
+        r.events.wait_for(|event| is("session.state.changed")(event) && event["threadId"] == thread_id, "ready").await;
+        r.adapter.refresh_snapshot(RefreshSnapshotInput { cwd: Some(cwd), ..Default::default() }).await.unwrap();
+    }
+    let snapshot = r.adapter.refresh_snapshot(RefreshSnapshotInput::default()).await.unwrap();
+    let mut offered: Vec<(String, Vec<String>)> = Vec::new();
+    for overlay in snapshot.workspace_snapshots.unwrap() {
+        let names = overlay.slash_commands.into_iter().map(|command| command.name);
+        offered.push((overlay.cwd, names.filter(|name| name.starts_with("deploy-")).collect()));
+    }
+    offered.sort();
+    let expected = [("t1", "deploy-a"), ("t2", "deploy-b")].map(|(thread, command)| (join(&[&r.cwd, thread]), vec![command.to_owned()]));
+    assert_eq!(offered, expected);
     r.dispose().await;
 }
 

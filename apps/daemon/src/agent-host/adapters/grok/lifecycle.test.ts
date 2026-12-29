@@ -224,13 +224,14 @@ async function start(
     runtimeMode?: RuntimeMode;
     resumeCursor?: unknown;
     threadId?: string;
+    cwd?: string;
     knownGoal?: AgentGoal | null;
     autoCompactLimits?: Record<string, number>;
   } = {}
 ): Promise<void> {
   await r.adapter.startSession({
     threadId: overrides.threadId ?? "t1",
-    cwd: r.cwd,
+    cwd: overrides.cwd ?? r.cwd,
     home: home(r.cwd),
     modelSelection: { model: "grok-4.6" },
     runtimeMode: overrides.runtimeMode ?? "approval-required",
@@ -450,10 +451,11 @@ test("an autocompact limit is the process's threshold, in percent of the model's
   assert.equal(metered.payload.usage.autoCompactAtTokens, 300_000);
 });
 
-test("the session's own catalog: its live commands and the skills `grok inspect` lists under its env (Agent Profiles composer)", async () => {
-  // A `grok` that answers `inspect` itself (skills under the env's GROK_HOME, so the test sees the
-  // session's own env was used) and hands everything else to the mock ACP peer.
-  const dir = await mkdtemp(join(tmpdir(), "grok-catalog-"));
+/**
+ * A `grok` that answers `inspect` itself (skills under the env's GROK_HOME, so a test sees the
+ * session's own env was used) and hands everything else to the mock ACP peer.
+ */
+async function inspectingGrok(dir: string): Promise<string> {
   const bin = join(dir, "grok");
   await writeFile(
     bin,
@@ -470,6 +472,12 @@ test("the session's own catalog: its live commands and the skills `grok inspect`
     ].join("\n")
   );
   await chmod(bin, 0o755);
+  return bin;
+}
+
+test("the session's own catalog: its live commands and the skills `grok inspect` lists under its env (Agent Profiles composer)", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "grok-catalog-"));
+  const bin = await inspectingGrok(dir);
   const r = await rig({ bin, env: { GROK_HOME: join(dir, "home") } });
   try {
     assert.equal(await r.adapter.sessionCatalog!("t1"), null, "no session");
@@ -495,6 +503,30 @@ test("the session's own catalog: its live commands and the skills `grok inspect`
     await r.dispose();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("a project's menu offers the commands of its own chat, not of another project's", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "grok-projects-"));
+  const r = await rig({ bin: await inspectingGrok(dir) });
+  for (const [threadId, command] of [["t1", "deploy-a"], ["t2", "deploy-b"]]) {
+    const cwd = join(r.cwd, threadId);
+    await mkdir(join(cwd, ".grok", "commands"), { recursive: true });
+    await writeFile(join(cwd, ".grok", "commands", `${command}.md`), "Deploy.");
+    await start(r, { threadId, cwd });
+    await r.waitFor((event) => event.type === "session.state.changed" && event.threadId === threadId, "ready");
+    await r.adapter.refreshSnapshot({ cwd });
+  }
+  const { workspaceSnapshots } = await r.adapter.refreshSnapshot();
+  const offered = workspaceSnapshots?.map((overlay) => [
+    overlay.cwd,
+    overlay.slashCommands.map((command) => command.name).filter((name) => name.startsWith("deploy-"))
+  ]);
+  assert.deepEqual(offered?.sort(), [
+    [join(r.cwd, "t1"), ["deploy-a"]],
+    [join(r.cwd, "t2"), ["deploy-b"]]
+  ]);
+  await r.dispose();
+  await rm(dir, { recursive: true, force: true });
 });
 
 test("an approval opens a request, and the decision reaches the agent", async () => {
