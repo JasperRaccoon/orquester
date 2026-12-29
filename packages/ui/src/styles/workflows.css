@@ -32,7 +32,6 @@
   --wf-note-purple: 167 139 250;
   --wf-note-neutral: var(--n-400);
   --wf-note-alpha: 0.1;
-  --wf-grid-dot: var(--n-800);
 }
 
 [data-mode="light"] {
@@ -48,7 +47,6 @@
   --wf-note-purple: 139 92 246;
   --wf-note-neutral: var(--n-500);
   --wf-note-alpha: 0.16;
-  --wf-grid-dot: var(--n-300);
 }
 
 .wf-accent-trigger {
@@ -93,7 +91,6 @@
 
 .wf-canvas .react-flow {
   --xy-background-color: rgb(var(--n-950));
-  --xy-background-pattern-dots-color: rgb(var(--wf-grid-dot));
   --xy-edge-stroke: rgb(var(--n-600));
   --xy-edge-stroke-width: 1.5;
   --xy-edge-stroke-selected: rgb(var(--accent));
