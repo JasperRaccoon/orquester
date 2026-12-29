@@ -343,11 +343,6 @@ pub struct SessionToolsDenialsUnknownError;
 
 impl SessionToolsDenialsUnknownError {
     pub const CODE: &'static str = "SESSION_TOOLS_DENIALS_UNKNOWN";
-
-    /// `error.retryable`: always.
-    pub const fn retryable(&self) -> bool {
-        true
-    }
 }
 
 impl ErrorClass for SessionToolsDenialsUnknownError {
@@ -359,9 +354,6 @@ impl ErrorClass for SessionToolsDenialsUnknownError {
     }
     fn code(&self) -> Option<String> {
         Some(Self::CODE.to_owned())
-    }
-    fn props(&self) -> Map<String, Value> {
-        Map::from_iter([("retryable".to_owned(), Value::Bool(true))])
     }
 }
 
@@ -625,6 +617,11 @@ impl Host {
         Rc::new(prepared)
     }
 
+    fn remember_last(&self, thread_id: &str, launch_key: &str, prepared: &Rc<PreparedSessionTools>) {
+        set(&self.last_by_launch, launch_key, prepared.clone());
+        set(&self.last_by_thread, thread_id, (launch_key.to_owned(), prepared.clone()));
+    }
+
     /// The daemon could not be asked: the denials last known for this launch key (the thread's own last manifest for it, else another
     /// thread's of the same key: same agent, home and project, so its denials are this config's), warned; `None` when none is known.
     /// Never another key's denials: Codex fails a thread whose config lacks a denied name.
@@ -639,8 +636,7 @@ impl Host {
         };
         if let Some(pending) = &pending {
             // Adopted: it is this key's last list from now on, so a second fallback keeps it too.
-            set(&self.last_by_thread, thread_id, (launch_key.to_owned(), pending.clone()));
-            set(&self.last_by_launch, launch_key, pending.clone());
+            self.remember_last(thread_id, launch_key, pending);
         }
         let source = pending
             .or_else(|| own.filter(|(key, _)| key == launch_key).map(|(_, prepared)| prepared))
@@ -709,8 +705,7 @@ impl Host {
         let prepared = self.prepare_manifest(thread_id, manifest).await;
         // A good manifest ends the thread's degraded state: a later fallback is warned again.
         self.degraded_warned.borrow_mut().shift_remove(thread_id);
-        set(&self.last_by_launch, launch_key, prepared.clone());
-        set(&self.last_by_thread, thread_id, (launch_key.to_owned(), prepared.clone()));
+        self.remember_last(thread_id, launch_key, &prepared);
         self.offer_keyed(launch_key, &prepared);
         prepared
     }
@@ -898,6 +893,8 @@ impl Host {
             }
         };
         set(&self.launched, thread_id, LaunchedSession { prepared: next.clone(), ..session.clone() });
+        // A relaunch that cannot ask the daemon falls back to this list, not to the launch's.
+        self.remember_last(thread_id, &session.launch_key, &next);
         delete(&self.desired, thread_id);
         let relisted = live(next.clone()).await.unwrap_or_else(|error| {
             self.warn(

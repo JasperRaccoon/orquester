@@ -16,7 +16,7 @@ use orq_agent_host_session_tools_2::agent_host::session_tools::forwarder::{
 };
 use orq_agent_host_session_tools_2::agent_host::session_tools::{
     CreateSessionToolsHostOptions, DENIAL_DEGRADED_WARNING, DENIALS_UNKNOWN_MESSAGE, InProcessSessionTools, LiveSessionToolsListener,
-    PreparedSessionTools, PreparedSessionToolsSource, SessionToolsApplied, SessionToolsCallInput, SessionToolsDenialsUnknownError, SessionToolsGrant,
+    PreparedSessionTools, PreparedSessionToolsSource, SessionToolsApplied, SessionToolsCallInput, SessionToolsGrant,
     SessionToolsGrantContext, SessionToolsHost, SessionToolsLaunch, create_session_tools_host, is_session_tools_denials_unknown,
     issue_session_tools_grant,
 };
@@ -521,7 +521,6 @@ async fn an_unreachable_daemon_falls_back_to_the_same_launch() {
     let error = service.issue("thread-y", codex_home("acct-2")).await.err().unwrap();
     assert!(is_session_tools_denials_unknown(&error));
     assert_eq!(error.message(), DENIALS_UNKNOWN_MESSAGE);
-    assert!(error.downcast_ref::<SessionToolsDenialsUnknownError>().unwrap().retryable());
     assert!(service.current("thread-y").is_none(), "nothing launched");
     assert!(denials_unknown(service.issue("thread-x", SessionToolsLaunch { project: "/q".into(), ..codex() }).await));
     // An account switch of thread-a: its own last manifest is the OLD home's, not reused.
@@ -671,14 +670,35 @@ async fn a_waiting_launch_gives_up_when_the_host_stops() {
 async fn a_fallback_launch_drops_a_wanted_list() {
     let (up, is_up) = switch(true);
     let service = test_host(daemon(move |_| if *is_up.borrow() { at(all_tools(), 1, "e1").into() } else { ManifestAnswer::Unavailable }));
+    // Another account home, whose last list a fallback there takes.
+    service.issue("thread-b", codex_home("acct-2")).await.unwrap();
     issue(&service, "thread-a").await;
     assert_eq!(applied(&service, "thread-a", at(manifest(&["echo"], "", &[]), 2, "e1")).await, SessionToolsApplied::NextIdle);
     assert!(service.needs_restart("thread-a"));
-    // The restart could not ask the daemon: it fell back, and does not ask to restart again.
+    // The restart (the thread moved to that home) could not ask the daemon: it launched with a list other than the wanted one, and does not ask
+    // to restart again.
     up.replace(false);
-    let relaunched = issue(&service, "thread-a").await;
+    let relaunched = service.issue("thread-a", codex_home("acct-2")).await.unwrap();
     assert_eq!(relaunched.prepared.source, PreparedSessionToolsSource::Fallback);
+    assert_eq!(names(&relaunched.prepared), TEST_NAMES);
     assert!(!service.needs_restart("thread-a"));
+    service.stop().await;
+}
+
+/// a fallback launch keeps a list the thread's session took live
+#[rt::test]
+async fn a_fallback_launch_keeps_a_list_taken_live() {
+    let (up, is_up) = switch(true);
+    let service = test_host(daemon(move |_| if *is_up.borrow() { at(all_tools(), 1, "e1").into() } else { ManifestAnswer::Unavailable }));
+    service.launch_in_process("thread-c", claude(), answering(true)).await.unwrap();
+    assert_eq!(applied(&service, "thread-c", at(manifest(&["echo"], "## changed", &[]), 2, "e1")).await, SessionToolsApplied::Live);
+    up.replace(false);
+    let prepared = service.launch_in_process("thread-c", claude(), answering(true)).await.unwrap().prepared;
+    assert_eq!(prepared.source, PreparedSessionToolsSource::Fallback);
+    assert_eq!(names(&prepared), ["echo"]);
+    assert_eq!(prepared.instructions, "## changed");
+    let other = service.launch_in_process("thread-d", claude(), answering(true)).await.unwrap();
+    assert_eq!(names(&other.prepared), ["echo"], "another thread of the key too");
     service.stop().await;
 }
 

@@ -256,7 +256,6 @@ export const DENIALS_UNKNOWN_MESSAGE =
  */
 export class SessionToolsDenialsUnknownError extends Error {
   readonly code = "SESSION_TOOLS_DENIALS_UNKNOWN";
-  readonly retryable = true;
   constructor() {
     super(DENIALS_UNKNOWN_MESSAGE);
     this.name = "SessionToolsDenialsUnknownError";
@@ -307,6 +306,10 @@ export function createSessionToolsHost(options: CreateSessionToolsHostOptions): 
   const lastByLaunch = new Map<string, PreparedSessionTools>();
   /** Each thread's own last manifest and the launch key it was read for — the first fallback. */
   const lastByThread = new Map<string, { launchKey: string; prepared: PreparedSessionTools }>();
+  const rememberLast = (threadId: string, launchKey: string, prepared: PreparedSessionTools): void => {
+    lastByLaunch.set(launchKey, prepared);
+    lastByThread.set(threadId, { launchKey, prepared });
+  };
   /** The newest manifest stamp each thread launched with, applied or CLAIMED: older refreshes are superseded. */
   const lastSeq = new Map<string, Stamp>();
   /**
@@ -426,8 +429,7 @@ export function createSessionToolsHost(options: CreateSessionToolsHostOptions): 
     const pending = desiredLaunchKey.get(threadId) === launchKey ? desired.get(threadId) : undefined;
     if (pending !== undefined) {
       // Adopted: it is this key's last list from now on, so a second fallback keeps it too.
-      lastByThread.set(threadId, { launchKey, prepared: pending });
-      lastByLaunch.set(launchKey, pending);
+      rememberLast(threadId, launchKey, pending);
     }
     // A fallback orders nothing: its stamp is the daemon's word on a launch long past (and
     // another thread's stamp orders THAT thread's refreshes, never this one's).
@@ -493,8 +495,7 @@ export function createSessionToolsHost(options: CreateSessionToolsHostOptions): 
     const prepared = await fromManifest(threadId, manifest);
     // A good manifest ends the thread's degraded state: a later fallback is warned again.
     degradedWarned.delete(threadId);
-    lastByLaunch.set(launchKey, prepared);
-    lastByThread.set(threadId, { launchKey, prepared });
+    rememberLast(threadId, launchKey, prepared);
     offerKeyed(launchKey, prepared);
     return prepared;
   };
@@ -720,6 +721,8 @@ export function createSessionToolsHost(options: CreateSessionToolsHostOptions): 
       const sameDeny = session.prepared.deny.join("\u0000") === next.deny.join("\u0000");
       if (session.live && sameDeny) {
         launched.set(threadId, { ...session, prepared: next });
+        // A relaunch that cannot ask the daemon falls back to this list, not to the launch's.
+        rememberLast(threadId, session.launchKey, next);
         desired.delete(threadId);
         let relisted = false;
         try {
