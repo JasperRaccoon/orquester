@@ -17,7 +17,7 @@
 use orq_agent_host_1::agent_host::services::EventPosition;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     DomainEvent, DomainEventBody, THREAD_ITEM_OUTPUT_MAX_BYTES, THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES, ThreadItemOutputResponse,
-    ThreadItemOutputWindowQuery, ThreadItemOutputWindowResponse, utf8_sequence_length,
+    ThreadItemOutputWindowQuery, ThreadItemOutputWindowResponse, utf8_head, utf8_sequence_length,
 };
 use serde_json::Value;
 use std::rc::Rc;
@@ -69,11 +69,6 @@ pub fn next_item_write(write: ItemWrite, event: &DomainEvent, item_id: &str, pos
     }
 }
 
-/// The longest head of `text` whose UTF-8 fits `budget` bytes, in whole code points.
-fn utf8_head(text: &str, budget: usize) -> &str {
-    &text[..text.floor_char_boundary(budget)]
-}
-
 /// One event's part in the join of `tool_use_id`: the text it appends, cut on a character boundary when it crosses
 /// `THREAD_ITEM_OUTPUT_MAX_BYTES`, or `None`. A completion sets `complete`; nothing is appended once the join is `truncated`, but the
 /// scan goes on so a completion after the cut is still reported.
@@ -97,7 +92,7 @@ fn join_step<'a>(counters: &mut JoinCounters, event: &'a DomainEvent, tool_use_i
         return Some(delta);
     }
     counters.truncated = true;
-    Some(utf8_head(delta, THREAD_ITEM_OUTPUT_MAX_BYTES - counters.bytes))
+    Some(utf8_head(delta, (THREAD_ITEM_OUTPUT_MAX_BYTES - counters.bytes) as i64))
 }
 
 /// The streamed output of the call `item_id` belongs to: the `payload.delta` of every `tool.output` row with that `toolUseId`, joined verbatim

@@ -34,6 +34,7 @@
 import {
   THREAD_ITEM_OUTPUT_MAX_BYTES,
   THREAD_ITEM_OUTPUT_WINDOW_DEFAULT_BYTES,
+  utf8Head,
   utf8SequenceLength,
   type DomainEvent,
   type ThreadItemOutputResponse,
@@ -108,22 +109,6 @@ export function nextItemWrite(
     return { kind: "message" };
   }
   return write;
-}
-
-/** The UTF-8 size of one code point (a lone surrogate encodes as U+FFFD: 3). */
-const utf8Size = (codePoint: number): number =>
-  codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
-
-/** The longest head of `text` whose UTF-8 fits `budget` bytes, in whole code points. */
-function utf8Head(text: string, budget: number): string {
-  let bytes = 0;
-  let end = 0;
-  for (const char of text) {
-    bytes += utf8Size(char.codePointAt(0)!);
-    if (bytes > budget) break;
-    end += char.length;
-  }
-  return text.slice(0, end);
 }
 
 /**

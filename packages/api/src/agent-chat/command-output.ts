@@ -30,18 +30,12 @@
  * locations. *
  */
 
+import { asTrimmedString } from "./slim.ts";
+
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
-
-const asTrimmedString = (value: unknown): string | undefined => {
-  if (typeof value !== "string") {
-    return undefined;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-};
 
 /**
  * The places a command's provider data carries its output, in the order they
@@ -90,7 +84,7 @@ function outputPlaces(data: Record<string, unknown> | null): readonly (readonly 
  */
 function outputPieces(data: unknown): string[] | undefined {
   for (const place of outputPlaces(asRecord(data))) {
-    const pieces = place.filter((piece): piece is string => asTrimmedString(piece) !== undefined);
+    const pieces = place.filter((piece): piece is string => asTrimmedString(piece) !== null);
     if (pieces.length > 0) return pieces;
   }
   return undefined;
@@ -186,8 +180,8 @@ export function commandDisplayDetail(
 ): string | undefined {
   const record = asRecord(payload);
   const data = asRecord(record?.data);
-  const detail = options !== undefined ? options.detail : asTrimmedString(record?.detail);
-  const command = asTrimmedString(record?.command) ?? asTrimmedString(data?.command);
+  const detail = options !== undefined ? options.detail : (asTrimmedString(record?.detail) ?? undefined);
+  const command = asTrimmedString(record?.command) ?? asTrimmedString(data?.command) ?? undefined;
   const isCommand = record?.itemType === "command_execution";
   const output = isCommand ? commandOutputPreview(data) : undefined;
   const commandEcho =

@@ -62,7 +62,8 @@ const MCP_ITEM_KEPT_FIELDS: [&str; 9] = ["type", "id", "tool", "server", "status
 /// How deep the string cap walks before it gives up and drops the branch.
 const MAX_CAP_DEPTH: usize = 12;
 
-fn as_trimmed_string(value: Option<&Value>) -> Option<&str> {
+/// `value` trimmed, or `None` when it is not a string or is blank.
+pub fn as_trimmed_string(value: Option<&Value>) -> Option<&str> {
     Some(rt::str16::trim(value?.as_str()?)).filter(|trimmed| !trimmed.is_empty())
 }
 

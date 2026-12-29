@@ -103,7 +103,8 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function asTrimmedString(value: unknown): string | null {
+/** `value` trimmed, or null when it is not a string or is blank. */
+export function asTrimmedString(value: unknown): string | null {
   if (typeof value !== "string") {
     return null;
   }

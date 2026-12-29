@@ -12,7 +12,7 @@
 //!
 //! Rows are `Rc`: TS's "returned by reference" is the same `Rc` (or `Cow::Borrowed` for an event).
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    DomainEvent, DomainEventBody, ThreadActivityAppendedPayload, ThreadActivityItem, slim_activity_payload,
+    DomainEvent, DomainEventBody, ThreadActivityAppendedPayload, ThreadActivityItem, as_trimmed_string, slim_activity_payload,
 };
 use rt::json::record;
 use rt::{re, str16};
@@ -25,10 +25,6 @@ use std::rc::Rc;
 pub const COALESCE_WINDOW_MS: i64 = 50;
 /// Past this many pending rows the window is closed early.
 pub const MAX_PENDING_UPDATES: usize = 512;
-
-fn as_trimmed_string(value: Option<&Value>) -> Option<&str> {
-    Some(str16::trim(value?.as_str()?)).filter(|trimmed| !trimmed.is_empty())
-}
 
 /// The stable tool-call identity a coalescing run keys on. Only a real id counts: labels are not unique when tools execute in parallel, so
 /// an anonymous call must pass through rather than swallow its siblings. It takes the activity's payload.
