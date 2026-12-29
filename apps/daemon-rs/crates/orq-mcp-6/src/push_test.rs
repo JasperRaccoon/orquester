@@ -413,6 +413,24 @@ async fn a_push_is_not_sent_to_a_host_that_resolves_to_a_non_public_address() {
     assert_eq!(push.info().await.unwrap().subscription_count, 3);
 }
 
+/// a push service that never answers is given up on; the other devices get the push
+#[rt::test(paused)]
+async fn a_push_service_that_never_answers_is_given_up_on() {
+    let Rig { push, errors, .. } = &rig().await;
+    let keys = PushSubscriptionKeys { p256dh: "p".into(), auth: "a".into() };
+    push.subscribe(PushSubscribeRequest { endpoint: "https://silent.example.com/x".into(), keys, user_agent: None }).await.unwrap();
+    // The rig ends the mocking.
+    let _ = mock_send_notification(|subscription, _, _| async move {
+        if subscription.endpoint.contains("silent") {
+            std::future::pending::<()>().await;
+        }
+        Ok(SendResult { status_code: 201, body: String::new(), headers: Default::default() })
+    });
+    assert_eq!(push.notify_agent(titled("a"), None).await, sent_to(1));
+    let logged = errors.0.borrow().join("\n");
+    assert!(logged.contains("silent.example.com did not answer in time"), "{logged}");
+}
+
 /// a push endpoint is a public https URL, whatever the spelling of a local name
 #[test]
 fn a_push_endpoint_is_a_public_https_url() {

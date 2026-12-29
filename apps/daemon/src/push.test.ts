@@ -259,6 +259,20 @@ test("a push is not sent to a host that resolves to a non-public address, whatev
   assert.equal((await push.info()).subscriptionCount, 3);
 });
 
+test("a push service that never answers is given up on; the other devices get the push", async (t) => {
+  const { push, errors } = await rig(t);
+  await push.subscribe({ endpoint: "https://silent.example.com/x", keys: { p256dh: "p", auth: "a" } });
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+  t.mock.method(webpush, "sendNotification", (sub: { endpoint: string }) => {
+    if (!sub.endpoint.includes("silent")) return Promise.resolve({ statusCode: 201, body: "", headers: {} });
+    setImmediate(() => deadline.abort());
+    return new Promise(() => {});
+  });
+  assert.deepEqual(await push.notifyAgent({ title: "a" }, null), { ok: true, sent: 1 });
+  assert.deepEqual(errors.map(([, error]) => (error as Error).message), ["silent.example.com did not answer in time"]);
+});
+
 test("a push endpoint is a public https URL, whatever the spelling of a local name", () => {
   assert.equal(isValidPushEndpoint("https://fcm.googleapis.com/fcm/send/x"), true);
   for (const host of ["localhost:8443", "localhost.:8443", "foo.localhost", "Foo.Localhost.", "printer.local.", "metadata.google.internal.", "127.0.0.1", "[::1]"]) {

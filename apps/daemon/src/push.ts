@@ -22,6 +22,7 @@ import { readFile, rename } from "node:fs/promises";
 import { Agent } from "node:https";
 import { basename } from "node:path";
 import webpush from "web-push";
+import { abortable } from "./abortable.ts";
 import { writeFileAtomic } from "./agent-hooks.ts";
 import { defaultLookupAll, pinnedLookup, vetHost, type LookupAll } from "./repo-identities/safe-fetch.ts";
 
@@ -30,6 +31,8 @@ const VAPID_SUBJECT = "mailto:orquester@example.com";
 
 /** Minimum gap between attention pushes for the SAME session (avoids bell spam). */
 const DEBOUNCE_MS = 30_000;
+/** How long one push service may take to accept a push. */
+const PUSH_SEND_TIMEOUT_MS = 30_000;
 
 /** The sentence fragment each structural push type reads as in the title. */
 const STRUCTURAL_PUSH_VERB = {
@@ -454,12 +457,14 @@ export class PushService {
       config.subscriptions.map(async (sub) => {
         try {
           const { hostname } = new URL(sub.endpoint);
-          const addresses = await vetHost(hostname, this.lookup, new AbortController().signal);
-          await webpush.sendNotification(
+          const signal = AbortSignal.timeout(PUSH_SEND_TIMEOUT_MS);
+          const addresses = await vetHost(hostname, this.lookup, signal);
+          const sending = webpush.sendNotification(
             { endpoint: sub.endpoint, keys: sub.keys },
             payload,
-            { vapidDetails: vapid, agent: new Agent({ lookup: pinnedLookup(hostname, addresses) }) }
+            { vapidDetails: vapid, timeout: PUSH_SEND_TIMEOUT_MS, agent: new Agent({ lookup: pinnedLookup(hostname, addresses) }) }
           );
+          await abortable(sending, signal, () => new Error(`${hostname} did not answer in time`));
           sent += 1;
         } catch (error) {
           const status = (error as { statusCode?: number })?.statusCode;

@@ -10,9 +10,10 @@ use orq_api_5::api_pkg::{
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::CallerPrincipal;
 use orq_config_3::config_pkg::{PushConfig, PushSubscriptionKeys, PushSubscriptionRecord, PushVapidKeys, create_default_push_config, parse_push_config};
+use orq_root_1::abortable::abortable;
 use orq_root_1::agent_hooks::{WriteFileAtomicOptions, write_file_atomic};
 use orq_workflows_1::workflows::notifier::{WorkflowGatePushPayload, WorkflowPushPayload, WorkflowPushSender};
-use rt::abort::AbortController;
+use rt::abort::AbortSignal;
 use rt::console::{Logger, console};
 use rt::fs;
 use rt::http::{Agent, AgentOptions};
@@ -30,6 +31,8 @@ const VAPID_SUBJECT: &str = "mailto:orquester@example.com";
 
 /// Minimum gap between attention pushes for the SAME session (avoids bell spam).
 const DEBOUNCE_MS: i64 = 30_000;
+/// How long one push service may take to accept a push.
+const PUSH_SEND_TIMEOUT_MS: i64 = 30_000;
 
 rt::string_enum! {
     /// Which structural push [`PushService::notify_structural`] sends. `plan-ready` is its own kind, not a `needs-input` with different
@@ -415,11 +418,19 @@ impl PushService {
         let sending = subscriptions.iter().map(|sub| async {
             let send = async {
                 let url = Url::parse(&sub.endpoint)?;
-                let addresses = vet_host(url.hostname(), &self.lookup, &AbortController::new().signal()).await?;
+                let signal = AbortSignal::timeout(PUSH_SEND_TIMEOUT_MS);
+                let addresses = vet_host(url.hostname(), &self.lookup, &signal).await?;
                 let agent = Agent::https(AgentOptions { lookup: Some(pinned_lookup(url.hostname(), addresses)), ..Default::default() });
                 let target = PushSubscription::new(&sub.endpoint, &sub.keys.p256dh, &sub.keys.auth);
-                let options = RequestOptions { vapid_details: Some(details.clone()), agent: Some(agent), ..Default::default() };
-                send_notification(&target, payload.as_str(), options).await
+                let options = RequestOptions {
+                    vapid_details: Some(details.clone()),
+                    timeout: Some(PUSH_SEND_TIMEOUT_MS),
+                    agent: Some(agent),
+                    ..Default::default()
+                };
+                let payload = payload.clone();
+                let sending = rt::spawn(async move { send_notification(&target, payload, options).await.map(drop) });
+                abortable(sending, &signal, |_| Error::new(format!("{} did not answer in time", url.hostname()))).await
             };
             match send.await {
                 Ok(_) => sent.set(sent.get() + 1),
