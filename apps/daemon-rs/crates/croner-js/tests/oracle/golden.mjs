@@ -12,7 +12,18 @@ mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 25, 12, 0, 0) });
 const attempt = (f) => {
   try { return { ok: f() }; } catch (error) { return { error: `${error.name}: ${error.message}` }; }
 };
-const ms = (date) => (date === null ? null : date.getTime());
+// Up to `n` runs, each from the one before, as the daemon steps. An Invalid Date is the last.
+const chain = (job, from, n) => {
+  const runs = [];
+  for (let cursor = from; runs.length < n;) {
+    const run = job.nextRun(cursor);
+    if (run === null) break;
+    runs.push(run.getTime());
+    if (Number.isNaN(run.getTime())) break;
+    cursor = run;
+  }
+  return runs;
+};
 
 // --- Patterns: the parsed fields, or the error -------------------------------------------------------------------
 const patterns = [
@@ -37,7 +48,7 @@ for (const pattern of patterns) for (const options of optionSets) {
   })]);
 }
 
-// --- Runs: next, previous, chains and matches --------------------------------------------------------------------
+// --- Runs ---------------------------------------------------------------------------------------------------------
 let seed = 42;
 const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
 const pick = (list) => list[Math.floor(next() * list.length)];
@@ -50,19 +61,11 @@ const schedules = [
 const dst = ["2026-03-29T00:59:59.999Z", "2026-10-25T00:30:00Z", "2026-03-08T06:59:00Z", "2026-11-01T05:30:00.500Z", "2026-04-04T14:45:00Z", "2026-10-03T15:20:00Z", "2026-04-23T21:30:00Z", "2026-10-29T20:59:59Z", "2027-02-28T23:59:59Z", "2028-02-29T00:00:00Z", "2026-12-31T23:59:59.001Z", "2100-02-28T12:00:00Z", "1999-12-31T23:59:59Z"].map((t) => Date.parse(t));
 const optionPool = [{}, {}, {}, { domAndDow: true }, { legacyMode: false }, { legacyMode: true, domAndDow: true }, { interval: 90 }, { interval: 3700.9 }, { dayOffset: -1 }, { dayOffset: 2.9 }, { alternativeWeekdays: true }, { maxRuns: 2 }, { maxRuns: 0 }];
 const computed = [];
-const answer = (pattern, options, at, count) => {
-  const job = new Cron(pattern, { ...options, paused: true });
-  const after = at + 1;
-  return [
-    ms(job.nextRun(new Date(at))), job.nextRuns(count, new Date(at)).map(ms), job.previousRuns(count, new Date(at)).map(ms), job.msToNext(new Date(after)),
-    job.match(new Date(at)), ...job.nextRuns(1, new Date(at)).map((d) => job.match(d))
-  ];
-};
 for (const pattern of schedules) for (let i = 0; i < 22; i += 1) {
   const zone = pick(zones);
   const options = { ...pick(optionPool), ...(zone === undefined ? (next() < 0.5 ? { utcOffset: pick([0, -90, 330, 870, 60.7]) } : {}) : { timezone: zone }) };
   const at = next() < 0.5 ? pick(dst) : Math.floor(Date.UTC(2026, 0, 1) + next() * 4 * 31556952000);
-  computed.push([pattern, options, at, attempt(() => answer(pattern, options, at, 4))]);
+  computed.push([pattern, options, at, attempt(() => chain(new Cron(pattern, { ...options, paused: true }), new Date(at), 4))]);
 }
 // Every minute across the DST changes, each step from the last result, as the daemon's scheduler walks.
 const walks = [];
@@ -76,40 +79,28 @@ for (const [zone, from] of [["Europe/Madrid", dst[0] - 3600000], ["Europe/Madrid
   }
 }
 
-// --- Cases by hand: [pattern, options, prev, method] ---------------------------------------------------------------
+// --- Cases by hand: [pattern, options, prev] -----------------------------------------------------------------------
 const special = [];
 const at = Date.UTC(2026, 11, 25, 12, 0, 0);
-const ask = (pattern, options, prev, method = "nextRuns") => special.push([pattern, options, prev, method, attempt(() => {
-  const job = new Cron(pattern, { ...options });
-  const from = typeof prev === "number" ? new Date(prev) : prev;
-  if (method === "nextRuns" || method === "previousRuns") return job[method](3, from).map(ms);
-  if (method === "nextRun") return ms(job.nextRun(from));
-  if (method === "getOnce") return ms(job.getOnce());
-  return job[method](from) ?? null;
-})]);
+const ask = (pattern, options, prev) => special.push([pattern, options, prev, attempt(() => chain(new Cron(pattern, { ...options }), typeof prev === "number" ? new Date(prev) : prev, 3))]);
 for (const pattern of ["0 0 30 2 *", "0 0 31 2,4 *", "0 0 31 2,4,6 *", "0 0 31 2,4,6,9 *", "0 0 31 2,4,6,9,11 *", "0 0 0 30 2 * 5000-9999", "0 0 0 1 1 * 2020", "0 0 0 1 1 * 9999", "0 0 0 1 1 * 2999-3001", "0 0 0 31 2,4,6,9,11 * 2-2000", "0 0 0 30 2 * 1-2000", "0 0 0 30 2 * 1500-2000", "0 0 29 2 *", "0 0 0 1 1 * 99-101", "0 0 0 1 1 * 1-3", "0 0 29 2 +1#1", "0 0 30 1-2 1#5"]) {
-  for (const timezone of ["UTC", "Europe/Madrid", undefined]) for (const method of ["nextRuns", "previousRuns"]) ask(pattern, { timezone }, at, method);
+  for (const timezone of ["UTC", "Europe/Madrid", undefined]) ask(pattern, { timezone }, at);
 }
 for (const timezone of ["Mars/Olympus", "", "GMT+5", "\u221205:00", "Factory", "UTC+1"]) ask("* * * * *", { timezone }, at);
 for (const text of ["2026-12-25T12:00:00", "2026-12-25T12:00:00Z", "2026-12-25T12:00:00+02:00", "2026-12-25T12:00:00.250Z", "2026-12-25T12:00", "2026-03-29T02:30:00", "2026-10-25T02:30:00", "nonsense", "2026-13-01T00:00:00", ""]) {
   for (const options of [{}, { timezone: "America/New_York" }, { timezone: "UTC" }, { utcOffset: 120 }, { timezone: "Nope" }]) {
     ask("0 */6 * * *", options, text);
-    ask("0 */6 * * *", options, text, "match");
-    ask("0 */6 * * *", options, text, "previousRuns");
-    ask("0 */6 * * *", options, text, "msToNext");
     if (text !== "") {
-      ask(text.replace("nonsense", "non:sense"), options, at, "nextRuns");
-      ask(text.replace("nonsense", "non:sense"), options, at + 7 * 86400000, "previousRuns");
-      ask(text.replace("nonsense", "non:sense"), options, null, "getOnce");
-      ask(text.replace("nonsense", "non:sense"), options, text, "match");
+      ask(text.replace("nonsense", "non:sense"), options, Date.UTC(2026, 0, 1));
       ask("0 */6 * * *", { ...options, startAt: text }, at - 86400000);
-      ask("0 */6 * * *", { ...options, startAt: text }, at + 86400000 * 2, "previousRuns");
       ask("0 */6 * * *", { ...options, stopAt: text }, at - 40000000);
-      ask("0 */6 * * *", { ...options, stopAt: text }, at + 86400000 * 2, "previousRuns");
     }
   }
 }
-for (const interval of [0, 1, 59, 60, 61, 86400, 1e20, 1e21, 1e-7, -1, NaN, Infinity, 1.9]) for (const method of ["nextRuns", "previousRuns"]) ask("*/2 * * * *", { interval, timezone: "UTC" }, at, method);
+for (const interval of [0, 1, 59, 60, 61, 86400, 1e20, 1e21, 1e-7, -1, NaN, Infinity, 1.9]) {
+  ask("*/2 * * * *", { interval, timezone: "UTC" }, at);
+  ask("*/2 * * * *", { interval, timezone: "UTC", startAt: "2026-12-25T11:01:30Z" }, null);
+}
 for (const utcOffset of [0, 870, 871, -870, -871, NaN, 1.5]) ask("0 0 * * *", { utcOffset }, at);
 for (const dayOffset of [NaN, 0, 1, -1.5, 1e12]) ask("0 0 * * *", { dayOffset, timezone: "UTC" }, at);
 ask("0 0 * * *", { utcOffset: 60, timezone: "UTC" }, at);

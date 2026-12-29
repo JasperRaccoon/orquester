@@ -6,7 +6,6 @@
 //! IANA time zone; nothing here arms a timer: a `Cron` without a callback schedules nothing.
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use croner_js::{Cron, CronMode, CronOptions};
 use indexmap::IndexSet;
@@ -128,10 +127,10 @@ pub fn is_valid_time_zone(time_zone: &str) -> bool {
     !str16::trim(time_zone).is_empty() && intl::is_valid_time_zone(time_zone)
 }
 
-fn make_cron(cron: &str, timezone: &str) -> rt::Result<Rc<Cron>> {
+fn make_cron(cron: &str, timezone: &str) -> rt::Result<Cron> {
     Cron::new(
-        normalise_cron(cron),
-        CronOptions { timezone: Some(timezone.into()), mode: CronMode::FiveOrSixParts, paused: true, ..Default::default() },
+        &normalise_cron(cron),
+        CronOptions { timezone: Some(timezone.into()), mode: CronMode::FiveOrSixParts, ..Default::default() },
     )
 }
 

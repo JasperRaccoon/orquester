@@ -360,17 +360,15 @@ impl CronDate {
         matches
     }
 
-    fn find_match(&mut self, options: &ResolvedOptions, part: Part, pattern: &CronPattern, offset: i64, direction: i64) -> Found {
+    fn find_match(&mut self, options: &ResolvedOptions, part: Part, pattern: &CronPattern, offset: i64) -> Found {
         let start = self.get(part);
         let array = pattern.part(part);
-        let mut index = start + offset;
-        while if direction == 1 { index < array.len() as i64 } else { index >= 0 } {
+        for index in start + offset..array.len() as i64 {
             let matches = if part == Part::Day { self.day_matches(pattern, options.dom_and_dow, index - offset) } else { is_set(array, index) };
             if matches {
                 *self.get_mut(part) = index - offset;
                 return if start == index - offset { Found::Same } else { Found::Changed };
             }
-            index += direction;
         }
         Found::None
     }
@@ -395,7 +393,7 @@ impl CronDate {
             }
             let index = usize::try_from(step).map_err(|_| no_step())?;
             let (part, offset) = STEPS[index];
-            let found = self.find_match(options, part, pattern, offset, 1);
+            let found = self.find_match(options, part, pattern, offset);
             if found != Found::Same {
                 for (part, offset) in &STEPS[index + 1..] {
                     *self.get_mut(*part) = -offset;
@@ -439,97 +437,6 @@ impl CronDate {
         Ok(self.recurse(pattern, options)?.then_some(self))
     }
 
-    /// The last match before this date (at least `interval` seconds before it), or `None`.
-    pub fn decrement(mut self, pattern: &CronPattern, options: &ResolvedOptions) -> Result<Option<CronDate>> {
-        self.second = self.second.saturating_sub(if options.interval > 1 { options.interval } else { 1 });
-        self.ms = 0;
-        self.apply()?;
-        Ok(self.recurse_backward(pattern, options)?.then_some(self))
-    }
-
-    /// croner's `recurseBackward`, its tail calls as a loop; `false` when no date matches.
-    fn recurse_backward(&mut self, pattern: &CronPattern, options: &ResolvedOptions) -> Result<bool> {
-        let mut step: i64 = 0;
-        for _ in 0..MAX_STACK {
-            if step == 0 && !pattern.star_year {
-                if self.year_excluded(pattern) {
-                    let previous = (0..self.year).rev().find(|y| is_set(&pattern.year, *y));
-                    let Some(previous) = previous else { return Ok(false) };
-                    *self = CronDate { year: previous, month: 11, day: 31, hour: 23, minute: 59, second: 59, ms: 0, ..self.clone() };
-                }
-                if self.year < 0 {
-                    return Ok(false);
-                }
-            }
-            let index = usize::try_from(step).map_err(|_| no_step())?;
-            let (part, offset) = STEPS[index];
-            let found = self.find_match(options, part, pattern, offset, -1);
-            if found != Found::Same {
-                for (part, offset) in &STEPS[index + 1..] {
-                    *self.get_mut(*part) = self.max_pattern_value(*part, pattern, *offset);
-                }
-                if found == Found::None {
-                    *self.get_mut(parent(index)) -= 1;
-                    if index == 0 {
-                        self.day = self.day.min(Self::last_day_of_month(self.year, self.month));
-                    }
-                    if index == 1 {
-                        if self.day <= 0 {
-                            self.day = 1;
-                        } else {
-                            let (year, month) = (self.year + self.month.div_euclid(12), self.month.rem_euclid(12));
-                            self.day = self.day.min(Self::last_day_of_month(year, month));
-                        }
-                    }
-                    self.apply()?;
-                    let max = self.max_pattern_value(part, pattern, offset);
-                    *self.get_mut(part) = if part == Part::Day { max.min(Self::last_day_of_month(self.year, self.month)) } else { max };
-                    self.apply()?;
-                    if index == 0 {
-                        let max = self.max_pattern_value(Part::Day, pattern, STEPS[1].1);
-                        let day = max.min(Self::last_day_of_month(self.year, self.month));
-                        if day != self.day {
-                            self.day = day;
-                            self.hour = self.max_pattern_value(Part::Hour, pattern, 0);
-                            self.minute = self.max_pattern_value(Part::Minute, pattern, 0);
-                            self.second = self.max_pattern_value(Part::Second, pattern, 0);
-                        }
-                    }
-                    if index == 0 && !pattern.star_year {
-                        while self.year_excluded(pattern) {
-                            self.year -= 1;
-                        }
-                        if self.year < 0 {
-                            return Ok(false);
-                        }
-                    }
-                    step = 0;
-                    continue;
-                }
-                if self.apply()? {
-                    step -= 1;
-                    continue;
-                }
-            }
-            step += 1;
-            if step >= STEPS.len() as i64 {
-                return Ok(true);
-            }
-            if self.year < 0 {
-                return Ok(false);
-            }
-        }
-        Err(stack_overflow())
-    }
-
-    fn max_pattern_value(&self, part: Part, pattern: &CronPattern, offset: i64) -> i64 {
-        if part == Part::Day && (pattern.last_day_of_month || !pattern.star_dow) {
-            return Self::last_day_of_month(self.year, self.month);
-        }
-        let array = pattern.part(part);
-        array.iter().rposition(|v| *v != 0).unwrap_or(array.len() - 1) as i64 - offset
-    }
-
     /// `getDate().getTime()`: the instant, in epoch milliseconds. (`getDate(true)`, the same wall clock in the
     /// process's zone, is only different for a job in another zone.)
     pub fn get_time(&self) -> i64 {
@@ -541,17 +448,6 @@ impl CronDate {
         };
         // `apply` keeps the fields within what a `Date` can hold.
         time.unwrap_or(i64::MAX)
-    }
-
-    /// Whether this date matches `pattern`.
-    pub fn matches(&self, pattern: &CronPattern, options: &ResolvedOptions) -> bool {
-        if !pattern.star_year && !is_set(&pattern.year, self.year) {
-            return false;
-        }
-        STEPS.iter().all(|(part, offset)| match part {
-            Part::Day => self.day_matches(pattern, options.dom_and_dow, self.day),
-            _ => is_set(pattern.part(*part), self.get(*part) + offset),
-        })
     }
 }
 

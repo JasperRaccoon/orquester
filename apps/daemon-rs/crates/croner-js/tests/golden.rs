@@ -39,9 +39,19 @@ fn options(v: &Value) -> Result<CronOptions> {
         utc_offset: num(v, "utcOffset"),
         day_offset: num(v, "dayOffset"),
         max_runs: num(v, "maxRuns"),
-        paused: true,
         ..Default::default()
     })
+}
+/// Up to `n` runs, each from the one before.
+fn chain(job: &Cron, from: DateInput, n: usize) -> Result<Vec<i64>> {
+    let mut runs = Vec::new();
+    let mut cursor = from;
+    while runs.len() < n {
+        let Some(run) = job.next_run(cursor)? else { break };
+        runs.push(run);
+        cursor = run.into();
+    }
+    Ok(runs)
 }
 fn runs(values: &[u8]) -> Value {
     let mut list: Vec<[usize; 3]> = Vec::new();
@@ -70,19 +80,10 @@ fn patterns_parse_to_the_same_fields_or_error() {
 }
 
 #[test]
-fn runs_and_matches_are_croners() {
+fn runs_are_croners() {
     for row in rows("computed") {
         let at = row[2].as_i64().unwrap();
-        let answer = || -> Result<Value> {
-            let job = Cron::new(row[0].as_str().unwrap(), options(&row[1])?)?;
-            let mut out = vec![
-                json!(job.next_run(at)?), json!(job.next_runs(4, at)?), json!(job.previous_runs(4, at)?), json!(job.ms_to_next(at + 1)?), json!(job.matches(at)?),
-            ];
-            for run in job.next_runs(1, at)? {
-                out.push(json!(job.matches(run)?));
-            }
-            Ok(json!(out))
-        };
+        let answer = || chain(&Cron::new(row[0].as_str().unwrap(), options(&row[1])?)?, at.into(), 4);
         assert_eq!(outcome(answer()), row[3], "{} {} {at}", row[0], row[1]);
     }
 }
@@ -90,7 +91,7 @@ fn runs_and_matches_are_croners() {
 #[test]
 fn stepping_across_dst_changes_gives_the_same_runs() {
     for row in rows("walks") {
-        let set = CronOptions { timezone: row[0].as_str().map(str::to_string), mode: CronMode::FiveOrSixParts, paused: true, ..Default::default() };
+        let set = CronOptions { timezone: row[0].as_str().map(str::to_string), mode: CronMode::FiveOrSixParts, ..Default::default() };
         let job = Cron::new(row[1].as_str().unwrap(), set).unwrap();
         let mut cursor = row[2].as_i64().unwrap();
         for step in row[3].as_array().unwrap() {
@@ -111,29 +112,19 @@ fn odd_dates_options_and_dead_ends_answer_the_same() {
 fn special() {
     let mut wrong = Vec::new();
     for row in rows("special") {
-        let prev = || match &row[2] {
+        let prev = match &row[2] {
             Value::Number(n) => DateInput::Ms(n.as_i64().unwrap()),
             Value::String(text) => DateInput::from(text.as_str()),
             _ => DateInput::Now,
         };
-        let answer = || -> Result<Value> {
-            let job = Cron::new(row[0].as_str().unwrap(), options(&row[1])?)?;
-            Ok(match row[3].as_str().unwrap() {
-                "nextRuns" => json!(job.next_runs(3, prev())?),
-                "previousRuns" => json!(job.previous_runs(3, prev())?),
-                "getOnce" => json!(job.get_once()),
-                "match" => json!(job.matches(prev())?),
-                "msToNext" => json!(job.ms_to_next(prev())?),
-                other => panic!("{other}"),
-            })
-        };
+        let answer = || chain(&Cron::new(row[0].as_str().unwrap(), options(&row[1])?)?, prev, 3);
         // An Invalid Date is null in the vectors; here reading it is the error its use would throw.
         let got = match answer() {
-            Err(error) if error.message() == "Invalid time value" => json!({ "ok": [null, null, null] }),
+            Err(error) if error.message() == "Invalid time value" => json!({ "ok": [null] }),
             other => outcome(other),
         };
-        if got != row[4] {
-            wrong.push(format!("{} {} {} {}\n   got {got}\n  want {}", row[0], row[1], row[2], row[3], row[4]));
+        if got != row[3] {
+            wrong.push(format!("{} {} {}\n   got {got}\n  want {}", row[0], row[1], row[2], row[3]));
         }
     }
     assert!(wrong.is_empty(), "{} wrong\n{}", wrong.len(), wrong.join("\n"));
