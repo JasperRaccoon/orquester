@@ -10,7 +10,7 @@ import { posix } from "node:path";
 
 import type { FsArchiveResponse } from "@orquester/api";
 
-import { MAX_ENTRIES, TOOL_TIMEOUT_MS, archiveListArgs, parseArchiveListing, pickArchiveTool } from "../../../archive.ts";
+import { MAX_ENTRIES, TOOL_TIMEOUT_MS, archiveListArgs, archiveListEnv, parseArchiveListing, pickArchiveTool } from "../../../archive.ts";
 import { zipArgv, type ZipTool } from "../../../zip.ts";
 import type { BoxProcess } from "../../contracts.ts";
 import { boxTools, runBoxCommand, type BoxTools } from "./exec.ts";
@@ -32,7 +32,13 @@ export async function listBoxArchiveEntries(fs: BoxProjectFs, path: string): Pro
   }
   const boxPath = fs.toBox(path);
   try {
-    const run = await runBoxCommand(fs, { command: tool.bin, args: archiveListArgs(tool.kind, boxPath), timeoutMs: TOOL_TIMEOUT_MS, maxStdoutBytes: 32 * 1024 * 1024 });
+    const run = await runBoxCommand(fs, {
+      command: tool.bin,
+      args: archiveListArgs(tool.kind, boxPath),
+      env: archiveListEnv(fs.connection.sys.os === "darwin"),
+      timeoutMs: TOOL_TIMEOUT_MS,
+      maxStdoutBytes: 32 * 1024 * 1024
+    });
     if (run.code !== 0) {
       const reason = run.timedOut
         ? `${tool.bin} timed out.`

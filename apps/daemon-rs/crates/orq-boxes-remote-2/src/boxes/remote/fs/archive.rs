@@ -3,11 +3,11 @@
 //! Archive listing (`/api/fs/archive`) and folder zips (`/api/fs/download` of a directory) for box projects: the same tools,
 //! arguments and parsers as the host (`archive.rs`, `zip.rs`), run in the box. The archive or folder never crosses the link whole: a
 //! listing returns text, a zip streams out of the tool's stdout.
-use orq_api_5::api_pkg::FsArchiveResponse;
+use orq_api_5::api_pkg::{BoxOs, FsArchiveResponse};
 use orq_boxes_1::boxes::contracts::{BoxExecOptions, BoxProcess};
 use orq_boxes_remote_1::boxes::remote::fs::exec::{BoxCommandOptions, BoxTools, box_tools, run_box_command};
 use orq_boxes_remote_1::boxes::remote::fs::project_fs::BoxProjectFs;
-use orq_root_2::archive::{ArchiveTool, ArchiveTools, MAX_ENTRIES, TOOL_TIMEOUT_MS, archive_list_args, parse_archive_listing, pick_archive_tool};
+use orq_root_2::archive::{ArchiveTool, ArchiveTools, MAX_ENTRIES, TOOL_TIMEOUT_MS, archive_list_args, archive_list_env, parse_archive_listing, pick_archive_tool};
 use orq_root_2::zip::{ZipTool, ZipToolKind, zip_argv};
 use rt::path::posix;
 use rt::{Result, buffer, str16};
@@ -34,6 +34,7 @@ pub async fn list_box_archive_entries(fs: &BoxProjectFs, path: &str) -> Result<F
     let options = BoxCommandOptions {
         command: bin.clone(),
         args: archive_list_args(kind, &box_path).into_iter().map(str::to_owned).collect(),
+        env: Some(archive_list_env(fs.connection.sys().os == BoxOs::Darwin).into()),
         timeout_ms: Some(TOOL_TIMEOUT_MS),
         max_stdout_bytes: Some(32 * 1024 * 1024),
         ..Default::default()

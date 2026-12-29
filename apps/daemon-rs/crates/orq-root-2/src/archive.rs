@@ -81,12 +81,24 @@ pub fn archive_list_args(kind: ArchiveToolKind, path: &str) -> Vec<&str> {
     }
 }
 
+/// The variables that give the tool a UTF-8 locale: without one bsdtar fails on an archive with non-ASCII UTF-8 names.
+pub fn archive_list_env(macos: bool) -> [(String, String); 2] {
+    // (LC_ALL, when set, would win over LC_CTYPE.)
+    [("LC_ALL".into(), String::new()), ("LC_CTYPE".into(), if macos { "en_US.UTF-8" } else { "C.UTF-8" }.into())]
+}
+
 /// The entries in what a tool of `kind` printed for [`archive_list_args`].
 pub fn parse_archive_listing(kind: ArchiveToolKind, stdout: &str) -> Vec<ArchiveEntry> {
     match kind {
         ArchiveToolKind::SevenZ => parse7z(stdout),
         // e.g. "drwxr-xr-x  0 user group   0 Jun 24 12:00 dir/name/"
-        ArchiveToolKind::Bsdtar => parse_tar_listing(stdout, rt::re!(r"^([\w-]{10})\s+\S+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+\S+\s+(.+)$")),
+        ArchiveToolKind::Bsdtar => {
+            let mut entries = parse_tar_listing(stdout, rt::re!(r"^([\w-]{10})\s+\S+\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\S+\s+\S+\s+(.+)$"));
+            for entry in &mut entries {
+                entry.name = unescape_bsdtar(&entry.name);
+            }
+            entries
+        }
         // e.g. "drwxr-xr-x user/group   0 2026-06-24 12:00 dir/name/"
         ArchiveToolKind::Tar => parse_tar_listing(stdout, rt::re!(r"^([\w-]{10})\s+\S+\s+(\d+)\s+\S+\s+\S+\s+(.+)$")),
     }
@@ -122,12 +134,37 @@ fn parse_tar_listing(stdout: &str, format: &rt::Regex) -> Vec<ArchiveEntry> {
     entries
 }
 
+/// A name as stored: bsdtar prints backslashes, and the bytes its locale cannot print, as C escapes (`\303\251` for é).
+fn unescape_bsdtar(name: &str) -> String {
+    let mut rest = name.as_bytes();
+    let mut bytes = Vec::with_capacity(rest.len());
+    while let [first, tail @ ..] = rest {
+        let (byte, left) = match (first, tail) {
+            (b'\\', [a @ b'0'..=b'3', b @ b'0'..=b'7', c @ b'0'..=b'7', left @ ..]) => (((a - b'0') << 6) | ((b - b'0') << 3) | (c - b'0'), left),
+            (b'\\', [b'a', left @ ..]) => (7, left),
+            (b'\\', [b'b', left @ ..]) => (8, left),
+            (b'\\', [b't', left @ ..]) => (b'\t', left),
+            (b'\\', [b'n', left @ ..]) => (b'\n', left),
+            (b'\\', [b'v', left @ ..]) => (11, left),
+            (b'\\', [b'f', left @ ..]) => (12, left),
+            (b'\\', [b'r', left @ ..]) => (b'\r', left),
+            (b'\\', [b'\\', left @ ..]) => (b'\\', left),
+            (byte, left) => (*byte, left),
+        };
+        bytes.push(byte);
+        rest = left;
+    }
+    rt::buffer::to_utf8(&bytes)
+}
+
 /// The entries of the archive at `abs_path`; `supported: false` without a tool or when it can't read the file.
 pub async fn list_archive_entries(abs_path: &str) -> FsArchiveResponse {
     let Some(ArchiveTool { bin, kind }) = pick_archive_tool(abs_path, host_tools()) else {
         return FsArchiveResponse { reason: Some("No archive tool (7z/bsdtar) on PATH.".into()), ..Default::default() };
     };
-    let options = ExecFileOptions { max_buffer: Some(32 * 1024 * 1024), timeout: TOOL_TIMEOUT_MS, ..Default::default() };
+    let mut env = rt::env::all();
+    env.extend(archive_list_env(cfg!(target_os = "macos")));
+    let options = ExecFileOptions { env: Some(env), max_buffer: Some(32 * 1024 * 1024), timeout: TOOL_TIMEOUT_MS, ..Default::default() };
     let listed = exec_file(&bin, &archive_list_args(kind, abs_path), options).await.map(|out| parse_archive_listing(kind, &out.stdout));
     match listed {
         Ok(mut entries) => {

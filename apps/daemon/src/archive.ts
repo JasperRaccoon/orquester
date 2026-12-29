@@ -80,9 +80,17 @@ export function archiveListArgs(kind: ArchiveTool["kind"], path: string): string
   return kind === "tar" ? ["--quoting-style=literal", "-tvf", path] : ["-tvf", path];
 }
 
+/** The variables that give the tool a UTF-8 locale: without one bsdtar fails on an archive with non-ASCII UTF-8 names. */
+export function archiveListEnv(macos: boolean): Record<string, string> {
+  // (LC_ALL, when set, would win over LC_CTYPE.)
+  return { LC_ALL: "", LC_CTYPE: macos ? "en_US.UTF-8" : "C.UTF-8" };
+}
+
 /** The entries in what a tool of `kind` printed for {@link archiveListArgs}. */
 export function parseArchiveListing(kind: ArchiveTool["kind"], stdout: string): ArchiveEntry[] {
-  return kind === "7z" ? parse7z(stdout) : parseTarListing(stdout, kind === "tar" ? GNU_TAR_LINE : BSDTAR_LINE);
+  if (kind === "7z") return parse7z(stdout);
+  if (kind === "tar") return parseTarListing(stdout, GNU_TAR_LINE);
+  return parseTarListing(stdout, BSDTAR_LINE).map((entry) => ({ ...entry, name: unescapeBsdtar(entry.name) }));
 }
 
 /** Parse `7z l -slt` technical listing (blocks of "Key = Value" lines). */
@@ -120,13 +128,24 @@ function parseTarListing(stdout: string, format: RegExp): ArchiveEntry[] {
   return entries;
 }
 
+const BSDTAR_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, "\\": 92 };
+
+/** A name as stored: bsdtar prints backslashes, and the bytes its locale cannot print, as C escapes (`\303\251` for é). */
+function unescapeBsdtar(name: string): string {
+  return name.replace(/(?:\\(?:[0-3][0-7]{2}|[abtnvfr\\]))+/g, (run) => {
+    const bytes = [...run.matchAll(/\\([0-7]{3}|.)/g)].map(([, code]) => BSDTAR_ESCAPES[code!] ?? parseInt(code!, 8));
+    return Buffer.from(bytes).toString("utf8");
+  });
+}
+
 export async function listArchiveEntries(absPath: string): Promise<FsArchiveResponse> {
   const tool = pickArchiveTool(absPath, hostTools());
   if (!tool) {
     return { supported: false, entries: [], truncated: false, reason: "No archive tool (7z/bsdtar) on PATH." };
   }
   try {
-    const opts = { maxBuffer: 32 * 1024 * 1024, timeout: TOOL_TIMEOUT_MS };
+    const env = { ...process.env, ...archiveListEnv(process.platform === "darwin") };
+    const opts = { maxBuffer: 32 * 1024 * 1024, timeout: TOOL_TIMEOUT_MS, env };
     const { stdout } = await run(tool.bin, archiveListArgs(tool.kind, absPath), opts);
     const entries = parseArchiveListing(tool.kind, stdout);
     const truncated = entries.length > MAX_ENTRIES;
