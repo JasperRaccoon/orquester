@@ -49,7 +49,7 @@ function u16(value: number): Buffer {
   return Buffer.from([value >> 8, value & 0xff]);
 }
 
-export function lengthPrefixed(nals: Buffer[]): Buffer {
+function lengthPrefixed(nals: Buffer[]): Buffer {
   return Buffer.concat(
     nals.flatMap((nal) => {
       const length = Buffer.alloc(4);
