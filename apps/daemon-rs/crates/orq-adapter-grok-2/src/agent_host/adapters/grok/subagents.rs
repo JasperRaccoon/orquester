@@ -539,13 +539,13 @@ pub fn subagent_spawned(state: &GrokNormalizerState, update: &Map<String, Value>
         subagent_id.to_owned()
     });
     if let Some(track) = subagent_track(state, &task_id).filter(|_| resumed) {
+        // Before the relaunch: the source may end between the call and its spawn.
+        let launch = launch_of(state, &track.borrow().tool_use_id);
+        if let Some(launch) = launch.filter(|launch| !launch.opens_run) {
+            name_by_launch(&mut track.borrow_mut(), launch.description.as_deref(), launch.subagent_type.as_deref());
+        }
         if !is_live(state, &task_id) {
             events.extend(relaunch_resumed_subagent(state, &track, subagent_id, raw));
-        } else {
-            let mut track = track.borrow_mut();
-            if let Some(launch) = launch_of(state, &track.tool_use_id) {
-                name_by_launch(&mut track, launch.description.as_deref(), launch.subagent_type.as_deref());
-            }
         }
     }
     bind_child(state, &task_id, subagent_id, child_session_id, update);

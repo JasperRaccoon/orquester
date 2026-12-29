@@ -657,11 +657,13 @@ export function subagentSpawned(
   }
   const track = state.subagents.get(taskId);
   if (resumed && track !== undefined) {
+    // Before the relaunch: the source may end between the call and its spawn.
     const launch = state.subagentLaunches.get(track.toolUseId);
+    if (launch?.opensRun === false) {
+      nameByLaunch(track, launch);
+    }
     if (!track.live) {
       events.push(...relaunchResumedSubagent(state, track, subagentId, raw));
-    } else if (launch !== undefined) {
-      nameByLaunch(track, launch);
     }
   }
   bindChild(state, taskId, subagentId, childSessionId, record);

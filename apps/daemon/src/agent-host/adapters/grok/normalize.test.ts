@@ -472,6 +472,23 @@ test("a resume of a running agent renames it only once the CLI took it", () => {
   startedBy(taken, "call-s2", request);
   const [end] = endedBy(taken, spawnEnd("call-s2", "completed", "fixed", completion()));
   assert.deepEqual([end?.payload.title, end?.payload.role], ["fix the flaky test", "explore"]);
+
+  // The source ends between the call and its spawn: the run the spawn opens is the request's.
+  const reopened = normalizer();
+  backgroundLaunched(reopened);
+  startedBy(reopened, "call-s2", request);
+  const spawn = { sessionUpdate: "subagent_spawned", subagent_id: SUB_A, resumed_from: SUB_B };
+  const rows = taskRows([
+    ...reopened.handleXaiNotification("_x.ai/session_notification", finished(SUB_B, "completed")),
+    ...reopened.handleXaiNotification("_x.ai/session_notification", { sessionId: SESSION, update: spawn })
+  ]);
+  assert.deepEqual(
+    rows.map((event) => [event.type, event.payload.title, event.payload.role]),
+    [
+      ["task.completed", "run tests", undefined],
+      ["task.started", "fix the flaky test", "explore"]
+    ]
+  );
 });
 
 test("a resume that opens no run carries no prompt: the agent was never given it", () => {

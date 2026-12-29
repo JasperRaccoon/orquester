@@ -404,9 +404,20 @@ fn a_resume_of_a_running_agent_renames_it_only_once_taken() {
 
     let taken = normalizer();
     background_launched(&taken);
-    started_by(&taken, "call-s2", request);
+    started_by(&taken, "call-s2", request.clone());
     let end = ended_by(&taken, spawn_end("call-s2", "completed", "fixed", completion(None)));
     assert_eq!(table(&end, &named), json!([["fix the flaky test", "explore"]]));
+
+    // The source ends between the call and its spawn: the run the spawn opens is the request's.
+    let reopened = normalizer();
+    background_launched(&reopened);
+    started_by(&reopened, "call-s2", request);
+    let mut rows = finished(&reopened, SUB_B, Some("sub-ok"));
+    rows.extend(private(&reopened, json!({ "sessionUpdate": "subagent_spawned", "subagent_id": SUB_A, "resumed_from": SUB_B })));
+    assert_eq!(
+        table(&task_rows(&rows), &["type", "payload.title", "payload.role"]),
+        json!([["task.completed", "run tests", null], ["task.started", "fix the flaky test", "explore"]])
+    );
 }
 
 /// a resume that opens no run carries no prompt: the agent was never given it
