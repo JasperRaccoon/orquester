@@ -16,7 +16,7 @@ use orq_boxes_1::boxes::contracts::{
 };
 use rt::abort::AbortSignal;
 use rt::events::{Emitter, Subscription};
-use rt::net::{ServerOptions, Socket, create_server};
+use rt::net::{Server, ServerOptions, Socket, create_server};
 use rt::process::{SIGTERM, Signal};
 use rt::promise::{Deferred, Promise};
 use rt::stream::{Bytes, Callback, Duplex, DuplexOptions, PassThrough, Readable, ReadableOptions, Writable, WritableOptions};
@@ -99,14 +99,27 @@ fn send_then(channel: Rc<MuxChannel>, chunk: Bytes, done: Callback) {
     .detach();
 }
 
-/// Fails when a host service listens on `[::1]:port`: `localhost` reaches that one before a forward on 127.0.0.1.
-async fn refuse_taken_on_v6(port: u16) -> Result<()> {
-    let probe = create_server(ServerOptions::default(), |_| {});
-    match probe.listen((port, "::1")).await {
-        Ok(()) => probe.close().await,
-        Err(error) if error.code() == Some("EADDRINUSE") => Err(error),
-        // A host without IPv6.
-        Err(_) => Ok(()),
+/// Listens on `port` of 127.0.0.1 and of [::1], which `localhost` reaches first; 0 picks a port free on both.
+/// Half-open sockets: a client's FIN travels to the box as eof, and the box's answer can still come back.
+async fn listen_on_loopback(port: u16, on_client: Rc<dyn Fn(&Socket)>) -> Result<Vec<Server>> {
+    let create = || {
+        let on_client = on_client.clone();
+        create_server(ServerOptions { allow_half_open: true, ..Default::default() }, move |client| on_client(client))
+    };
+    loop {
+        let (v4, v6) = (create(), create());
+        v4.listen((port, "127.0.0.1")).await?;
+        match v6.listen((v4.port(), "::1")).await {
+            Ok(()) => return Ok(vec![v4, v6]),
+            Err(error) if error.code() == Some("EADDRINUSE") => {
+                v4.close().await?;
+                if port != 0 {
+                    return Err(error);
+                }
+            }
+            // A host without IPv6.
+            Err(_) => return Ok(vec![v4]),
+        }
     }
 }
 
@@ -860,7 +873,7 @@ impl LinkedBoxConnection {
 
 /// What [`LinkedBoxConnection::forward_to_host`] listens with.
 struct HostForward {
-    server: rt::net::Server,
+    servers: Vec<Server>,
     host_port: u16,
     box_port: u16,
     sockets: Rc<RefCell<Vec<Socket>>>,
@@ -878,7 +891,9 @@ impl BoxHostForward for HostForward {
         for socket in sockets {
             socket.destroy();
         }
-        let _ = self.server.close().await;
+        for server in &self.servers {
+            let _ = server.close().await;
+        }
         Ok(())
     }
 }
@@ -948,14 +963,10 @@ impl BoxConnection for LinkedBoxConnection {
         self.open_channel(BoxChannelSpec::Tcp { host: host.map(str::to_owned), port }).await
     }
     async fn forward_to_host(&self, box_port: u16, options: BoxForwardToHostOptions) -> Result<Rc<dyn BoxHostForward>> {
-        if let Some(host_port) = options.host_port {
-            refuse_taken_on_v6(host_port).await?;
-        }
         let Some(connection) = self.this.upgrade() else { return Err(disconnected_error().into()) };
         let sockets: Rc<RefCell<Vec<Socket>>> = Rc::default();
-        // Half-open sockets: a client's FIN travels to the box as eof, and the box's answer can still come back.
         let open = sockets.clone();
-        let server = create_server(ServerOptions { allow_half_open: true, ..Default::default() }, move |client| {
+        let on_client = move |client: &Socket| {
             open.borrow_mut().push(client.clone());
             let (all, weak) = (open.clone(), client.downgrade());
             client.once_close(move || {
@@ -981,9 +992,9 @@ impl BoxConnection for LinkedBoxConnection {
                 upstream.once_close(move || client.end());
             })
             .detach();
-        });
-        server.listen((options.host_port.unwrap_or(0), "127.0.0.1")).await?;
-        Ok(Rc::new(HostForward { host_port: server.port(), box_port, server, sockets }))
+        };
+        let servers = listen_on_loopback(options.host_port.unwrap_or(0), Rc::new(on_client)).await?;
+        Ok(Rc::new(HostForward { host_port: servers[0].port(), box_port, servers, sockets }))
     }
     async fn open_channel(&self, spec: BoxChannelSpec) -> Result<Duplex> {
         let channel = self.open_mux_channel(spec, CHANNEL_OPEN_TIMEOUT_MS).await?;

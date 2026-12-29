@@ -520,6 +520,9 @@ async fn a_forward_refuses_the_host_port_a_service_on_v6_loopback_has() {
     service.close().await.unwrap();
     let forward = ask().await.unwrap();
     assert_eq!(forward.host_port(), host_port);
+    // Nor can a service take it there while the forward is up.
+    let late = create_server(ServerOptions::default(), |_| {});
+    assert_eq!(late.listen((host_port, "::1")).await.unwrap_err().code(), Some("EADDRINUSE"));
     forward.close().await.unwrap();
 }
 

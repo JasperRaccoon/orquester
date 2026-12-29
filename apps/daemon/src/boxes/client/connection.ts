@@ -8,7 +8,7 @@
  * Static imports only: this module runs inside the agent host.
  */
 
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
 import { Duplex, PassThrough, Readable, Writable } from "node:stream";
 
@@ -86,15 +86,27 @@ class ChannelReadable extends Readable {
   }
 }
 
-/** Rejects when a host service listens on `[::1]:port`: `localhost` reaches that one before a forward on 127.0.0.1. */
-async function refuseTakenOnV6(port: number): Promise<void> {
-  const probe = createServer();
-  const failed = await new Promise<NodeJS.ErrnoException | null>((resolve) => {
-    probe.once("error", resolve);
-    probe.listen(port, "::1", () => probe.close(() => resolve(null)));
-  });
-  // Any other failure: a host without IPv6.
-  if (failed?.code === "EADDRINUSE") throw failed;
+/**
+ * Listens on `port` of 127.0.0.1 and of [::1], which `localhost` reaches first; 0 picks a port free on both.
+ * Half-open sockets: a client's FIN travels to the box as eof, and the box's answer can still come back.
+ */
+async function listenOnLoopback(port: number, onClient: (client: Socket) => void): Promise<Server[]> {
+  const listen = async (hostPort: number, host: string): Promise<Server> => {
+    const server = createServer({ allowHalfOpen: true }, onClient);
+    server.listen(hostPort, host);
+    await once(server, "listening");
+    return server;
+  };
+  const v4 = await listen(port, "127.0.0.1");
+  try {
+    return [v4, await listen((v4.address() as AddressInfo).port, "::1")];
+  } catch (error) {
+    // Any other failure: a host without IPv6.
+    if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") return [v4];
+    await new Promise((resolve) => v4.close(resolve));
+    if (port !== 0) throw error;
+    return listenOnLoopback(port, onClient);
+  }
 }
 
 /** A Writable that sends stream 0 of a channel (eof on end). */
@@ -642,11 +654,8 @@ export class LinkedBoxConnection implements BoxConnection {
   }
 
   async forwardToHost(boxPort: number, options: { hostPort?: number } = {}): Promise<BoxHostForward> {
-    if (options.hostPort !== undefined) await refuseTakenOnV6(options.hostPort);
     const sockets = new Set<Socket>();
-    // Half-open sockets: a client's FIN travels to the box as eof, and the
-    // box's answer can still come back.
-    const server: Server = createServer({ allowHalfOpen: true }, (client) => {
+    const servers = await listenOnLoopback(options.hostPort ?? 0, (client) => {
       sockets.add(client);
       client.once("close", () => sockets.delete(client));
       // A reset, also before the channel opened: `close` follows and does the rest.
@@ -667,21 +676,13 @@ export class LinkedBoxConnection implements BoxConnection {
         () => client.destroy()
       );
     });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(options.hostPort ?? 0, "127.0.0.1", () => {
-        server.off("error", reject);
-        resolve();
-      });
-    });
     return {
-      hostPort: (server.address() as AddressInfo).port,
+      hostPort: (servers[0]!.address() as AddressInfo).port,
       boxPort,
-      close: () =>
-        new Promise<void>((resolve) => {
-          for (const socket of sockets) socket.destroy();
-          server.close(() => resolve());
-        })
+      close: async () => {
+        for (const socket of sockets) socket.destroy();
+        await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+      }
     };
   }
 

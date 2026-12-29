@@ -380,6 +380,10 @@ test("a forward refuses the host port a service on [::1] has", async (t) => {
   await new Promise((resolve) => service.close(resolve));
   const forward = await connection.forwardToHost(3000, { hostPort });
   assert.equal(forward.hostPort, hostPort);
+  // Nor can a service take it there while the forward is up.
+  const refused = once(service, "error");
+  service.listen(hostPort, "::1");
+  assert.equal((await refused)[0].code, "EADDRINUSE");
   await forward.close();
 });
 
