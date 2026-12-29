@@ -63,20 +63,21 @@ describe("shell output caps", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  test("stdout and stderr are the tails within the cap, with a warning; the whole log stays on disk", async () => {
+  /** Runs `script` in a real sandbox: the run's result, its Shell block and that block's output. */
+  async function runShell(script: string) {
     const projects = new FakeProjects();
     projects.existing.add(projectPath);
     const h = createHarness({
       workflows: [
         workflow(
           "w1",
-          [T(), node("S", "shell", { script: "echo head; head -c 16777216 /dev/zero | tr '\\0' 'a'; echo tail; echo err-tail >&2" })],
+          [T(), node("S", "shell", { script })],
           [edge("T", "S")],
           { project: { kind: "existing", projectPath } }
         )
       ],
       executors: { shell: createShellExecutor() },
-      runStore: new InMemoryRunStore(join(root, "runs")),
+      runStore: new InMemoryRunStore(await mkdtemp(join(root, "runs-"))),
       projects,
       clock: realClock as never,
       sandbox: createSandboxRunner({ appdirTmp: root }) as never
@@ -84,13 +85,26 @@ describe("shell output caps", () => {
     const { runId } = await h.engine.run("w1", {});
     const result = await h.engine.waitForRun(runId!);
     const run = (await h.engine.getRun(runId!))!;
-    assert.equal(result.status, "succeeded");
     const output = (await h.engine.nodeOutput(runId!, "S")).output as { stdout: string; stderr: string; exitCode: number };
+    return { result, block: run.blocks.S!, output };
+  }
+
+  test("stdout and stderr are the tails within the cap, with a warning; the whole log stays on disk", async () => {
+    const { result, block, output } = await runShell("echo head; head -c 16777216 /dev/zero | tr '\\0' 'a'; echo tail; echo err-tail >&2");
+    assert.equal(result.status, "succeeded");
     assert.ok(Buffer.byteLength(JSON.stringify(output)) <= 16 * 1024 * 1024);
     assert.ok(output.stdout.endsWith("tail\n"), "the tail is kept");
     assert.ok(!output.stdout.includes("head\n"), "the head is cut");
     assert.equal(output.stderr, "err-tail\n");
-    assert.ok(run.blocks.S!.warnings?.some((warning) => warning.length > 0), "truncation is reported");
-    assert.ok((run.blocks.S!.logs?.stdoutBytes ?? 0) > 16 * 1024 * 1024, "the log itself is whole");
+    assert.ok(block.warnings?.some((warning) => warning.length > 0), "truncation is reported");
+    assert.ok((block.logs?.stdoutBytes ?? 0) > 16 * 1024 * 1024, "the log itself is whole");
+  });
+
+  test("a stream that escaping makes too big is cut alone: the other one is not reported as cut", async () => {
+    // A NUL is 6 bytes in JSON: 3 MB of them fit their tail, but not the output.
+    const { block, output } = await runShell("head -c 3000000 /dev/zero; echo err >&2");
+    assert.ok(output.stdout.length < 3_000_000);
+    assert.equal(output.stderr, "err\n");
+    assert.deepEqual(block.warnings, ["stdout was cut to its tail; the whole log is kept."]);
   });
 });

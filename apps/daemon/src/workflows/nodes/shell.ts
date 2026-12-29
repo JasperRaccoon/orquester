@@ -23,14 +23,25 @@ async function fileSize(path: string): Promise<number> {
   }
 }
 
+interface Tail {
+  text: string;
+  cut: boolean;
+}
+
 /** The redacted tail of a log within `maxBytes`, and whether it was cut. */
-async function readTail(path: string, maxBytes: number, secrets: Record<string, string>): Promise<{ text: string; cut: boolean }> {
+async function readTail(path: string, maxBytes: number, secrets: Record<string, string>): Promise<Tail> {
   const size = await fileSize(path);
   if (size === 0) return { text: "", cut: false };
   const redactor = createRedactor(secrets);
   const from = Math.max(0, size - maxBytes);
   const window = await readLogWindow(path, from, maxBytes, redactor);
   return { text: window.text, cut: from > 0 };
+}
+
+/** The tail's own tail within `maxBytes`. */
+function shorten(tail: Tail, maxBytes: number): Tail {
+  const text = tailUtf8(tail.text, maxBytes);
+  return { text, cut: tail.cut || text.length < tail.text.length };
 }
 
 export function createShellExecutor(): NodeExecutor<"shell"> {
@@ -43,24 +54,20 @@ export function createShellExecutor(): NodeExecutor<"shell"> {
     attemptDir: string,
     exitCode: number | null
   ): Promise<{ output: { stdout: string; stderr: string; exitCode: number | null }; warnings: string[] }> => {
-    const [stdout, stderr] = await Promise.all([
+    let [stdout, stderr] = await Promise.all([
       readTail(join(attemptDir, "stdout.log"), tailBytes, ctx.secrets),
       readTail(join(attemptDir, "stderr.log"), tailBytes, ctx.secrets)
     ]);
     const warnings: string[] = [];
-    let out = stdout.text;
-    let err = stderr.text;
     // JSON escaping can grow a text past the cap (control characters): cut further until it fits.
     for (let budget = tailBytes; budget > 1024; budget = Math.floor(budget / 2)) {
-      if (Buffer.byteLength(JSON.stringify({ stdout: out, stderr: err, exitCode }), "utf8") <= maxOutputBytes) break;
-      out = tailUtf8(out, Math.floor(budget / 2));
-      err = tailUtf8(err, Math.floor(budget / 2));
-      stdout.cut = true;
-      stderr.cut = true;
+      if (Buffer.byteLength(JSON.stringify({ stdout: stdout.text, stderr: stderr.text, exitCode }), "utf8") <= maxOutputBytes) break;
+      stdout = shorten(stdout, Math.floor(budget / 2));
+      stderr = shorten(stderr, Math.floor(budget / 2));
     }
     if (stdout.cut) warnings.push("stdout was cut to its tail; the whole log is kept.");
     if (stderr.cut) warnings.push("stderr was cut to its tail; the whole log is kept.");
-    return { output: { stdout: out, stderr: err, exitCode }, warnings };
+    return { output: { stdout: stdout.text, stderr: stderr.text, exitCode }, warnings };
   };
 
   return {
