@@ -26,7 +26,7 @@ import { listSessions, readThread, readThreadHead, requireChatSession, sendComma
 import { clipText, fitJsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes, toSafeToolError } from "../result.ts";
 import { proposedPlan } from "../transcript.ts";
 import { buildViewContext, chatDetail, fitDetail, type SessionDetail } from "../views.ts";
-import { awaitReplySubscription, turnBaseline, waitForTurn, waitWhileWorking, type TurnBaseline, type TurnOutcome } from "../wait.ts";
+import { awaitReplySubscription, remainingFrom, SessionEvents, turnBaseline, waitForTurn, waitWhileWorking, type TurnBaseline, type TurnOutcome } from "../wait.ts";
 import { defineTool, MUTATING, type AnyOrquesterTool, type ApprovalPreview, type CallContext, type ScopeContext, type ThreadCaller, type ToolCaller } from "../catalog/contract.ts";
 import { NEW_SESSION, openedThreadRuntimeMode, runtimeModesUpTo } from "../gate/turn-policy.ts";
 import { asWaiter } from "../../agent-chat/waits.ts";
@@ -128,25 +128,12 @@ function turnsOverBefore(checked: ThreadSnapshotPayload, summary: SessionSummary
  * goes on. A session in error is a real failure whatever its latest turn.
  */
 async function awaitTurn(ctx: SendContext, sessionId: string, baseline: TurnBaseline, over: ReadonlySet<string>, timeoutMs: number): Promise<{ outcome: TurnOutcome; session: SessionDetail }> {
-  // Elapsed time as wait.ts counts it: the larger of the caller's clock and the monotonic one.
-  const startedAt = ctx.now();
-  const startedMono = performance.now();
-  const remaining = () => timeoutMs - Math.max(ctx.now() - startedAt, performance.now() - startedMono);
-  let events = 0;
-  let closed = false;
-  let wake: (() => void) | null = null;
-  const off = ctx.api.subscribe((event) => {
-    if (event.channel !== "sessions" || (event.payload as { id?: unknown } | null)?.id !== sessionId) return;
-    events += 1;
-    if (event.type === "session.closed") closed = true;
-    const w = wake;
-    wake = null;
-    w?.();
-  });
+  const remaining = remainingFrom(timeoutMs, ctx.now);
+  const events = new SessionEvents(ctx.api, [sessionId]);
   try {
     for (;;) {
-      if (closed) throw new ToolError("SESSION_NOT_FOUND", `Session "${sessionId}" was closed while waiting.`);
-      const seen = events;
+      if (events.closed) throw new ToolError("SESSION_NOT_FOUND", `Session "${sessionId}" was closed while waiting.`);
+      const seen = events.count;
       const { outcome, summary } = await waitForTurn(ctx.api, sessionId, baseline, { timeoutMs: Math.max(0, remaining()), signal: ctx.signal, now: ctx.now });
       const latest = summary?.latestTurn?.turnId;
       if (outcome !== "needs-input" && outcome !== "timeout" && summary && summary.chatSessionStatus !== "error" && latest && over.has(latest)) {
@@ -158,17 +145,10 @@ async function awaitTurn(ctx: SendContext, sessionId: string, baseline: TurnBase
       const left = remaining();
       if (left <= 0 || ctx.signal.aborted) return { outcome: "timeout", session };
       // Nothing about the session moved since that verdict: wait until something does.
-      if (events === seen) {
-        await new Promise<void>((resolve) => {
-          const resume = () => { clearTimeout(timer); ctx.signal.removeEventListener("abort", resume); wake = null; resolve(); };
-          const timer = setTimeout(resume, Math.min(left, STALE_RECHECK_MS));
-          ctx.signal.addEventListener("abort", resume, { once: true });
-          wake = resume;
-        });
-      }
+      await events.next(seen, Math.min(left, STALE_RECHECK_MS), ctx.signal);
     }
   } finally {
-    off();
+    events.off();
   }
 }
 
@@ -282,24 +262,14 @@ async function awaitGoalAnswer(ctx: SendContext, sessionId: string, input: strin
   const since = (at: { clock: number; mono: number }) => Math.max(ctx.now() - at.clock, performance.now() - at.mono);
   const started = mark();
   const answerOf = (rows: readonly GoalAnswerRow[]) => (rows.length === 0 ? null : { text: rows.map((r) => r.text).join("\n"), failed: rows.some((r) => r.failed) });
-  let events = 0;
-  let closed = false;
-  let wake: (() => void) | null = null;
-  const off = ctx.api.subscribe((event) => {
-    if (event.channel !== "sessions" || (event.payload as { id?: unknown } | null)?.id !== sessionId) return;
-    events += 1;
-    if (event.type === "session.closed") closed = true;
-    const w = wake;
-    wake = null;
-    w?.();
-  });
+  const events = new SessionEvents(ctx.api, [sessionId]);
   // Since when the session has been up, and since when the first goal update has been in.
   let up: { clock: number; mono: number } | null = null;
   let settling: { clock: number; mono: number } | null = null;
   try {
     for (;;) {
-      if (closed) throw new ToolError("SESSION_NOT_FOUND", `Session "${sessionId}" was closed while waiting.`);
-      const heard = events;
+      if (events.closed) throw new ToolError("SESSION_NOT_FOUND", `Session "${sessionId}" was closed while waiting.`);
+      const heard = events.count;
       const snap = await readThread(ctx.api, sessionId);
       const rows = goalAnswerRows(snap.items, input, seen);
       if (rows.some((r) => r.settles)) return answerOf(rows);
@@ -313,17 +283,10 @@ async function awaitGoalAnswer(ctx: SendContext, sessionId: string, input: strin
       );
       if (left <= 0 || ctx.signal.aborted) return answerOf(rows);
       // Nothing about the session moved during that read: wait until something does, or look again shortly.
-      if (events === heard) {
-        await new Promise<void>((resolve) => {
-          const resume = () => { clearTimeout(timer); ctx.signal.removeEventListener("abort", resume); wake = null; resolve(); };
-          const timer = setTimeout(resume, Math.min(left, GOAL_ANSWER_RECHECK_MS));
-          ctx.signal.addEventListener("abort", resume, { once: true });
-          wake = resume;
-        });
-      }
+      await events.next(heard, Math.min(left, GOAL_ANSWER_RECHECK_MS), ctx.signal);
     }
   } finally {
-    off();
+    events.off();
   }
 }
 
@@ -527,9 +490,7 @@ async function targetPlanMode(api: ScopeContext["api"], refId: string): Promise<
  * first post, and reused by every retry; the call stops before any post once it is cancelled.
  */
 async function dispatchNextTurn(ctx: SendContext, sessionId: string, body: TurnBody, timeoutMs: number, upload?: () => Promise<AttachmentRef[]>): Promise<Record<string, unknown>> {
-  const startedAt = ctx.now();
-  const startedMono = performance.now();
-  const remaining = () => timeoutMs - Math.max(ctx.now() - startedAt, performance.now() - startedMono);
+  const remaining = remainingFrom(timeoutMs, ctx.now);
   const commandId = randomUUID();
   const notSent = { outcome: "timeout", sent: false, hint: 'The session stayed busy for the whole wait, so the message was not sent. Send it again, or with reply "none" to steer its running turn.' };
   const cancelled = () => new ToolError("CANCELLED", "The call was cancelled before the message was sent.");

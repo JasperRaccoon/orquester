@@ -24,6 +24,47 @@ type WatchOptions<T> = WatchScope & { api: DaemonApi; evaluate: (sessions: Reado
 const DEFAULT_SETTLE_MS = 300;
 const DEFAULT_REREAD_MS = 10_000;
 
+/**
+ * `timeoutMs` less the elapsed time, which is the larger of the caller's clock and the monotonic one: the timers are
+ * real, and a frozen `now` (the tools' test contexts) must never stop a timeout.
+ */
+export function remainingFrom(timeoutMs: number, now: () => number): () => number {
+  const startedAt = now();
+  const startedMono = performance.now();
+  return () => timeoutMs - Math.max(now() - startedAt, performance.now() - startedMono);
+}
+
+/** What the bus says about the sessions `ids` while a wait on them goes on, until `off`. */
+export class SessionEvents {
+  /** Events so far: read before the reads a wait decides by, and given to `next`. */
+  count = 0;
+  /** One of them was closed. */
+  closed = false;
+  readonly off: () => void;
+  private wake: (() => void) | null = null;
+
+  constructor(api: DaemonApi, ids: readonly string[]) {
+    const watched = new Set<unknown>(ids);
+    this.off = api.subscribe((event) => {
+      if (event.channel !== "sessions" || !watched.has((event.payload as { id?: unknown } | null)?.id)) return;
+      this.count += 1;
+      if (event.type === "session.closed") this.closed = true;
+      this.wake?.();
+    });
+  }
+
+  /** Until the next event, `ms` or an abort; at once when one came after `seen` was read. */
+  async next(seen: number, ms: number, signal: AbortSignal): Promise<void> {
+    if (this.count !== seen) return;
+    await new Promise<void>((resolve) => {
+      const resume = () => { clearTimeout(timer); signal.removeEventListener("abort", resume); this.wake = null; resolve(); };
+      const timer = setTimeout(resume, ms);
+      signal.addEventListener("abort", resume, { once: true });
+      this.wake = resume;
+    });
+  }
+}
+
 /** An activity's attention stamp as an instant; none sorts first. */
 function attentionStamp(activity: SessionActivity | undefined): number {
   const at = activity?.needsAttentionAt ? Date.parse(activity.needsAttentionAt) : Number.NaN;
@@ -129,13 +170,9 @@ async function watchSessions<T>(opts: WatchOptions<T>): Promise<T | null> {
     const onAbort = () => { clearTimeout(timer); resolve(); };
     opts.signal.addEventListener("abort", onAbort, { once: true });
   });
-  // Elapsed time is the larger of the caller's clock and the monotonic one: the timers
-  // below are real, and a frozen `now` (the tools' test contexts) must never stop a timeout.
-  const startedAt = opts.now();
-  const startedMono = performance.now();
-  const remaining = () => opts.timeoutMs - Math.max(opts.now() - startedAt, performance.now() - startedMono);
+  const remaining = remainingFrom(opts.timeoutMs, opts.now);
   // The safety net keeps its own schedule: an event waking the loop must not postpone it.
-  let nextRereadAt = startedMono + rereadMs;
+  let nextRereadAt = performance.now() + rereadMs;
   try {
     const first = await reload();
     // Missing from the first read, it closed before the watch could hear it: the same end as a close heard.
@@ -378,30 +415,12 @@ export async function waitWhileWorking(
   }
 ): Promise<{ reports: Map<string, WorkReport | null>; timedOut: boolean; cancelled: boolean }> {
   const until = opts.until ?? ((state: WorkState) => state !== "working");
-  const watched = new Set(ids);
-  const startedAt = opts.now();
-  const startedMono = performance.now();
-  const remaining = () => opts.timeoutMs - Math.max(opts.now() - startedAt, performance.now() - startedMono);
-  let events = 0;
-  let wake: (() => void) | null = null;
-  const off = api.subscribe((event) => {
-    if (event.channel !== "sessions" || !watched.has((event.payload as { id?: string } | null)?.id ?? "")) return;
-    events += 1;
-    const w = wake;
-    wake = null;
-    w?.();
-  });
-  const pause = (left: number) =>
-    new Promise<void>((resolve) => {
-      const resume = () => { clearTimeout(timer); opts.signal.removeEventListener("abort", resume); wake = null; resolve(); };
-      const timer = setTimeout(resume, Math.min(left, WORK_RECHECK_MS));
-      opts.signal.addEventListener("abort", resume, { once: true });
-      wake = resume;
-    });
+  const remaining = remainingFrom(opts.timeoutMs, opts.now);
+  const events = new SessionEvents(api, ids);
   try {
-    if (opts.afterNextEvent && !opts.signal.aborted && remaining() > 0) await pause(remaining());
+    if (opts.afterNextEvent && !opts.signal.aborted && remaining() > 0) await events.next(events.count, Math.min(remaining(), WORK_RECHECK_MS), opts.signal);
     for (;;) {
-      const seen = events;
+      const seen = events.count;
       const sessions = await listSessions(api);
       // A summary that says busy (no open request) is working whatever the thread says: no thread read.
       const plainlyWorking = (id: string): boolean => {
@@ -422,10 +441,10 @@ export async function waitWhileWorking(
         for (const id of ids) if (!reports.has(id)) reports.set(id, await readWorkReport(api, id, sessions));
         return { reports, timedOut: !ended && !opts.signal.aborted, cancelled: !ended && opts.signal.aborted };
       }
-      if (events === seen) await pause(left);
+      await events.next(seen, Math.min(left, WORK_RECHECK_MS), opts.signal);
     }
   } finally {
-    off();
+    events.off();
   }
 }
 

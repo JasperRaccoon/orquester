@@ -45,6 +45,7 @@ import { findSession, listSessions, readThread, readThreadHead, requireChatSessi
 import { fitJsonBytes, jsonBytes, MAX_RESULT_BYTES, resultBytes, toSafeToolError } from "../result.ts";
 import { transcriptEntries, transcriptRange, type TranscriptResult } from "../transcript.ts";
 import { buildViewContext, chatDetail, CONTENT_OMITTED_HINT, detailWithoutContent, fitDetail, rowWithoutContent, sessionDetail, sessionView, type SessionDetail } from "../views.ts";
+import { remainingFrom, SessionEvents } from "../wait.ts";
 import { byAttention, canonicalProjects, chatFrame, chatNotice, chatThreadRef, hasContentRights, projectCard, sessionAmongTabs, sessionCard, sessionClaim } from "./session-access.ts";
 
 /** The most running tabs a project may hold before a tool opens another (`create_session`, `fork_session`). */
@@ -652,29 +653,16 @@ function rewindFailed(row: ThreadActivityItem, seq: number): ToolError {
  * listener, the timer and the abort listener are always removed.
  */
 async function awaitRewind(ctx: Pick<CallContext, "api" | "signal" | "now">, sessionId: string, target: { keepTurns: number; firstDroppedTurnId: string; seq: number }, knownFailures: ReadonlySet<string>): Promise<void> {
-  // Elapsed time as wait.ts counts it: the larger of the caller's clock and the monotonic one.
-  const startedAt = ctx.now();
-  const startedMono = performance.now();
-  const remaining = () => REWIND_WAIT_MS - Math.max(ctx.now() - startedAt, performance.now() - startedMono);
+  const remaining = remainingFrom(REWIND_WAIT_MS, ctx.now);
   // A retry would take a late failure row of THIS rewind for its own (the row names no command), and get_session shows
   // no failure: so the text says how to tell the outcome instead.
   const inProgress = () => new ToolError("SESSION_BUSY", `The rewind is still in progress — do not rewind again. It has landed once get_session's chat.turnCount comes down to keepTurns (${target.keepTurns}); if it failed, read_transcript shows a "Rewind failed" error.`, { seq: target.seq });
-  let events = 0;
-  let closed = false;
-  let wake: (() => void) | null = null;
-  const off = ctx.api.subscribe((event) => {
-    if (event.channel !== "sessions" || (event.payload as { id?: unknown } | null)?.id !== sessionId) return;
-    events += 1;
-    if (event.type === "session.closed") closed = true;
-    const w = wake;
-    wake = null;
-    w?.();
-  });
+  const events = new SessionEvents(ctx.api, [sessionId]);
   try {
     for (;;) {
-      if (closed) throw new ToolError("SESSION_NOT_FOUND", `Session "${sessionId}" was closed while rewinding.`, { seq: target.seq });
+      if (events.closed) throw new ToolError("SESSION_NOT_FOUND", `Session "${sessionId}" was closed while rewinding.`, { seq: target.seq });
       if (ctx.signal.aborted) throw inProgress();
-      const seen = events;
+      const seen = events.count;
       const snap = await readThread(ctx.api, sessionId);
       const started = startedTurns(snap.turns);
       if (started.length <= target.keepTurns || !started.some((turn) => turn.turnId === target.firstDroppedTurnId)) return;
@@ -683,17 +671,10 @@ async function awaitRewind(ctx: Pick<CallContext, "api" | "signal" | "now">, ses
       const left = remaining();
       if (left <= 0 || ctx.signal.aborted) throw inProgress();
       // Nothing about the session moved during that read: wait until something does, or look again shortly.
-      if (events === seen) {
-        await new Promise<void>((resolve) => {
-          const resume = () => { clearTimeout(timer); ctx.signal.removeEventListener("abort", resume); wake = null; resolve(); };
-          const timer = setTimeout(resume, Math.min(left, REWIND_RECHECK_MS));
-          ctx.signal.addEventListener("abort", resume, { once: true });
-          wake = resume;
-        });
-      }
+      await events.next(seen, Math.min(left, REWIND_RECHECK_MS), ctx.signal);
     }
   } finally {
-    off();
+    events.off();
   }
 }
 
