@@ -58,6 +58,19 @@ describe("TailnetSettings", () => {
 
   const text = () => dom.window.document.body.textContent ?? "";
 
+  it("a failed first load shows the server's own message", async () => {
+    const api = {
+      getTailnetHttps: async () => {
+        throw new ApiError(500, "GET", "/api/tailnet/https", {}, { error: "tailscale did not answer in time" });
+      },
+      listTailnetPreviews: async () => []
+    };
+    useAppStore.setState({ api: api as never, connectionStatus: "connected" } as never);
+    await act(async () => root.render(createElement(TailnetSettings)));
+    assert.match(text(), /tailscale did not answer in time/);
+    assert.doesNotMatch(text(), /\/api\/tailnet/, "not the route it asked");
+  });
+
   it("a refused setup names the fix; a served address shows with its QR code; the operator grant goes once allowed", async () => {
     let enableAnswers = 0;
     const api = {

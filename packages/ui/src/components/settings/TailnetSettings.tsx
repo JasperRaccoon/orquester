@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Check, Copy, ExternalLink, Loader2, Square } from "lucide-react";
 import { useStore } from "zustand";
 import type { MachineProblem, TailnetHttpsStatus, TailnetPreviewShare } from "@orquester/api";
-import { boxesErrorText } from "../../lib/boxes/errors";
+import { errorText } from "../../lib/error-text";
 import { copyText } from "../../lib/clipboard";
 import { loadTailnet, setTailnetHttps, setTailnetPreviews, tailnetStore } from "../../lib/tailnet/store";
 import { confirmUsersOfError, problemOfError } from "../../lib/tailnet/validate";
@@ -70,7 +70,7 @@ export const TailnetSettings: React.FC = () => {
     const controller = new AbortController();
     setLoadError(null);
     loadTailnet(api, controller.signal).catch((error: unknown) => {
-      if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : "Could not read Tailscale on the server.");
+      if (!controller.signal.aborted) setLoadError(errorText(error, "Could not read Tailscale on the server."));
     });
     return () => controller.abort();
   }, [api]);
@@ -86,7 +86,7 @@ export const TailnetSettings: React.FC = () => {
     } catch (error) {
       const problem = problemOfError(error);
       if (problem) setActionProblem(problem);
-      else setActionError(boxesErrorText(error));
+      else setActionError(errorText(error));
     } finally {
       setBusy(null);
     }
