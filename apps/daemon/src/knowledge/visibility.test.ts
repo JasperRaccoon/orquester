@@ -75,24 +75,26 @@ const LEGAL: KnowledgeManifestGraph = {
   ]
 };
 
-test("forSession: no session and Global chats see all; a profile chat its ticked ids; a worker, an unknown session and an unreadable profile nothing", async () => {
+test("access: no session is the user, a chat without a profile Global, a profile chat its ticked ids; an unknown session and an unreadable profile select nothing", async () => {
   const { visibility, warnings } = world();
-  for (const id of [undefined, "", "global", "global-null", "workflow"]) assert.deepEqual(await visibility.forSession(id), { kind: "all" }, String(id));
-  assert.deepEqual(await visibility.forSession("saas"), { kind: "collections", ids: ["kc_seo", "kc_saas"] });
+  for (const id of [undefined, ""]) assert.deepEqual(await visibility.access(id), { kind: "user" }, String(id));
+  for (const id of ["global", "global-null", "workflow"]) assert.deepEqual(await visibility.access(id), { kind: "global" }, id);
+  assert.deepEqual(await visibility.access("worker"), { kind: "worker" });
+  assert.deepEqual(await visibility.access("saas"), { kind: "profile", collections: ["kc_seo", "kc_saas"], graphs: [] });
   // A chat whose profile was deleted still runs that profile's kit until its next start re-homes it
   // as Global (the daemon then records no profile) — and an unattended one never does: it sees
   // nothing meanwhile, never everything.
-  for (const id of ["blind", "orphan", "worker", "nobody", "throws", "broken"]) assert.deepEqual(await visibility.forSession(id), { kind: "collections", ids: [] }, id);
+  for (const id of ["blind", "orphan", "nobody", "throws", "broken"]) assert.deepEqual(await visibility.access(id), { kind: "profile", collections: [], graphs: [] }, id);
   assert.equal(warnings.length, 2, "an unreadable session and an unreadable profile are warned");
 });
 
-test("forSession is fresh: a profile edit or a profile switch shows on the next call", async () => {
+test("access is fresh: a profile edit or a profile switch shows on the next call", async () => {
   const { visibility, profiles, sessions, reads } = world();
-  assert.deepEqual(await visibility.forSession("saas"), { kind: "collections", ids: ["kc_seo", "kc_saas"] });
+  assert.deepEqual(await visibility.access("saas"), { kind: "profile", collections: ["kc_seo", "kc_saas"], graphs: [] });
   profiles.set("p-saas", { collections: ["kc_ads"], graphs: [] });
-  assert.deepEqual(await visibility.forSession("saas"), { kind: "collections", ids: ["kc_ads"] });
+  assert.deepEqual(await visibility.access("saas"), { kind: "profile", collections: ["kc_ads"], graphs: [] });
   sessions.set("saas", { profileId: null });
-  assert.deepEqual(await visibility.forSession("saas"), { kind: "all" });
+  assert.deepEqual(await visibility.access("saas"), { kind: "global" });
   assert.deepEqual(reads, ["p-saas", "p-saas"]);
 });
 

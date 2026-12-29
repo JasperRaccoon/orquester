@@ -19,8 +19,7 @@ import type {
   KnowledgeEntryMeta,
   KnowledgeLinkState,
   KnowledgeLinkingState,
-  KnowledgeSettings,
-  KnowledgeVisibility
+  KnowledgeSettings
 } from "@orquester/api";
 import type { KnowledgePairCheckRecord } from "@orquester/config";
 
@@ -247,16 +246,4 @@ export interface KnowledgeRoundTaskSource {
   record(payload: unknown, answer: string): Promise<void>;
   /** The source has new work: linking considers a round once it is idle. */
   onWork?(listener: () => void): () => void;
-}
-
-// ---------------------------------------------------------------------------
-// visibility
-// ---------------------------------------------------------------------------
-
-export interface KnowledgeVisibilityPort {
-  /**
-   * What the calling chat can see: `all` with no session (the user in the UI)
-   * or a session without a profile; else its profile's `knowledgeCollections`.
-   */
-  forSession(sessionId: string | undefined): Promise<KnowledgeVisibility>;
 }

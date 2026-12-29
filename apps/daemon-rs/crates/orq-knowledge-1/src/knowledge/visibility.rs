@@ -31,7 +31,6 @@ use indexmap::IndexSet;
 use orq_api_5::api_pkg::KnowledgeVisibility;
 use orq_boxes_service_2::session_tools::instructions::KnowledgeGraphNames;
 use orq_boxes_service_2::session_tools::manifest::ManifestKnowledge;
-use orq_knowledge_linking_1::knowledge::ports::KnowledgeVisibilityPort;
 use orq_knowledge_linking_1::knowledge::store::errors::KnowledgeLogger;
 use orq_session_profiles_1::session_profiles::knowledge::ProfileKnowledgeSelection;
 use rt::{Error, LocalBoxFuture, Result};
@@ -121,8 +120,7 @@ pub fn knowledge_graph_access(
     if global_chats { KnowledgeGraphAccess { knows: true, searchable: false, visibility: NONE } } else { NOTHING }
 }
 
-/// Who a session is, and what it sees. Its `for_session` is its [`KnowledgeVisibilityPort`]: the session's visibility in a knowledge base with no graphs to
-/// tell apart, which never fails.
+/// Who a session is.
 pub struct KnowledgeSessionVisibility {
     deps: Rc<dyn KnowledgeVisibilityDeps>,
 }
@@ -163,17 +161,6 @@ impl KnowledgeSessionVisibility {
     /// Whether the session is one of the plugin's worker sessions (`owner.kind === "knowledge-indexer"`).
     pub async fn is_worker(&self, session_id: &str) -> bool {
         self.record(session_id).await.is_some_and(|record| record.owner_kind.as_deref() == Some(KNOWLEDGE_WORKER_OWNER_KIND))
-    }
-}
-#[async_trait(?Send)]
-impl KnowledgeVisibilityPort for KnowledgeSessionVisibility {
-    /// Everything for the user and a Global chat, a profile's ticked collections otherwise.
-    async fn for_session(&self, session_id: Option<&str>) -> Result<KnowledgeVisibility> {
-        Ok(match self.access(session_id).await {
-            KnowledgeChatAccess::User | KnowledgeChatAccess::Global => KnowledgeVisibility::All,
-            KnowledgeChatAccess::Worker => NONE,
-            KnowledgeChatAccess::Profile { collections, .. } => KnowledgeVisibility::Collections { ids: collections },
-        })
     }
 }
 

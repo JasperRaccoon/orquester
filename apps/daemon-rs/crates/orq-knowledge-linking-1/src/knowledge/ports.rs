@@ -14,7 +14,7 @@
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use orq_api_5::api_pkg::{
-    KnowledgeEntry, KnowledgeEntryMeta, KnowledgeGraphTotals, KnowledgeLinkState, KnowledgeLinkingState, KnowledgeSettings, KnowledgeVisibility,
+    KnowledgeEntry, KnowledgeEntryMeta, KnowledgeGraphTotals, KnowledgeLinkState, KnowledgeLinkingState, KnowledgeSettings,
 };
 use rt::Result;
 use rt::events::Subscription;
@@ -261,14 +261,4 @@ pub trait KnowledgeRoundTaskSource {
     fn on_work(&self, _listener: Rc<dyn Fn()>) -> Option<Subscription> {
         None
     }
-}
-
-// visibility
-
-/// Which collections a chat sees.
-#[async_trait(?Send)]
-pub trait KnowledgeVisibilityPort {
-    /// What the calling chat can see: `All` with no session (the user in the UI) or a session without a profile; else its profile's
-    /// `knowledgeCollections`.
-    async fn for_session(&self, session_id: Option<&str>) -> Result<KnowledgeVisibility>;
 }

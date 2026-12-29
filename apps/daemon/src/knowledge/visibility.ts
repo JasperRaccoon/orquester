@@ -33,7 +33,6 @@
 import type { KnowledgeVisibility } from "@orquester/api";
 
 import type { ManifestKnowledge } from "../session-tools/manifest.ts";
-import type { KnowledgeVisibilityPort } from "./ports.ts";
 
 /** `KnowledgeSessionOwner.kind`: a session the plugin started to answer myKG's inbox. */
 export const KNOWLEDGE_WORKER_OWNER_KIND = "knowledge-indexer";
@@ -108,7 +107,7 @@ export function knowledgeGraphAccess(
   return graph.globalChats ? { knows: true, searchable: false, visibility: NONE } : NOTHING;
 }
 
-export class KnowledgeSessionVisibility implements KnowledgeVisibilityPort {
+export class KnowledgeSessionVisibility {
   constructor(private readonly deps: KnowledgeVisibilityDeps) {}
 
   private async record(sessionId: string): Promise<KnowledgeSessionRecord | null> {
@@ -136,18 +135,6 @@ export class KnowledgeSessionVisibility implements KnowledgeVisibilityPort {
       this.deps.logger?.warn?.("knowledge: an Agent Profile could not be read; its chat sees no collection", error instanceof Error ? error.message : String(error));
       return NOTHING_SELECTED;
     }
-  }
-
-  /**
-   * The session's visibility in a knowledge base with no graphs to tell apart (the data routes when
-   * the service resolves no graph for them): everything for the user and a Global chat, a
-   * profile's ticked collections otherwise.
-   */
-  async forSession(sessionId: string | undefined): Promise<KnowledgeVisibility> {
-    const access = await this.access(sessionId);
-    if (access.kind === "user" || access.kind === "global") return { kind: "all" };
-    if (access.kind === "worker") return NONE;
-    return { kind: "collections", ids: [...access.collections] };
   }
 
   /** Whether the session is one of the plugin's worker sessions (`owner.kind === "knowledge-indexer"`). */
