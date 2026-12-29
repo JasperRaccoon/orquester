@@ -13,11 +13,11 @@ use orq_adapter_opencode_3::agent_host::adapters::opencode::server::OpenCodeServ
 use orq_adapter_opencode_4::agent_host::adapters::opencode::session::{
     OpenCodeStopInput, OpenCodeThreadSession, OpenCodeThreadSessionDeps, StartOpenCodeSessionInput,
 };
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, Clock, IdGen, LogDetail};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, IdGen};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::{FixedClock, Quiet};
 use orq_agent_host_support_1::agent_host::host_protocol::CONTINUATION_PROMPT;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{HISTORICAL_RAW_SOURCE, ModelSelection, RuntimeEvent, RuntimeMode};
 use rt::abort::AbortController;
-use rt::date::Date;
 use rt::fetch::{BodyInit, ReadableStream, RequestInit, Response, ResponseInit, UnderlyingSource, fetch_fn};
 use rt::{Deferred, Result};
 use serde_json::{Value, json};
@@ -37,22 +37,6 @@ fn history_for(fixture: &str, session_id: &str) -> Vec<Value> {
     found.data["responseBody"].as_array().unwrap().clone()
 }
 
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
-struct Still;
-impl Clock for Still {
-    fn now(&self) -> Date {
-        Date::from_ms(0)
-    }
-    fn now_iso(&self) -> String {
-        NOW.to_owned()
-    }
-}
 struct Fixed;
 impl IdGen for Fixed {
     fn event_id(&self) -> String {
@@ -98,7 +82,7 @@ async fn project(thread_id: &str, messages: Vec<Value>) -> Vec<RuntimeEvent> {
     let unused = || "/unused".to_owned();
     let ctx = AdapterContext {
         logger: Rc::new(Quiet),
-        clock: Rc::new(Still),
+        clock: Rc::new(FixedClock(NOW)),
         ids: Rc::new(Fixed),
         resolve_attachment_path: Rc::new(move |_, _| Box::pin(async move { Ok(unused()) })),
         attachments_dir: Rc::new(move |_| unused()),

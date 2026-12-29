@@ -2,15 +2,15 @@
 //! fake store, and the parts of an adapter's context a test only counts or silences.
 use orq_agent_host_1::agent_host::services::AppendableDomainEvent;
 use orq_agent_host_2::agent_host::orchestration::testing::{FakeThreadStore, ScriptedAdapter, ScriptedAdapterOptions, ScriptedCallKind, TestHost};
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, AgentAdapter, Clock, IdGen, LogDetail, SendTurnInput};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, AgentAdapter, LogDetail, SendTurnInput};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::{CountedIds, FixedClock};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AgentChatCommandName, DomainEvent, InteractionMode, ModelSelection, RuntimeEvent, ThreadHead,
 };
-use rt::date::Date;
 use rt::abort::AbortSignal;
 use rt::{Deferred, Env, json};
 use serde_json::{Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// `assert.match(text, pattern)`.
@@ -108,49 +108,6 @@ pub fn turn_input(thread_id: &str, input: &str) -> SendTurnInput {
 
 pub fn path_env() -> String {
     rt::env::get("PATH").unwrap_or_default()
-}
-
-/// A clock that stands still, its ISO stamp told apart from its epoch time.
-pub struct FixedClock(pub &'static str);
-impl Clock for FixedClock {
-    fn now(&self) -> Date {
-        Date::new(0.0)
-    }
-    fn now_iso(&self) -> String {
-        self.0.to_owned()
-    }
-}
-
-/// `new Date()`.
-pub struct SystemClock;
-impl Clock for SystemClock {
-    fn now(&self) -> Date {
-        Date::new(rt::time::now_ms() as f64)
-    }
-    fn now_iso(&self) -> String {
-        self.now().to_iso_string().unwrap()
-    }
-}
-
-/// `e1`, `<prefix>-2`, `u3`.
-#[derive(Default)]
-pub struct CountedIds(Cell<i64>);
-impl CountedIds {
-    fn next(&self) -> i64 {
-        self.0.set(self.0.get() + 1);
-        self.0.get()
-    }
-}
-impl IdGen for CountedIds {
-    fn event_id(&self) -> String {
-        format!("e{}", self.next())
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        format!("{prefix}-{}", self.next())
-    }
-    fn uuid(&self) -> String {
-        format!("u{}", self.next())
-    }
 }
 
 /// Every message logged, at any level.

@@ -5,11 +5,10 @@ use crate::agent_host::adapters::opencode::server::{OpenCodeServerPool, OpenCode
 use indexmap::IndexMap;
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::OpenCodeRequestOptions;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::testing::peer::make_peer;
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::Warnings;
 use rt::abort::AbortController;
 use rt::{Env, json};
 use serde_json::{Value, json};
-use std::cell::RefCell;
 use std::rc::Rc;
 
 fn user_config() -> Value {
@@ -19,17 +18,6 @@ fn user_config() -> Value {
 fn cli_model(slug: &str, limit: Value) -> String {
     let id = slug.split_once('/').unwrap().1;
     format!("{slug}\n{}", json::stringify_pretty(&json!({ "id": id, "name": slug, "limit": limit }), 2))
-}
-
-#[derive(Default)]
-struct Warnings(RefCell<Vec<String>>);
-impl AdapterLogger for Warnings {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, message: &str, _: Option<LogDetail<'_>>) {
-        self.0.borrow_mut().push(message.to_owned());
-    }
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
 }
 
 struct Started {

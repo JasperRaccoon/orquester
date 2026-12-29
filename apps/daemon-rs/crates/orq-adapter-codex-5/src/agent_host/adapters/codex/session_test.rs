@@ -1,31 +1,16 @@
 //! What the TS suite does not hold, on a child whose streams are in memory; the session's lifecycle tests (`session.test.ts` and the others that
 //! drive the scripted mock) are in `orq-adapter-codex-7`.
 use super::*;
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, Clock, IdGen, LogDetail};
+use orq_agent_host_boxes_1::agent_host::adapter::IdGen;
+use orq_agent_host_boxes_1::agent_host::adapter_testing::{FixedClock, Quiet};
 use orq_agent_host_session_tools_1::agent_host::support::spawn::ChildExitReason;
 use orq_api_agent_chat_13::api_pkg::agent_chat::RuntimeEventBody;
 use rt::abort::AbortSignal;
-use rt::date::Date;
 use rt::json;
 use rt::stream::{PassThrough, Writable};
 use rt::testing::temp_dir;
 
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
 struct Fixed;
-impl Clock for Fixed {
-    fn now(&self) -> Date {
-        Date::from_ms(0)
-    }
-    fn now_iso(&self) -> String {
-        "1970-01-01T00:00:00.000Z".to_owned()
-    }
-}
 impl IdGen for Fixed {
     fn event_id(&self) -> String {
         "ev".to_owned()
@@ -148,7 +133,7 @@ fn world(server: &Rc<Server>, change: impl FnOnce(&mut CodexSessionOptions)) -> 
     let (emitted, logged) = (events.clone(), raw_frames.clone());
     let context = AdapterContext {
         logger: Rc::new(Quiet),
-        clock: Rc::new(Fixed),
+        clock: Rc::new(FixedClock("1970-01-01T00:00:00.000Z")),
         ids: Rc::new(Fixed),
         resolve_attachment_path: Rc::new(|_, id| {
             let path = format!("/attachments/{id}");

@@ -8,7 +8,8 @@ use super::{
     IndexedTurn, LatestSeqs, LatestSeqsQuery, ObserveInput, PromptsInput, ReadEventsFrom, SearchInput, SeqRange, SpanningMessage, ThreadIndex,
 };
 use orq_agent_host_1::agent_host::services::{EventCursor, EventPosition, EventsFromResult};
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
+use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
+use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHomeKind, AgentAdapterId, CheckpointStatus, CompactionMarkerState, DomainEvent, DomainEventBase, DomainEventBody, DomainEventMetadata,
     InteractionMode, ModelSelection, RuntimeMode, ThreadActivityAppendedPayload, ThreadActivityItem, ThreadActivityTone, ThreadCreatedPayload,
@@ -433,17 +434,9 @@ pub fn live_turn(input: LiveTurnInput) -> Vec<Draft> {
 
 // Logger
 
-struct TestLogger;
-impl AdapterLogger for TestLogger {
-    fn debug(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn info(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn warn(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn error(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-}
-
 /// A logger that says nothing.
 pub fn test_logger() -> Rc<dyn AdapterLogger> {
-    Rc::new(TestLogger)
+    Rc::new(Quiet)
 }
 
 // An index with some methods replaced

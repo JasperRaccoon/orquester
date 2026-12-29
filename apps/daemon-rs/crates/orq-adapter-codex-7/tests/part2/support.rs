@@ -1,5 +1,4 @@
 //! What several TS tests of this group each declare for themselves.
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadBox;
 use orq_agent_host_boxes_1::agent_host::boxes::BoxConnector;
 use orq_agent_host_orchestration_1::agent_host::boxes::errors::BoxLaunchError;
@@ -39,15 +38,6 @@ pub fn model(model: &str) -> ModelSelection {
 /// `process.cwd()`.
 pub fn cwd() -> String {
     rt::process::cwd().unwrap()
-}
-
-/// A logger that says nothing.
-pub struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn info(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn warn(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn error(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
 }
 
 pub fn write_executable(path: &str, text: &str) {

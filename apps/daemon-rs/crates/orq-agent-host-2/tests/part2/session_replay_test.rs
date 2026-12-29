@@ -7,13 +7,14 @@
 //! Nothing here sleeps: every wait is on an emitted event.
 use crate::assert_matches_re;
 use crate::support::{
-    Recorded, SystemClock, absent, adapter_context, created_ms, index_of, is, model, of, path_env, runtime_event, system_home, task_rows, text, turn_input,
+    Recorded, absent, adapter_context, created_ms, index_of, is, model, of, path_env, runtime_event, system_home, task_rows, text, turn_input,
     warnings,
 };
 use orq_agent_host_1::agent_host::services::LiveBackgroundTaskKind;
 use orq_agent_host_2::agent_host::orchestration::testing::create_test_clock;
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AgentAdapter, ApprovalResponseOptions, StartSessionInput, UserInputResponseOptions};
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::{LivenessRegistryOptions, create_liveness_registry};
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ApprovalDecision, BackgroundLiveness, RuntimeMode};
 use orq_html_preview_1::agent_host::adapters::grok::create_grok_adapter;
 use orq_html_preview_1::agent_host::adapters::grok::fixtures::GROK_FIXTURES_DIR;
@@ -44,7 +45,7 @@ async fn replay_rig(fixture: &str) -> ReplayRig {
     ]);
     let mock = fixture_path("agent-host/adapters/grok/testing/mock-grok.mjs");
     // The registry observes the same ordered event timestamps as the host.
-    let context = AdapterContext { clock: Rc::new(SystemClock), ..adapter_context(&cwd, Some(mock), env, controller.signal()) };
+    let context = AdapterContext { clock: system_clock(), ..adapter_context(&cwd, Some(mock), env, controller.signal()) };
     let adapter = create_grok_adapter(context).await.unwrap();
     let events = Rc::<Recorded>::default();
     events.consume(&adapter).detach();

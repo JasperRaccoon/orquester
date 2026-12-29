@@ -3,7 +3,7 @@ use crate::agent_host::adapters::opencode::server::{OPENCODE_GLOBAL_POOL_KEY, Op
 use async_trait::async_trait;
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::OpenCodeRequestOptions;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::testing::peer::make_peer;
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadProfile, HostThreadServerPool};
 use orq_agent_profile_infra_1::agent_profile::adapters::types::AgentHomes;
 use orq_api_5::api_pkg::SessionProfileAgentId;
@@ -616,14 +616,6 @@ const REPORTED: [&str; 9] = [
     "OPENCODE_CONFIG_CONTENT",
     "XDG_DATA_HOME",
 ];
-
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
 
 async fn env_of(handle: &OpenCodeServerHandle, directory: &str) -> Value {
     handle.client(directory, None).get("/__peer/env", OpenCodeRequestOptions::new(2_000)).await.unwrap()

@@ -4,7 +4,7 @@
 //! step.
 use super::*;
 use indexmap::IndexSet;
-use orq_agent_host_boxes_1::agent_host::adapter::LogDetail;
+use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
 use orq_api_agent_chat_13::api_pkg::agent_chat::MCP_APP_MAX_HTML_BYTES;
 use rt::promise::tick;
 use rt::time::{advance, mock_now};
@@ -169,14 +169,6 @@ async fn a_replay_that_fails_is_reported() {
     tick().await;
     log.is(&["done", "after"]);
     errors.is(&["bad frame"]);
-}
-
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
 }
 
 /// A store that hands each file to `f`.

@@ -9,10 +9,11 @@
 //!
 //! The provider CLIs on the host's PATH are the committed mocks, behind shims in the temp HOME's `.local/bin` (`host_session_path` puts it on the session
 //! PATH); `PATH=/usr/bin:/bin` resolves no other adapter's CLI. Linux-only where the leftover sweep reads `/proc`, as those assertions do.
-use crate::support::{Quiet, mkdirs, read_json, write_executable};
+use crate::support::{mkdirs, read_json, write_executable};
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::{MockCodexServer, MockConfig, MockTurnScript, write_mock_codex_server};
 use orq_agent_chat_2::agent_chat::host_client::{AgentHostClient, AgentHostClientOptions, HostClient, HostJsonInit};
 use orq_agent_host_2::agent_host::main::{AgentHost, StartAgentHostOptions, start_agent_host};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
 use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::ThreadSubscription;
 use orq_agent_host_support_1::agent_host::host_protocol::{
     CreateHostThreadRequest, HostThreadCreateFields, SessionToolsManifest, agent_host_routes, daemon_routes_for_host,

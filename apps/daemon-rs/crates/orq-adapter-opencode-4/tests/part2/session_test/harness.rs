@@ -13,12 +13,12 @@ use orq_adapter_opencode_4::agent_host::adapters::opencode::session::{
 };
 use orq_adapter_opencode_4::agent_host::adapters::opencode::testing::host::HostIngestion;
 use orq_agent_host_1::agent_host::services::LivenessRegistry;
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, Clock, IdGen, LogDetail, SendTurnInput};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, SendTurnInput};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::{CountedIds, FixedClock, Quiet};
 use orq_agent_host_orchestration_2::agent_host::orchestration::liveness::{LivenessRegistryOptions, create_liveness_registry};
 use orq_agent_host_session_tools_1::agent_host::support::spawn::ChildExitReason;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{InteractionMode, ModelSelection, RuntimeEvent, RuntimeMode};
 use rt::abort::AbortController;
-use rt::date::Date;
 use rt::events::Emitter;
 use rt::fetch::{BodyInit, Controller, ReadableStream, RequestInit, Response, ResponseInit, UnderlyingSource, fetch_fn};
 use rt::json::get_str;
@@ -304,42 +304,6 @@ impl FakeOpenCode {
 
 // --- Harness ---
 
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
-struct Still;
-impl Clock for Still {
-    fn now(&self) -> Date {
-        Date::from_ms(0)
-    }
-    fn now_iso(&self) -> String {
-        "2026-09-21T00:00:00.000Z".to_owned()
-    }
-}
-#[derive(Default)]
-struct Counted(Cell<usize>);
-impl Counted {
-    fn next(&self, prefix: &str) -> String {
-        self.0.set(self.0.get() + 1);
-        format!("{prefix}-{}", self.0.get())
-    }
-}
-impl IdGen for Counted {
-    fn event_id(&self) -> String {
-        self.next("evt")
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        self.next(prefix)
-    }
-    fn uuid(&self) -> String {
-        self.next("uuid")
-    }
-}
-
 pub struct Harness {
     pub fake: Rc<FakeOpenCode>,
     events: Rc<RefCell<Vec<RuntimeEvent>>>,
@@ -361,8 +325,8 @@ impl Harness {
         });
         let ctx = AdapterContext {
             logger: Rc::new(Quiet),
-            clock: Rc::new(Still),
-            ids: Rc::new(Counted::default()),
+            clock: Rc::new(FixedClock("2026-09-21T00:00:00.000Z")),
+            ids: Rc::new(CountedIds::default()),
             resolve_attachment_path: Rc::new(|_, id| {
                 let path = if id == "att-gone" { Err(Error::new("agent-chat: attachment not found (removed or expired)")) } else { Ok(format!("/attachments/{id}")) };
                 Box::pin(async move { path })

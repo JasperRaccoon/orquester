@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/opencode-box.test.ts
 use crate::support::{
-    Quiet, assert_matches_re, box_connection, connector, grant, launch_box, launch_refusal, mkdirs, system, write_json, write_login_shell,
+    assert_matches_re, box_connection, connector, grant, launch_box, launch_refusal, mkdirs, system, write_json, write_login_shell,
 };
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::{FakeContext, create_fake_context};
 use orq_adapter_opencode_1::agent_host::adapters::opencode::http::OpenCodeRequestOptions;
@@ -9,6 +9,7 @@ use orq_adapter_opencode_3::agent_host::adapters::opencode::box_launch::{
     OpenCodeBoxConfig, OpenCodeBoxStart, PrepareOpenCodeBoxServerInput, prepare_open_code_box_server,
 };
 use orq_adapter_opencode_3::agent_host::adapters::opencode::server::{OpenCodeServerPool, OpenCodeServerPoolOptions};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
 use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, create_agent_host_boxes};
 use orq_agent_host_index_1::agent_host::boxes::testing::{RecordingSync, recording_sync, recording_tokens};
 use orq_agent_host_orchestration_1::agent_host::boxes::mcp_bridge_registry::read_mcp_bridge_entry;

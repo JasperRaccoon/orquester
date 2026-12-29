@@ -1,6 +1,6 @@
 //! Port of apps/daemon/src/agent-host/boxes/launch.test.ts
 use crate::support::{
-    Quiet, account, assert_matches_re, box_connection, box_options, connector, grant, launch_box, launch_refusal, mkdirs, model, read_json, system,
+    account, assert_matches_re, box_connection, box_options, connector, grant, launch_box, launch_refusal, mkdirs, model, read_json, system,
     write_executable, write_json, write_login_shell,
 };
 use async_trait::async_trait;
@@ -10,7 +10,8 @@ use orq_adapter_claude_5::agent_host::adapters::claude::box_launch::{
 };
 use orq_adapter_codex_7::agent_host::adapters::codex::testing::create_fake_context;
 use orq_adapter_grok_3::agent_host::adapters::grok::launch::{GrokOverlayOptions, render_grok_overlay_config};
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, LogDetail, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::{Quiet, Warnings};
 use orq_agent_host_boxes_1::agent_host::boxes::daemon_client::{BoxDaemonCallError, BoxSyncClient, BoxTokenSource};
 use orq_agent_host_boxes_1::agent_host::boxes::token_policy::{
     BOX_TOKEN_REFUSAL_GRACE_MS, BOX_TOKEN_RENEW_MAX_DELAY_MS, BOX_TOKEN_RESTART_MARGIN_MS,
@@ -889,18 +890,6 @@ async fn a_turns_end_mirrors_the_transcript_back() {
             call("turnEnded", "t1".into()),
         ]
     );
-}
-
-/// Keeps its warnings.
-#[derive(Default)]
-struct Warnings(RefCell<Vec<String>>);
-impl AdapterLogger for Warnings {
-    fn debug(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn info(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
-    fn warn(&self, message: &str, _detail: Option<LogDetail<'_>>) {
-        self.0.borrow_mut().push(message.to_owned());
-    }
-    fn error(&self, _message: &str, _detail: Option<LogDetail<'_>>) {}
 }
 
 /// a turn's start is marked in the daemon in turn order per thread, and a failing mark holds nothing up

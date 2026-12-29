@@ -16,7 +16,8 @@
 //! SessionStart hook leaves a file proving it ran.
 use super::create_grok_adapter;
 use orq_adapter_grok_3::agent_host::adapters::grok::profile_launch::{GrokProfileSpawnInput, prepare_grok_profile_spawn};
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, Clock, IdGen, LogDetail, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AdapterLogger, Clock, LogDetail, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::CountedIds;
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_agent_profile_infra_1::agent_profile::adapters::types::{AgentHomes, ProfileLogger};
 use orq_api_5::api_pkg::SessionProfileAgentId;
@@ -33,7 +34,6 @@ use rt::process::{SpawnSyncOptions, exec_file_sync};
 use rt::testing::{TempDir, temp_dir};
 use rt::{Deferred, Env, json};
 use serde_json::{Map, Value};
-use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -200,11 +200,9 @@ async fn world(seed_home: bool) -> World {
             system_homes,
             staging_dir: prepared_dir.clone(),
             prepared_dir: prepared_dir.clone(),
-            previous_prepared_dir: None,
             appdir: at(&["appdir"]),
             cli_bin: None,
             logger: Rc::new(Silent),
-            signal: None,
         })
         .await
         .unwrap();
@@ -367,25 +365,6 @@ impl Clock for Now {
     }
     fn now_iso(&self) -> String {
         Date::now().to_iso_string().unwrap()
-    }
-}
-#[derive(Default)]
-struct CountedIds(Cell<i64>);
-impl CountedIds {
-    fn next(&self) -> i64 {
-        self.0.set(self.0.get() + 1);
-        self.0.get()
-    }
-}
-impl IdGen for CountedIds {
-    fn event_id(&self) -> String {
-        format!("e{}", self.next())
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        format!("{prefix}-{}", self.next())
-    }
-    fn uuid(&self) -> String {
-        format!("u{}", self.next())
     }
 }
 

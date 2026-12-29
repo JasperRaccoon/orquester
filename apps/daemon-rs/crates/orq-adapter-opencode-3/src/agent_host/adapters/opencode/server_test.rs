@@ -8,27 +8,16 @@
 //! Nothing here waits on a timer: every assertion waits on a readiness line, a health response or a child exit.
 use super::*;
 use orq_adapter_opencode_2::agent_host::adapters::opencode::testing::peer::{Peer, make_peer};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::Warnings;
 use rt::abort::AbortController;
 use rt::process::{SIGKILL, kill};
 use rt::time::advance;
-
-/// Keeps what is warned.
-#[derive(Default)]
-struct TestLogger(RefCell<Vec<String>>);
-impl AdapterLogger for TestLogger {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, message: &str, _: Option<LogDetail<'_>>) {
-        self.0.borrow_mut().push(message.to_owned());
-    }
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
 
 /// A peer, and a pool of its servers.
 struct World {
     peer: Peer,
     controller: AbortController,
-    logger: Rc<TestLogger>,
+    logger: Rc<Warnings>,
     /// What `build_env` was asked for.
     seen: Rc<RefCell<Vec<OpenCodeServerRef>>>,
     pool: Rc<OpenCodeServerPool>,
@@ -41,7 +30,7 @@ impl World {
     }
 
     fn with(extra_env: &[(&str, &str)], change: impl FnOnce(&mut OpenCodeServerPoolOptions)) -> Self {
-        let (peer, controller, logger) = (make_peer(), AbortController::new(), Rc::new(TestLogger::default()));
+        let (peer, controller, logger) = (make_peer(), AbortController::new(), Rc::new(Warnings::default()));
         let (bin, env) = (peer.bin.clone(), launcher_env(&peer.dir, extra_env));
         let seen = Rc::new(RefCell::new(vec![]));
         let asked = seen.clone();

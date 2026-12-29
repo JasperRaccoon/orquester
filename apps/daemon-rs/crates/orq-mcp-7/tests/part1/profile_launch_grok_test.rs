@@ -13,7 +13,8 @@ use orq_adapter_grok_3::agent_host::adapters::grok::profile_launch::{
     GrokPluginInspect, GrokProfileSpawn, GrokProfileSpawnInput, prepare_grok_profile_spawn,
 };
 use orq_adapters_1::agent_host::adapters::profile_manifest::ProfileLaunchError;
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AgentAdapter, Clock, IdGen, RefreshSnapshotInput, SendTurnInput, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterContext, AgentAdapter, RefreshSnapshotInput, SendTurnInput, StartSessionInput};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::{CountedIds, FixedClock};
 use orq_agent_host_boxes_1::agent_host::boxes::{AgentHostBoxesOptions, BoxConnector, BoxLaunchAgent, BoxLaunchInput, create_agent_host_boxes};
 use orq_agent_host_index_1::agent_host::boxes::testing::{RecordedSyncCall, recording_sync, recording_tokens};
 use orq_agent_host_index_1::agent_host::index::testing::test_logger;
@@ -29,14 +30,13 @@ use orq_session_profiles_3::session_profiles::manifest::{PreparedManifestFor, wr
 use orq_session_profiles_3::session_profiles::preparer::SessionProfilePreparer;
 use orq_session_profiles_3::session_profiles::preparers::grok::GrokPreparer;
 use rt::abort::AbortController;
-use rt::date::Date;
 use rt::fs::{MkdirOptions, sync as fs};
 use rt::path::join;
 use rt::process::node_path;
 use rt::testing::fixture_path;
 use rt::{Deferred, Env, Error, Promise, json};
 use serde_json::{Map, Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// TOML read back as plain objects.
@@ -316,35 +316,6 @@ async fn fails_when_the_prepared_manifest_names_another_revision() {
 // Grok adapter — profile starts: through the real spawn path, a wrapper `grok` answers `inspect` itself and records the ACP spawn's argv and
 // env before handing over to the mock ACP peer.
 
-struct Epoch;
-impl Clock for Epoch {
-    fn now(&self) -> Date {
-        Date::new(0.0)
-    }
-    fn now_iso(&self) -> String {
-        "2026-10-18T00:00:00.000Z".into()
-    }
-}
-#[derive(Default)]
-struct CountedIds(Cell<i64>);
-impl CountedIds {
-    fn next(&self) -> i64 {
-        self.0.set(self.0.get() + 1);
-        self.0.get()
-    }
-}
-impl IdGen for CountedIds {
-    fn event_id(&self) -> String {
-        format!("e{}", self.next())
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        format!("{prefix}-{}", self.next())
-    }
-    fn uuid(&self) -> String {
-        format!("u{}", self.next())
-    }
-}
-
 struct Rig {
     adapter: Rc<dyn AgentAdapter>,
     controller: AbortController,
@@ -380,7 +351,7 @@ async fn adapter_rig(root: &str, extra: Env, inspect_exit: i64) -> Rig {
     let (attachment, attachments, tmp) = (root.to_owned(), root.to_owned(), root.to_owned());
     let adapter = create_grok_adapter(AdapterContext {
         logger: test_logger(),
-        clock: Rc::new(Epoch),
+        clock: Rc::new(FixedClock("2026-10-18T00:00:00.000Z")),
         ids: Rc::new(CountedIds::default()),
         resolve_attachment_path: Rc::new(move |_, _| {
             let path = attachment.clone();

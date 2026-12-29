@@ -2,11 +2,11 @@
 //!
 //! A shared OpenCode server cannot honor a thread-specific account home. The context the directory's other tests start from is here too.
 use super::*;
-use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, Clock, IdGen, LogDetail};
+use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
+use orq_agent_host_boxes_1::agent_host::adapter_testing::{CountedIds, FixedClock};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{ModelSelection, RuntimeMode};
 use rt::Env;
 use rt::abort::AbortSignal;
-use rt::date::Date;
 use std::sync::{Mutex as Lock, MutexGuard, PoisonError};
 
 /// Held by a test whose adapter starts servers, so they run one at a time, as `node --test` runs a file's. The pool probes a free port and releases it
@@ -28,39 +28,14 @@ impl AdapterLogger for Warnings {
     fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
 }
 
-struct Still;
-impl Clock for Still {
-    fn now(&self) -> Date {
-        Date::from_ms(0)
-    }
-    fn now_iso(&self) -> String {
-        "2026-09-21T00:00:00.000Z".to_owned()
-    }
-}
-
-#[derive(Default)]
-struct Counted(Cell<usize>);
-impl IdGen for Counted {
-    fn event_id(&self) -> String {
-        self.message_id("evt")
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        self.0.set(self.0.get() + 1);
-        format!("{prefix}-{}", self.0.get())
-    }
-    fn uuid(&self) -> String {
-        self.message_id("uuid")
-    }
-}
-
 /// A host whose `opencode` is `bin`, whose dirs are all `dir`, and whose every child gets `env`'s answer.
 pub(super) fn context(dir: &str, bin: &str, env: impl Fn() -> Env + 'static, warn: Rc<dyn Fn(&str, Value)>, signal: AbortSignal) -> AdapterContext {
     let (attachment, attachments, tmp) = (dir.to_owned(), dir.to_owned(), dir.to_owned());
     let bin = bin.to_owned();
     AdapterContext {
         logger: Rc::new(Warnings(warn)),
-        clock: Rc::new(Still),
-        ids: Rc::new(Counted::default()),
+        clock: Rc::new(FixedClock("2026-09-21T00:00:00.000Z")),
+        ids: Rc::new(CountedIds::default()),
         resolve_attachment_path: Rc::new(move |_, id| {
             let path = rt::path::join(&[&attachment, id]);
             Box::pin(async move { Ok(path) })

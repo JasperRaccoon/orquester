@@ -4,8 +4,9 @@ use super::create_antigravity_adapter;
 use indexmap::{IndexMap, IndexSet};
 use mcp_sdk::types::CallToolResult;
 use orq_agent_host_boxes_1::agent_host::adapter::{
-    AdapterContext, AdapterLogger, AgentAdapter, Clock, IdGen, LogDetail, SendTurnInput, StartSessionInput,
+    AdapterContext, AgentAdapter, Clock, IdGen, SendTurnInput, StartSessionInput,
 };
+use orq_agent_host_boxes_1::agent_host::adapter_testing::Quiet;
 use orq_agent_host_session_tools_1::agent_host::session_tools::mcp_server::SessionToolsListSource;
 use orq_agent_host_session_tools_2::agent_host::session_tools::{
     InProcessSessionTools, LiveSessionToolsListener, PreparedSessionTools, PreparedSessionToolsSource, SessionToolsApplied, SessionToolsCallInput,
@@ -23,13 +24,6 @@ use rt::{Error, Promise, Result};
 use std::ops::Deref;
 use std::rc::Rc;
 
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
 struct Now;
 impl Clock for Now {
     fn now(&self) -> Date {

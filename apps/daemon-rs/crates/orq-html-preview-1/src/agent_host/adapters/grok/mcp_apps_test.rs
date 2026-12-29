@@ -10,22 +10,21 @@ use orq_adapter_grok_3::agent_host::adapters::grok::mcp_apps::{
     grok_call_tool_result, grok_mcp_app_call_of, grok_mcp_tools, grok_resource_contents, with_grok_mcp_app,
 };
 use orq_agent_host_boxes_1::agent_host::adapter::{
-    AdapterContext, AdapterLogger, AgentAdapter, Clock, IdGen, LogDetail, McpAppCallToolInput, McpAppReadResourceInput, SendTurnInput,
-    StartSessionInput, StopSessionOptions,
+    AdapterContext, AgentAdapter, McpAppCallToolInput, McpAppReadResourceInput, SendTurnInput, StartSessionInput, StopSessionOptions,
 };
+use orq_agent_host_boxes_1::agent_host::adapter_testing::{CountedIds, FixedClock, Quiet};
 use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, InteractionMode, ModelSelection, RuntimeEvent, RuntimeMode, mcp_app_reference_of_activity_payload,
 };
 use rt::abort::AbortController;
-use rt::date::Date;
 use rt::events::Emitter;
 use rt::fs::RmOptions;
 use rt::testing::fixture_path;
 use rt::{Deferred, Env, json};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -108,42 +107,6 @@ fn only_the_calls_own_completion_takes_the_app() {
 
 // The real adapter against the mock peer
 
-struct Quiet;
-impl AdapterLogger for Quiet {
-    fn debug(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn info(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn warn(&self, _: &str, _: Option<LogDetail<'_>>) {}
-    fn error(&self, _: &str, _: Option<LogDetail<'_>>) {}
-}
-struct Epoch;
-impl Clock for Epoch {
-    fn now(&self) -> Date {
-        Date::from_ms(0)
-    }
-    fn now_iso(&self) -> String {
-        "2026-10-14T00:00:00.000Z".to_owned()
-    }
-}
-#[derive(Default)]
-struct CountedIds(Cell<i64>);
-impl CountedIds {
-    fn next(&self) -> i64 {
-        self.0.set(self.0.get() + 1);
-        self.0.get()
-    }
-}
-impl IdGen for CountedIds {
-    fn event_id(&self) -> String {
-        format!("e{}", self.next())
-    }
-    fn message_id(&self, prefix: &str) -> String {
-        format!("{prefix}-{}", self.next())
-    }
-    fn uuid(&self) -> String {
-        format!("u{}", self.next())
-    }
-}
-
 /// What the rig recorded: grows at the end only, and tells of it.
 struct Recorded {
     rows: RefCell<Vec<Value>>,
@@ -213,7 +176,7 @@ async fn rig(scenario: &str, env: &[(&str, &str)]) -> Rig {
     let (stores, sends) = (stored.clone(), sent.clone());
     let adapter = create_grok_adapter(AdapterContext {
         logger: Rc::new(Quiet),
-        clock: Rc::new(Epoch),
+        clock: Rc::new(FixedClock("2026-10-14T00:00:00.000Z")),
         ids: Rc::new(CountedIds::default()),
         resolve_attachment_path: Rc::new(move |_, _| {
             let path = attachment.clone();

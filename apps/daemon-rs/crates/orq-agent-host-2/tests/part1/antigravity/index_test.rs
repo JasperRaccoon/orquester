@@ -2,8 +2,9 @@
 use orq_adapters_2::agent_host::adapters::{ADAPTER_PENDING_SNAPSHOTS, adapter_factory};
 use orq_agent_host_2::agent_host::session_tools::testing::{RecordingSessionTools, recording_session_tools};
 use orq_agent_host_boxes_1::agent_host::adapter::{
-    AdapterContext, AgentAdapter, Clock, IdGen, RefreshSnapshotInput, RuntimeEventStream, SendTurnInput, StartSessionInput,
+    AdapterContext, AgentAdapter, RefreshSnapshotInput, RuntimeEventStream, SendTurnInput, StartSessionInput,
 };
+use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::{system_clock, system_id_gen};
 use orq_agent_host_support_2::agent_host::support::env::{BuildProviderEnvInput, build_provider_env};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AgentAdapterId, ApprovalDecision, AttachmentRef, InteractionMode, ModelSelection, ProviderAuth, ProviderAuthStatus,
@@ -11,7 +12,6 @@ use orq_api_agent_chat_13::api_pkg::agent_chat::{
 };
 use rt::abort::AbortSignal;
 use rt::crypto::random_uuid;
-use rt::date::Date;
 use rt::testing::{TempDir, temp_dir};
 use rt::{fs, json};
 use serde_json::{Map, Value, json};
@@ -93,28 +93,6 @@ lines.on("line", line => {
   process.exit(5);
 });"#;
 
-struct RealClock;
-impl Clock for RealClock {
-    fn now(&self) -> Date {
-        Date::now()
-    }
-    fn now_iso(&self) -> String {
-        rt::date::now_iso()
-    }
-}
-struct RandomIds;
-impl IdGen for RandomIds {
-    fn event_id(&self) -> String {
-        random_uuid()
-    }
-    fn message_id(&self, _prefix: &str) -> String {
-        random_uuid()
-    }
-    fn uuid(&self) -> String {
-        random_uuid()
-    }
-}
-
 struct Setup {
     adapter: Rc<dyn AgentAdapter>,
     start: StartSessionInput,
@@ -173,8 +151,8 @@ async fn setup(logged_in: bool) -> Setup {
     let (home, tmp, attachments, image) = (dir.clone(), dir.clone(), dir.clone(), cwd.join("image"));
     let context = AdapterContext {
         logger: Rc::new(DebugLines::default()),
-        clock: Rc::new(RealClock),
-        ids: Rc::new(RandomIds),
+        clock: system_clock(),
+        ids: system_id_gen(),
         resolve_attachment_path: Rc::new(move |_, _| {
             let image = image.clone();
             Box::pin(async move { Ok(image) })
