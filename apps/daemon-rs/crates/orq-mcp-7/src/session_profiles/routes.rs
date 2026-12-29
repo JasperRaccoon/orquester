@@ -12,7 +12,7 @@
 //! decidable before the body is read is answered with `Connection: close` before a byte is read; the body streams to a temp file under
 //! `imports_dir`, capped at `MAX_UPLOAD_BYTES`, deleted as soon as the service returns. `…/export` answers the `.zip` bytes as an attachment.
 use fastify::{Fastify, Payload, Reply, Request, RouteOptions};
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
 use orq_agent_profile_infra_1::agent_profile::request_fields::{
     BODY_LIMIT, LIST_MAX, NAME_MAX, Record, StringRule, TEXT_MAX, URL_MAX, body_too_large_text, check_string, join, object_body,
@@ -33,10 +33,10 @@ use orq_root_5::upload_stream::{
 };
 use orq_session_profiles_1::session_profiles::store::DeleteStoredProfileOptions;
 use orq_session_profiles_3::session_profiles::service::SessionProfileService;
-use orq_workflows_1::workflows::reference_index::WorkflowReferenceIndex;
+use orq_workflows_1::workflows::reference_index::{WorkflowReferenceIndex, callers_key};
 use rt::fs::MkdirOptions;
 use rt::json::{Map, Value};
-use rt::{sort, str16};
+use rt::str16;
 use serde::Serialize;
 use serde_json::json;
 use std::rc::Rc;
@@ -71,7 +71,7 @@ fn workflow_uses_precondition(
     let Some(value) = value.as_str().filter(|value| str16::len(value) <= LIST_MAX * (ID_MAX + 1)) else {
         return Err(invalid("expectWorkflowUses must be a comma-separated list of workflow ids."));
     };
-    let wanted = uses_key(value.split(',').filter(|id| !id.is_empty()));
+    let wanted = callers_key(&value.split(',').filter(|id| !id.is_empty()).collect::<Vec<_>>());
     let profile_id = profile_id.to_owned();
     Ok(Some(Box::new(move || {
         let changed = |message: String| Err(session_profile_errors::workflow_uses_changed(message).into());
@@ -82,7 +82,7 @@ fn workflow_uses_precondition(
         if let Some(reason) = rt::json::non_empty(now.unknown_reason.as_deref()) {
             return changed(format!("Orquester cannot tell which workflows use this profile ({reason}); nothing was deleted."));
         }
-        if uses_key(now.workflows.iter().map(|usage| usage.reference.workflow_id.as_str())) != wanted {
+        if callers_key(&now.workflows.iter().map(|usage| usage.reference.workflow_id.as_str()).collect::<Vec<_>>()) != wanted {
             let names = now.workflows.iter().map(|usage| format!("\"{}\"", usage.reference.name)).collect::<Vec<_>>().join(", ");
             let names = if names.is_empty() { "none" } else { &names };
             return changed(format!(
@@ -91,12 +91,6 @@ fn workflow_uses_precondition(
         }
         Ok(())
     })))
-}
-
-fn uses_key<'i>(ids: impl Iterator<Item = &'i str>) -> String {
-    let mut ids: Vec<&str> = ids.collect::<IndexSet<_>>().into_iter().collect();
-    sort::sort(&mut ids);
-    ids.join(",")
 }
 
 /// Every Agent Profiles route, in an encapsulated scope with its own error handler.

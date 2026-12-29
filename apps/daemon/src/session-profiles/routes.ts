@@ -73,7 +73,7 @@ import {
 } from "../upload-stream.ts";
 import { SessionProfileError, sessionProfileErrors } from "./errors.ts";
 import type { SessionProfileService } from "./service.ts";
-import type { WorkflowReferenceIndex } from "../workflows/reference-index.ts";
+import { callersKey, type WorkflowReferenceIndex } from "../workflows/reference-index.ts";
 
 export interface SessionProfileRouteDeps {
   service: SessionProfileService;
@@ -124,7 +124,7 @@ function workflowUsesPrecondition(
   if (typeof value !== "string" || value.length > LIST_MAX * (ID_MAX + 1)) {
     throw sessionProfileErrors.invalid("expectWorkflowUses must be a comma-separated list of workflow ids.");
   }
-  const wanted = usesKey(value.split(",").filter((id) => id !== ""));
+  const wanted = callersKey(value.split(",").filter((id) => id !== ""));
   return () => {
     const index = references?.();
     if (!index) throw sessionProfileErrors.workflowUsesChanged("Orquester cannot check which workflows use this profile (no workflow index); nothing was deleted.");
@@ -132,17 +132,13 @@ function workflowUsesPrecondition(
     if (now.unknownReason) {
       throw sessionProfileErrors.workflowUsesChanged(`Orquester cannot tell which workflows use this profile (${now.unknownReason}); nothing was deleted.`);
     }
-    if (usesKey(now.workflows.map((use) => use.workflowId)) !== wanted) {
+    if (callersKey(now.workflows.map((use) => use.workflowId)) !== wanted) {
       const names = now.workflows.map((use) => `"${use.name}"`).join(", ");
       throw sessionProfileErrors.workflowUsesChanged(
         `The workflows that use this profile changed${names ? ` (now: ${names})` : " (now: none)"}; nothing was deleted. Review them and delete again.`
       );
     }
   };
-}
-
-function usesKey(ids: readonly string[]): string {
-  return [...new Set(ids)].sort().join(",");
 }
 
 function pattern(path: string): string {
