@@ -961,8 +961,14 @@ describe("claude adapter — turns", () => {
   });
 
   it("a message whose running turn settles while it is prepared opens a turn of its own", async () => {
+    const asked = createDeferred();
     const held = createDeferred<string>();
-    const harness = await makeHarness({ resolveAttachmentPath: () => held.promise });
+    const harness = await makeHarness({
+      resolveAttachmentPath: () => {
+        asked.resolve();
+        return held.promise;
+      }
+    });
     await harness.adapter.startSession(START);
     const peer = harness.peers[0]!;
 
@@ -974,6 +980,7 @@ describe("claude adapter — turns", () => {
       attachments: [{ type: "file", id: "att-1", name: "q3.xlsx", sizeBytes: 10 }],
       interactionMode: "default"
     });
+    await asked.promise;
     peer.emit(successResult());
     await harness.waitFor("turn.completed");
     held.resolve("/attachments/att-1");

@@ -459,6 +459,8 @@ test("a host crash after a reconnect reconcile that could not read the VM is sti
   const { appdir, box, manager } = await setup(t);
   const { id } = await manager.create({ projectPath: "/ws/p", projectRealPath: "/ws/p", boxId: "b1" });
   box.setConnected(false);
+  // Once the drop's own pass is over: queued behind it, the reconnect's would be two, and the second reads the VM.
+  await new Promise((resolve) => setImmediate(resolve));
   box.beforeList = async () => {
     box.beforeList = null;
     throw new Error("the listing timed out");
