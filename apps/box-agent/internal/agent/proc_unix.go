@@ -38,7 +38,7 @@ func startProcess(s *startSpec) (process, error) {
 	if s.pty != nil {
 		attrs.Setsid = true
 		attrs.Setctty = true
-		cols, rows := clampSize(s.pty.Cols, s.pty.Rows)
+		cols, rows := clampSize[uint16](s.pty.Cols, s.pty.Rows, 65535)
 		ptmx, err := pty.StartWithAttrs(cmd, &pty.Winsize{Cols: cols, Rows: rows}, attrs)
 		if err != nil {
 			return nil, spawnError(err)
@@ -51,49 +51,13 @@ func startProcess(s *startSpec) (process, error) {
 	}
 	attrs.Setpgid = true
 	cmd.SysProcAttr = attrs
-	stdinR, stdinW, err := os.Pipe()
+	stdin, stdout, stderr, err := startWithPipes(cmd)
 	if err != nil {
 		return nil, err
-	}
-	stdoutR, stdoutW, err := os.Pipe()
-	if err != nil {
-		stdinR.Close()
-		stdinW.Close()
-		return nil, err
-	}
-	stderrR, stderrW, err := os.Pipe()
-	if err != nil {
-		stdinR.Close()
-		stdinW.Close()
-		stdoutR.Close()
-		stdoutW.Close()
-		return nil, err
-	}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinR, stdoutW, stderrW
-	err = cmd.Start()
-	// The child holds its ends now; ours read EOF once every writer is gone.
-	stdinR.Close()
-	stdoutW.Close()
-	stderrW.Close()
-	if err != nil {
-		stdinW.Close()
-		stdoutR.Close()
-		stderrR.Close()
-		return nil, spawnError(err)
 	}
 	resetChildOOMScore(cmd.Process.Pid)
-	p.in, p.out, p.errOut = stdinW, stdoutR, stderrR
+	p.in, p.out, p.errOut = stdin, stdout, stderr
 	return p, nil
-}
-
-func clampSize(cols, rows int) (uint16, uint16) {
-	if cols <= 0 {
-		cols = 80
-	}
-	if rows <= 0 {
-		rows = 24
-	}
-	return uint16(min(cols, 65535)), uint16(min(rows, 65535))
 }
 
 func (p *unixProcess) pid() int { return p.cmd.Process.Pid }
@@ -213,7 +177,7 @@ func (p *unixProcess) resize(cols, rows int) error {
 	if p.ptmx == nil {
 		return nil
 	}
-	c, r := clampSize(cols, rows)
+	c, r := clampSize[uint16](cols, rows, 65535)
 	// Not pty.Setsize: it reads ptmx.Fd(), the same race as in targets.
 	return p.withPtmx(func(fd int) error {
 		return unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Col: c, Row: r})

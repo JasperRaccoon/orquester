@@ -2,6 +2,8 @@ package agent
 
 import (
 	"io"
+	"os"
+	"os/exec"
 	"sort"
 	"sync"
 
@@ -118,6 +120,44 @@ type process interface {
 	closeOutput()
 	// release frees the PTY / stdin after the output was drained.
 	release()
+}
+
+// startWithPipes starts cmd on three new pipes and returns orq-agent's ends of them.
+func startWithPipes(cmd *exec.Cmd) (stdin, stdout, stderr *os.File, err error) {
+	var ends []*os.File // reader and writer of stdin, stdout, stderr
+	closeEnds := func(ends ...*os.File) {
+		for _, end := range ends {
+			end.Close()
+		}
+	}
+	for range 3 {
+		r, w, err := os.Pipe()
+		if err != nil {
+			closeEnds(ends...)
+			return nil, nil, nil, err
+		}
+		ends = append(ends, r, w)
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = ends[0], ends[3], ends[5]
+	err = cmd.Start()
+	// The child holds its ends now; ours read EOF once every writer is gone.
+	closeEnds(ends[0], ends[3], ends[5])
+	if err != nil {
+		closeEnds(ends[1], ends[2], ends[4])
+		return nil, nil, nil, spawnError(err)
+	}
+	return ends[1], ends[2], ends[4], nil
+}
+
+// clampSize is a terminal size within what the OS takes: 80x24 for a missing one, `limit` at most.
+func clampSize[T int16 | uint16](cols, rows int, limit T) (T, T) {
+	if cols <= 0 {
+		cols = 80
+	}
+	if rows <= 0 {
+		rows = 24
+	}
+	return T(min(cols, int(limit))), T(min(rows, int(limit)))
 }
 
 // detachedProc is a process started with `detach`: it keeps running and

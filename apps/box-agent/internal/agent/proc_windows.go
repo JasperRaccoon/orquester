@@ -23,16 +23,6 @@ func startProcess(s *startSpec) (process, error) {
 	return startPiped(s)
 }
 
-func clampSize(cols, rows int) (int16, int16) {
-	if cols <= 0 {
-		cols = 80
-	}
-	if rows <= 0 {
-		rows = 24
-	}
-	return int16(min(cols, 32767)), int16(min(rows, 32767))
-}
-
 // killTree ends a process and its descendants (without a job object).
 func killTree(pid int) {
 	cmd := exec.Command("taskkill.exe", "/T", "/F", "/PID", strconv.Itoa(pid))
@@ -165,34 +155,9 @@ func startPiped(s *startSpec) (process, error) {
 		HideWindow:    true,
 		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_SUSPENDED,
 	}
-	stdinR, stdinW, err := os.Pipe()
+	stdin, stdout, stderr, err := startWithPipes(cmd)
 	if err != nil {
 		return nil, err
-	}
-	stdoutR, stdoutW, err := os.Pipe()
-	if err != nil {
-		stdinR.Close()
-		stdinW.Close()
-		return nil, err
-	}
-	stderrR, stderrW, err := os.Pipe()
-	if err != nil {
-		stdinR.Close()
-		stdinW.Close()
-		stdoutR.Close()
-		stdoutW.Close()
-		return nil, err
-	}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdinR, stdoutW, stderrW
-	err = cmd.Start()
-	stdinR.Close()
-	stdoutW.Close()
-	stderrW.Close()
-	if err != nil {
-		stdinW.Close()
-		stdoutR.Close()
-		stderrR.Close()
-		return nil, spawnError(err)
 	}
 	pid := cmd.Process.Pid
 	job := &processJob{pid: pid}
@@ -205,12 +170,12 @@ func startPiped(s *startSpec) (process, error) {
 		job.kill()
 		_ = cmd.Wait()
 		job.release()
-		stdinW.Close()
-		stdoutR.Close()
-		stderrR.Close()
+		stdin.Close()
+		stdout.Close()
+		stderr.Close()
 		return nil, rpcErr("SPAWN_FAILED", "resume: "+err.Error())
 	}
-	return &pipedProcess{cmd: cmd, in: stdinW, out: stdoutR, errOut: stderrR, job: job}, nil
+	return &pipedProcess{cmd: cmd, in: stdin, out: stdout, errOut: stderr, job: job}, nil
 }
 
 func (p *pipedProcess) pid() int              { return p.cmd.Process.Pid }
@@ -301,7 +266,7 @@ func startConPTY(s *startSpec) (process, error) {
 		windows.CloseHandle(inW)
 		return nil, err
 	}
-	cols, rows := clampSize(s.pty.Cols, s.pty.Rows)
+	cols, rows := clampSize[int16](s.pty.Cols, s.pty.Rows, 32767)
 	var hpc windows.Handle
 	err := windows.CreatePseudoConsole(windows.Coord{X: cols, Y: rows}, inR, outW, 0, &hpc)
 	// The pseudoconsole holds its own duplicates of these ends.
@@ -422,7 +387,7 @@ func (p *conptyProcess) signal(name string) error {
 }
 
 func (p *conptyProcess) resize(cols, rows int) error {
-	c, r := clampSize(cols, rows)
+	c, r := clampSize[int16](cols, rows, 32767)
 	p.closeMu.Lock()
 	defer p.closeMu.Unlock()
 	if p.closed {
