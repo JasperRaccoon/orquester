@@ -178,7 +178,7 @@ export interface PendingWake {
   /** When the first un-consumed completion landed (ISO). */
   since: string;
   tasks: PendingWakeTask[];
-  /** More tasks completed than {@link tasks} lists (the list is capped). */
+  /** Tasks completed past the ones in {@link tasks}: a mark an older host left counts them here. */
   moreTasks?: number;
   prepared?: boolean;
   attempt?: number;
@@ -276,6 +276,11 @@ export interface ThreadHead {
    * Global, and on every head an older build wrote.
    */
   profileId?: string;
+  /**
+   * The box the thread was created in, as `thread.created` recorded it. Absent = the daemon's own
+   * machine, and on every head an older build wrote.
+   */
+  boxId?: string;
   createdAt: string;
   updatedAt: string;
 }

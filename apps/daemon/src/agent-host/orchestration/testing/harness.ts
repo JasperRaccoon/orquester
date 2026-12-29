@@ -15,10 +15,10 @@ import type {
   AgentAdapterId,
   DomainEvent,
   ProviderSnapshot,
-  RuntimeEvent
+  ThreadSessionState
 } from "@orquester/api/agent-chat";
 
-import type { HostThreadProfile, HostThreadServerPool } from "../../host-protocol.ts";
+import type { HostThreadBox, HostThreadProfile, HostThreadServerPool } from "../../host-protocol.ts";
 import type { ThreadIndex } from "../../index/index.ts";
 import { createLivenessRegistry } from "../liveness.ts";
 import {
@@ -96,10 +96,7 @@ export interface TestHost<S extends HostThreadStore = FakeThreadStore> {
   store: S;
   ingestion: FakeIngestion;
   checkpoints: FakeCheckpointService;
-  snapshots: OrchestratorOptions["snapshots"] & {
-    set(snapshot: ProviderSnapshot): void;
-    applyAuthStatus?(adapterId: AgentAdapterId, event: RuntimeEvent): void;
-  };
+  snapshots: ReturnType<typeof createStubSnapshotRegistry>;
   logger: RecordingLogger;
   launchConfigs: LaunchConfigStore & { readonly entries: Map<string, ThreadLaunchConfig> };
   clock: TestClock;
@@ -118,6 +115,7 @@ export interface TestHost<S extends HostThreadStore = FakeThreadStore> {
     homePath?: string;
     serverPool?: HostThreadServerPool;
     profile?: HostThreadProfile;
+    box?: HostThreadBox;
   }): Promise<string>;
   settle(): Promise<void>;
   stop(): Promise<void>;
@@ -125,10 +123,8 @@ export interface TestHost<S extends HostThreadStore = FakeThreadStore> {
 
 function createStubSnapshotRegistry(): OrchestratorOptions["snapshots"] & {
   set(snapshot: ProviderSnapshot): void;
-  applyAuthStatus?(adapterId: AgentAdapterId, event: RuntimeEvent): void;
 } {
   const snapshots = new Map<AgentAdapterId, ProviderSnapshot>();
-  const listeners = new Set<(adapterId: AgentAdapterId) => void>();
   return {
     set(snapshot: ProviderSnapshot): void {
       snapshots.set(snapshot.id, snapshot);
@@ -145,10 +141,7 @@ function createStubSnapshotRegistry(): OrchestratorOptions["snapshots"] & {
     },
     ensureWorkspaceSnapshot() {},
     applyUsageLimits() {},
-    onChange(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    }
+    onChange: () => () => {}
   };
 }
 
@@ -258,6 +251,7 @@ export function createTestHost<S extends HostThreadStore = FakeThreadStore>(
         ...(input.unsetEnv ? { unsetEnv: input.unsetEnv } : {}),
         ...(input.homePath ? { homePath: input.homePath } : {}),
         ...(input.serverPool ? { serverPool: input.serverPool } : {}),
+        ...(input.box ? { box: input.box } : {}),
         ...(input.profile ? { profileId: input.profile.profileId, profile: input.profile } : {})
       });
       await orchestrator.subscribe(threadId, {
@@ -279,4 +273,23 @@ export function createTestHost<S extends HostThreadStore = FakeThreadStore>(
   };
 
   return host;
+}
+
+let sessionEventSeq = 0;
+
+/** A session state the provider reported, through the sink as ingestion delivers it. Nothing is settled after it. */
+export async function sessionSet(host: TestHost, session: ThreadSessionState, threadId = "thread-1"): Promise<void> {
+  sessionEventSeq += 1;
+  await host.orchestrator.ingestionSink(threadId, [
+    {
+      eventId: `session-set-${sessionEventSeq}`,
+      threadId,
+      type: "thread.session-set",
+      payload: { session },
+      occurredAt: host.clock.nowIso(),
+      commandId: null,
+      causationEventId: null,
+      metadata: {}
+    }
+  ]);
 }

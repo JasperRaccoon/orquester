@@ -94,7 +94,8 @@ import type {
 // 10: an approval's `reason` reaches the pending approval. 11:
 // `answeredApprovals` / `answeredQuestions` — a pending request someone already
 // answered. 12: an approval's `requestingAgentId` reaches the pending approval.
-export const FOLD_SNAPSHOT_VERSION = 12;
+// 13: `thread.created`'s `boxId` reaches the head.
+export const FOLD_SNAPSHOT_VERSION = 13;
 
 /**
  * {@link ThreadFoldState} as JSON: without `activities` (rebuilt from
@@ -465,6 +466,7 @@ const isThreadHead = shaped<ThreadHead>({
   // Head-only too (a fork's strategy): a fold's own head never holds it.
   forkStrategy: optional(isString),
   profileId: optional(isString),
+  boxId: optional(isString),
   createdAt: isString,
   updatedAt: isString
 });

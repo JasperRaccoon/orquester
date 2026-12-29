@@ -100,6 +100,12 @@ export interface ThreadCreatedPayload {
   profileId?: string;
   /** The profile revision the thread was created with. Informational: no fold reads it. */
   profileRevision?: string;
+  /**
+   * The box the thread's provider child runs in; the fold puts it on `ThreadHead.boxId`. Absent =
+   * the daemon's own machine, and on every log an older build wrote. How the box is reached is in
+   * `launch.json`; this is the durable record that a thread whose `launch.json` is lost had one.
+   */
+  boxId?: string;
 }
 
 /**

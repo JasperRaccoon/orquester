@@ -2549,6 +2549,8 @@ export const agentThreadHeadSchema = z.object({
   // The Agent Profile the thread launches with (`ThreadHead.profileId`). Must be listed (zod
   // strips unknown keys); absent or unreadable = Global, never a head nothing can read.
   profileId: z.string().min(1).max(128).optional().catch(undefined),
+  // The box the thread was created in (`ThreadHead.boxId`); absent = the daemon's own machine.
+  boxId: z.string().min(1).max(128).optional().catch(undefined),
   createdAt: z.string(),
   updatedAt: z.string()
 });

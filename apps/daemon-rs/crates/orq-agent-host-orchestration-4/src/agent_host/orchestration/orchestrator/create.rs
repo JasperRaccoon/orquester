@@ -2,6 +2,7 @@
 use super::state::*;
 use super::*;
 use super::commit::ActivityInput;
+use super::session::box_lost;
 use indexmap::IndexSet;
 use orq_agent_host_1::agent_host::services::CopyPagesOptions;
 use orq_agent_host_boxes_1::agent_host::adapter::{ForkConversationInput, ForkCut};
@@ -139,6 +140,7 @@ impl Core {
     ) -> Result<Rc<ThreadHead>> {
         let thread_id = runtime.id.clone();
         let CreateThreadInput { adapter_id, model_selection, runtime_mode, home, resume_cursor, lineage, profile, after_create } = input;
+        let launch = Rc::new(launch_config_from_request(request, profile.clone()));
         let occurred_at = self.clock.now_iso();
         let at = || EventBuilderOptions { occurred_at: Some(occurred_at.clone()), ..Default::default() };
         let mut events = vec![self.build_event.build(
@@ -157,6 +159,8 @@ impl Core {
                 // The durable record of the profile (the fold's `head.profile_id`); `launch.json` below is what a launch reads.
                 profile_id: profile.as_ref().map(|profile| profile.profile_id.clone()),
                 profile_revision: profile.as_ref().map(|profile| profile.revision.clone()),
+                // boxes: the durable record that the thread runs in one (`box_lost`).
+                box_id: launch.box_.as_ref().map(|box_| box_.box_id.clone()),
                 origin: rt::Origin::new(),
             },
             at(),
@@ -166,7 +170,6 @@ impl Core {
             events.push(self.build_event.build(&thread_id, ThreadSessionSetPayload { session, turn: None, origin: rt::Origin::new() }, at()));
         }
         // Persisted BEFORE the thread exists on the wire: the very first turn may start a session, and it must already see the launcher env.
-        let launch = Rc::new(launch_config_from_request(request, profile));
         *runtime.launch.borrow_mut() = Some(launch.clone());
         if let Err(error) = self.launch_configs.save(&thread_id, &launch).await {
             self.logger.warn(&format!("agent-host: failed to persist the launch config for {thread_id}"), Some((&error).into()));
@@ -419,6 +422,9 @@ impl Core {
         if continuation.is_none() && requested.is_none() && child_profile.is_none() && parent_head.profile_id.is_some() {
             // The parent names a profile its launch config lost: never fork it as Global.
             return Err(command_rejected("The parent chat's Agent Profile is not known to the agent host; choose a profile for the fork.").into());
+        }
+        if request.fields.box_.is_none() && box_lost(parent, &parent_head) {
+            return Err(command_rejected("The box the parent chat runs in is not known to the agent host. Open a new chat in the project instead.").into());
         }
         // The daemon made the child Global because the parent's profile was deleted: its notice.
         let fallback = if requested == Some(None) { parse_profile_fallback(request.profile_fallback.as_ref()) } else { None };

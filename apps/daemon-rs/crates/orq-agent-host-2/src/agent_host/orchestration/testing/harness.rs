@@ -25,10 +25,10 @@ use orq_agent_host_orchestration_4::agent_host::orchestration::orchestrator::{
 };
 use orq_agent_host_store_1::agent_host::orchestration::ownership::ThreadOwnership;
 use orq_agent_host_support_1::agent_host::host_protocol::{
-    CreateHostThreadRequest, HostThreadCreateFields, HostThreadProfile, HostThreadResume, HostThreadServerPool, ThreadLaunchProfileResponse,
+    CreateHostThreadRequest, HostThreadBox, HostThreadCreateFields, HostThreadProfile, HostThreadResume, HostThreadServerPool, ThreadLaunchProfileResponse,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AccountHome, AccountHomeKind, AgentAdapterId, DomainEvent, ProviderSnapshot, RuntimeEvent};
-use rt::events::{Emitter, Subscription};
+use rt::events::Subscription;
 use rt::{Error, LocalBoxFuture, Promise, Result};
 use serde_json::json;
 use std::cell::RefCell;
@@ -92,6 +92,7 @@ pub struct TestThreadInput {
     pub home_path: Option<String>,
     pub server_pool: Option<HostThreadServerPool>,
     pub profile: Option<HostThreadProfile>,
+    pub box_: Option<HostThreadBox>,
 }
 
 /// The harness's snapshot registry: holds what a test [`set`](Self::set)s and probes nothing.
@@ -99,10 +100,7 @@ pub struct TestThreadInput {
 pub struct StubSnapshotRegistry {
     /// Replaces `apply_usage_limits`, which does nothing by itself.
     pub on_usage_limits: Override<dyn Fn(AgentAdapterId, &RuntimeEvent)>,
-    /// `apply_auth_status`, which this registry does not have by itself.
-    pub on_auth_status: Override<dyn Fn(AgentAdapterId, &RuntimeEvent)>,
     snapshots: RefCell<IndexMap<AgentAdapterId, Rc<ProviderSnapshot>>>,
-    listeners: Emitter<AgentAdapterId>,
 }
 impl StubSnapshotRegistry {
     /// The adapter's snapshot from now on. Tells no listener.
@@ -126,16 +124,11 @@ impl ProviderSnapshotRegistry for StubSnapshotRegistry {
             replacement(adapter_id, event);
         }
     }
-    fn on_change(&self, listener: Rc<dyn Fn(AgentAdapterId)>) -> Subscription {
-        self.listeners.on(move |adapter_id| listener(*adapter_id))
+    fn on_change(&self, _listener: Rc<dyn Fn(AgentAdapterId)>) -> Subscription {
+        Subscription::new(|| {})
     }
 }
 impl HostProviderSnapshotRegistry for StubSnapshotRegistry {
-    fn apply_auth_status(&self, adapter_id: AgentAdapterId, event: &RuntimeEvent) {
-        if let Some(added) = self.on_auth_status.get() {
-            added(adapter_id, event);
-        }
-    }
     fn refresh_detailed(&self, adapter_id: AgentAdapterId, input: ProviderRefreshInput) -> Promise<Result<DetailedRefresh>> {
         let refreshing = self.refresh(adapter_id, input);
         rt::spawn(async move { Ok(DetailedRefresh { snapshot: refreshing.await?, changed: false }) })
@@ -197,6 +190,7 @@ impl<S: ?Sized> TestHost<S> {
                     unset_env: input.unset_env,
                     home_path: input.home_path.filter(|path| !path.is_empty()),
                     server_pool: input.server_pool,
+                    box_: input.box_,
                     ..Default::default()
                 },
                 profile_id: input.profile.as_ref().map(|profile| Some(profile.profile_id.clone())),

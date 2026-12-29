@@ -2146,6 +2146,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     return profile;
   };
 
+  /** boxes: the thread runs in a box, and its launch config no longer says how to reach it. */
+  const boxLost = (runtime: ThreadRuntime, head: ThreadHead): boolean =>
+    runtime.launch?.boxUnreadable === true || (runtime.launch?.box === undefined && head.boxId !== undefined);
+
   interface SessionRecovery {
     carryGoal: boolean;
     rewind?: RollbackTarget;
@@ -2344,7 +2348,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   ): Promise<ProviderSession> => {
     const adapter = adapterFor(head.adapter);
     // boxes: a box thread whose `launch.json` lost its box must never run its CLI here instead.
-    if (runtime.launch?.boxUnreadable === true) {
+    if (boxLost(runtime, head)) {
       throw new Error(
         "This chat's project runs in a box, but the box this chat was launched with could not be read. Close the tab and open a new chat in the project."
       );
@@ -4928,6 +4932,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   ): Promise<ThreadHead> => {
     const threadId = runtime.id;
     const { adapterId, modelSelection, runtimeMode, home, resumeCursor } = input;
+    const launch = launchConfigFromRequest(request, input.profile);
     const occurredAt = clock.nowIso();
     const events: AppendableDomainEvent[] = [
       buildEvent(
@@ -4948,7 +4953,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           // `launch.json` below is what a launch reads.
           ...(input.profile !== undefined
             ? { profileId: input.profile.profileId, profileRevision: input.profile.revision }
-            : {})
+            : {}),
+          // boxes: the durable record that the thread runs in one (`boxLost`).
+          ...(launch.box !== undefined ? { boxId: launch.box.boxId } : {})
         },
         { occurredAt }
       )
@@ -4965,7 +4972,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
     // Persisted BEFORE the thread exists on the wire: the very first turn
     // may start a session, and it must already see the launcher env.
-    const launch = launchConfigFromRequest(request, input.profile);
     runtime.launch = launch;
     await launchConfigs.save(threadId, launch).catch((error: unknown) => {
       logger.warn(`agent-host: failed to persist the launch config for ${threadId}`, error);
@@ -5205,6 +5211,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // The parent names a profile its launch config lost: never fork it as Global.
       throw commandRejected(
         "The parent chat's Agent Profile is not known to the agent host; choose a profile for the fork."
+      );
+    }
+    if (request.box === undefined && boxLost(parent, parentHead)) {
+      throw commandRejected(
+        "The box the parent chat runs in is not known to the agent host. Open a new chat in the project instead."
       );
     }
     // The daemon made the child Global because the parent's profile was deleted: its notice.

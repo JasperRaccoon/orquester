@@ -156,6 +156,11 @@ pub struct ThreadCreatedPayload {
     /// The profile revision the thread was created with. Informational: no fold reads it.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub profile_revision: Option<String>,
+    /// The box the thread's provider child runs in; the fold puts it on `ThreadHead::box_id`. Absent = the daemon's own machine, and on
+    /// every log an older build wrote. How the box is reached is in `launch.json`; this is the durable record that a thread whose
+    /// `launch.json` is lost had one.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub box_id: Option<String>,
     /// What the object it was read from has beside these fields.
     #[serde(skip)]
     pub origin: rt::Origin,

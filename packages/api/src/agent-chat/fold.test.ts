@@ -105,6 +105,13 @@ test("the Agent Profile: created names it, a switch moves it, the empty string i
   assert.equal(unreadable.head?.profileId, "p1");
 });
 
+test("the box a thread was created in stays on the head", () => {
+  reset();
+  assert.equal(fold([created({ boxId: "box-1" }), ev("thread.meta-updated", { title: "Renamed" })]).head?.boxId, "box-1");
+  reset();
+  assert.equal("boxId" in fold([created()]).head!, false, "an older log names none");
+});
+
 test("an event with seq <= the state's is dropped (overlapping replay windows)", () => {
   reset();
   const first = applyDomainEvent(createEmptyThreadState(), created());

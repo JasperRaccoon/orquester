@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 static CREATED_HEAD: LazyLock<rt::Origin> = LazyLock::new(|| {
     rt::Origin::ordered(&[
         "id", "projectPath", "cwd", "title", "adapter", "refId", "accountId", "home", "modelSelection", "runtimeMode", "session",
-        "turnCount", "seq", "profileId", "createdAt", "updatedAt",
+        "turnCount", "seq", "profileId", "boxId", "createdAt", "updatedAt",
     ])
 });
 
@@ -57,6 +57,7 @@ fn project_head(head: Option<ThreadHead>, event: &DomainEvent) -> Option<ThreadH
             fork_strategy: None,
             // Agent Profiles, mirrored from the shared fold: absent = Global.
             profile_id: profile_id_of(payload.profile_id.as_deref()).flatten().map(str::to_owned),
+            box_id: payload.box_id.clone().filter(|id| !id.is_empty()),
             created_at: event.occurred_at.clone(),
             updated_at: event.occurred_at.clone(),
             origin: CREATED_HEAD.clone(),

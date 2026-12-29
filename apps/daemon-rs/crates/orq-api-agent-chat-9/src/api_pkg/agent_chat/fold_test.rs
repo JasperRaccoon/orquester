@@ -155,6 +155,16 @@ fn a_created_lineage_is_read_not_copied() {
     assert_eq!(lineage_of(&blank), None, "no readable parent: no lineage, and the thread still folds");
 }
 
+/// the box a thread was created in stays on the head
+#[test]
+fn the_box_a_thread_was_created_in_stays_on_the_head() {
+    reset();
+    let state = fold(&[ev(ThreadCreatedPayload { box_id: Some("box-1".into()), ..created_payload() }), meta(title("Renamed"))]);
+    assert_eq!(head(&state).box_id.as_deref(), Some("box-1"));
+    reset();
+    assert_eq!(head(&fold(&[created()])).box_id, None, "an older log names none");
+}
+
 /// an event with seq <= the state's is dropped (overlapping replay windows)
 #[test]
 fn an_event_already_applied_is_dropped() {

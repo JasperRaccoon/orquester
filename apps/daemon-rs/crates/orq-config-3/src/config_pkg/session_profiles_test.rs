@@ -229,7 +229,7 @@ fn keeps_a_profile_id_on_the_tabs_chat_block() {
     assert_eq!(read(json!({})).profile_id, None);
 }
 
-/// keeps a profileId on the thread head (the schema strips unknown keys)
+/// keeps a profileId and a boxId on the thread head (the schema strips unknown keys)
 #[test]
 fn keeps_a_profile_id_on_the_thread_head() {
     let read = |fields: Value| -> AgentThreadHead {
@@ -253,4 +253,5 @@ fn keeps_a_profile_id_on_the_thread_head() {
     assert_eq!(read(json!({ "profileId": "p1" })).profile_id.as_deref(), Some("p1"));
     assert_eq!(read(json!({ "profileId": "" })).profile_id, None);
     assert_eq!(read(json!({})).profile_id, None);
+    assert_eq!(read(json!({ "boxId": "box-1" })).box_id.as_deref(), Some("box-1"));
 }

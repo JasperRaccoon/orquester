@@ -1335,6 +1335,7 @@ function reduce(state: ThreadFoldState, event: DomainEvent): Mutation {
       // Agent Profiles: additive too — anything but a non-empty string is Global.
       const profileId = profileIdOf(payload.profileId);
       if (typeof profileId === "string") head.profileId = profileId;
+      if (typeof payload.boxId === "string" && payload.boxId.length > 0) head.boxId = payload.boxId;
       return { head };
     }
 

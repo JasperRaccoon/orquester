@@ -397,9 +397,8 @@ impl Core {
     ) -> Result<ProviderSession> {
         let SessionStart { desired, resume_cursor, pending_turn_start, carry_goal, rewind, auto_compact_limits } = start;
         let adapter = self.adapter_for(head.adapter)?;
-        let launch = runtime.launch.borrow().clone();
         // boxes: a box thread whose `launch.json` lost its box must never run its CLI here instead.
-        if launch.as_ref().is_some_and(|launch| launch.box_unreadable) {
+        if box_lost(runtime, &head) {
             return Err(Error::new(
                 "This chat's project runs in a box, but the box this chat was launched with could not be read. Close the tab and open a new chat in the project.",
             ));
@@ -838,6 +837,13 @@ pub(crate) fn with_forked_references(event: RuntimeEvent, lent: &ForkedReference
 /// The identity a session runs under, as `DesiredSessionShape::account_key` and the binding's `provider_instance_id` spell it.
 fn account_key_of(head: &ThreadHead) -> String {
     format!("{}:{}", head.home, head.account_id)
+}
+
+/// boxes: the thread runs in a box, and its launch config no longer says how to reach it.
+pub(crate) fn box_lost(runtime: &ThreadRuntime, head: &ThreadHead) -> bool {
+    let launch = runtime.launch.borrow();
+    launch.as_ref().is_some_and(|launch| launch.box_unreadable)
+        || (head.box_id.is_some() && launch.as_ref().is_none_or(|launch| launch.box_.is_none()))
 }
 
 /// The profile `launch.json` names now, as [`profile_key_of`] spells it.

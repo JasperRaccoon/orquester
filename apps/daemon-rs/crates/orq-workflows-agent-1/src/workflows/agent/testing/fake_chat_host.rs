@@ -1164,6 +1164,7 @@ impl FakeChatHost {
                 lineage: None,
                 fork_strategy: None,
                 profile_id: None,
+                box_id: None,
                 created_at: s.created_at.clone(),
                 updated_at: self.now(),
                 origin: rt::Origin::new(),

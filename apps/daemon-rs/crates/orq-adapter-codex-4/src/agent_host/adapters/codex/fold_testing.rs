@@ -60,6 +60,7 @@ pub async fn ingest_codex_drafts(steps: &[Vec<RuntimeEventDraft>]) -> Result<Vec
             lineage: None,
             profile_id: None,
             profile_revision: None,
+            box_id: None,
             origin: rt::Origin::new(),
         },
     );

@@ -117,6 +117,7 @@ pub fn head() -> ThreadHead {
         lineage: None,
         fork_strategy: None,
         profile_id: None,
+        box_id: None,
         created_at: stamp(0),
         updated_at: stamp(1),
         origin: rt::Origin::new(),

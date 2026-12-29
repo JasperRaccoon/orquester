@@ -44,7 +44,7 @@ use std::rc::Rc;
 /// `turn_state`, `turns`) **changes what it produces from the same log.** A load folds only the tail on top of a snapshot, so a
 /// snapshot written by the old code would carry the old fold's answer forward for every event before its `seq`; a bumped version makes
 /// the next load discard it and fold from byte 0, once.
-pub const FOLD_SNAPSHOT_VERSION: i64 = 12;
+pub const FOLD_SNAPSHOT_VERSION: i64 = 13;
 
 /// [`ThreadFoldState`] as JSON: without `activities` (rebuilt from `items`), with the tombstone set as an array and the stamp maps as
 /// arrays of `[requestId, stamp]` pairs. Shares its lists with the state it came from. Written, never read back as such:
@@ -405,6 +405,7 @@ const THREAD_HEAD: Check = Shape(&[
     // Head-only too (a fork's strategy): a fold's own head never holds it.
     ("forkStrategy", Optional(&Str)),
     ("profileId", Optional(&Str)),
+    ("boxId", Optional(&Str)),
     ("createdAt", Str),
     ("updatedAt", Str),
 ]);

@@ -308,7 +308,7 @@ pub struct PendingWake {
     pub since: String,
     #[serde(default, deserialize_with = "lenient_vec")]
     pub tasks: Vec<PendingWakeTask>,
-    /// More tasks completed than `tasks` lists (the list is capped).
+    /// Tasks completed past the ones in `tasks`: a mark an older host left counts them here.
     #[serde(default, deserialize_with = "lenient_int_opt", skip_serializing_if = "Option::is_none")]
     pub more_tasks: Option<i64>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
@@ -362,6 +362,10 @@ pub struct ThreadHead {
     /// The Agent Profile the thread's provider child launches with. Absent = Global.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
+    /// The box the thread was created in, as `thread.created` recorded it. Absent = the daemon's own machine, and on every
+    /// head an older build wrote.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub box_id: Option<String>,
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub continue_after_restart: Option<ContinueAfterRestart>,
     /// Crash-safe resume. Head-only.

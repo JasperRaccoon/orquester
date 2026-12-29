@@ -218,6 +218,7 @@ zod::schema! {
         ("lineage", or_absent(THREAD_LINEAGE_RECORD_SCHEMA.clone())),
         ("forkStrategy", or_absent(z::enum_(["native", "transcript", "empty", "unavailable"]))),
         ("profileId", or_absent(z::string().min(1).max(128))),
+        ("boxId", or_absent(z::string().min(1).max(128))),
         ("createdAt", z::string()),
         ("updatedAt", z::string()),
     ]);
@@ -390,6 +391,9 @@ pub struct AgentThreadHead {
     /// The Agent Profile the thread launches with; absent = Global.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
+    /// The box the thread was created in; absent = the daemon's own machine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub box_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }

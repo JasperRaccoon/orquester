@@ -47,6 +47,7 @@ function projectHead(head: ThreadHead | null, event: DomainEvent): ThreadHead | 
         seq: event.seq,
         // Agent Profiles, mirrored from the shared fold: absent = Global.
         ...(typeof profileId === "string" ? { profileId } : {}),
+        ...(typeof payload.boxId === "string" && payload.boxId.length > 0 ? { boxId: payload.boxId } : {}),
         createdAt: event.occurredAt,
         updatedAt: event.occurredAt
       };

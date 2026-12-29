@@ -14,6 +14,7 @@ use orq_agent_host_support_1::agent_host::host_protocol::{
     CONTINUATION_FAILED_MESSAGE, CRASH_RESUME_LIMIT_MESSAGE, CRASH_RESUME_SUMMARY, HostThreadBox,
 };
 use orq_api_agent_chat_13::api_pkg::agent_chat::{AgentAdapterId, AgentChatCommandName, CrashResumedTurn, ThreadSessionStatus};
+use orq_api_5::api_pkg::BoxSysInfo;
 use rt::Error;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -276,6 +277,32 @@ async fn a_box_thread_resumes_in_its_box() {
     reconcile(&next).await;
     assert_eq!(resumes_of(&next, &thread_id), 1);
     assert_eq!(next.adapter.last_start().unwrap().box_, Some(box_), "the session starts in the thread's box");
+    next.stop().await.unwrap();
+}
+
+/// a box thread whose launch.json is lost is refused, not started or forked on this machine
+#[rt::test]
+async fn a_box_thread_that_lost_its_box_is_refused() {
+    let sys = BoxSysInfo { home: "/root".to_owned(), agent_path: "/usr/local/bin/orq-agent".to_owned(), ..Default::default() };
+    let box_ = HostThreadBox { box_id: "box-1".to_owned(), socket_path: "/run/box-1.sock".to_owned(), sys, ..Default::default() };
+    let first = create_test_host(TestHostOptions::default());
+    let thread_id = first.create_thread(TestThreadInput { box_: Some(box_), ..Default::default() }).await.unwrap();
+    assert_eq!(head_of(&first.store, &thread_id).box_id.as_deref(), Some("box-1"), "the log names the box");
+    first.stop().await.unwrap();
+    first.launch_configs.entries.borrow_mut().shift_remove(&thread_id);
+
+    let options = TestHostOptions { store: Some(first.store.clone()), launch_configs: Some(first.launch_configs.clone()), ..Default::default() };
+    let next = create_test_host(options);
+    turn(&next, &thread_id, "after the restart").await;
+    assert!(next.adapter.last_start().is_none(), "no provider child was started");
+    let last_error = head_of(&next.store, &thread_id).session.last_error.unwrap_or_default();
+    assert!(last_error.contains("runs in a box"), "{last_error}");
+    let fork = json!({
+        "threadId": "child", "projectPath": "/work/project", "cwd": "/work/project", "title": "Fork", "refId": "claude", "accountId": "acc1",
+        "home": "account", "fork": {},
+    });
+    let refused = next.orchestrator.fork_thread(&thread_id, serde_json::from_value(fork).unwrap()).await.unwrap_err();
+    assert!(refused.to_string().contains("box the parent chat runs in"), "{refused}");
     next.stop().await.unwrap();
 }
 

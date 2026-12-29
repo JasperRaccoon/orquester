@@ -1023,6 +1023,7 @@ fn created_head(event: &DomainEvent, payload: &ThreadCreatedPayload) -> ThreadHe
         fork_strategy: None,
         // Agent Profiles: additive too; anything but a non-empty string is Global.
         profile_id: profile_id_of(payload.profile_id.as_deref()).flatten().map(str::to_owned),
+        box_id: payload.box_id.clone().filter(|id| !id.is_empty()),
         created_at: event.occurred_at.clone(),
         updated_at: event.occurred_at.clone(),
         origin: rt::Origin::new(),

@@ -213,7 +213,7 @@ describe("profileId on persisted chat records", () => {
     assert.equal(sessionChatRecordSchema.parse(base).profileId, undefined);
   });
 
-  it("keeps a profileId on the thread head (the schema strips unknown keys)", () => {
+  it("keeps a profileId and a boxId on the thread head (the schema strips unknown keys)", () => {
     const head = {
       id: "t",
       projectPath: "/p",
@@ -232,5 +232,6 @@ describe("profileId on persisted chat records", () => {
     assert.equal(agentThreadHeadSchema.parse({ ...head, profileId: "p1" }).profileId, "p1");
     assert.equal(agentThreadHeadSchema.parse({ ...head, profileId: "" }).profileId, undefined);
     assert.equal(agentThreadHeadSchema.parse(head).profileId, undefined);
+    assert.equal(agentThreadHeadSchema.parse({ ...head, boxId: "box-1" }).boxId, "box-1");
   });
 });
