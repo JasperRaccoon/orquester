@@ -49,6 +49,7 @@ import {
 } from "./open-work.ts";
 import type { ThreadFoldState } from "./fold.ts";
 import { utf8ByteLength } from "./handoff.ts";
+import { asTrimmedString } from "./slim.ts";
 import {
   ACTIVE_SUBAGENT_STATUSES,
   type PendingRequests,
@@ -73,12 +74,6 @@ const CALL_LIFECYCLE_KINDS: ReadonlySet<string> = new Set([...CALL_OPENER_KINDS,
 /** A string that is not blank, as written: untrimmed, since views compare ids verbatim. */
 export function nonBlank(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
-}
-
-function trimmed(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const text = value.trim();
-  return text.length > 0 ? text : undefined;
 }
 
 /**
@@ -113,9 +108,9 @@ export function agentCallOwnersOf(items: readonly ThreadItem[]): Map<string, str
   for (const item of items) {
     if (item.kind !== "activity" || !CALL_LIFECYCLE_KINDS.has(item.activityKind)) continue;
     const payload = asRecord(item.payload);
-    const callId = trimmed(payload?.toolUseId);
+    const callId = asTrimmedString(payload?.toolUseId);
     const owner = nonBlank(item.agentId) ?? nonBlank(payload?.agentId);
-    if (callId !== undefined && owner !== undefined) owners.set(callId, owner);
+    if (callId !== null && owner !== undefined) owners.set(callId, owner);
   }
   return owners;
 }
@@ -144,22 +139,22 @@ export function onDemandRowOwner(item: ThreadItem, callOwners: ReadonlyMap<strin
   const owner = nonBlank(item.agentId);
   if (owner !== undefined) return owner;
   if (!isUnstampedChunk(item)) return null;
-  const callId = trimmed(asRecord(item.payload)?.toolUseId);
-  return callId === undefined ? null : (callOwners.get(callId) ?? null);
+  const callId = asTrimmedString(asRecord(item.payload)?.toolUseId);
+  return callId === null ? null : (callOwners.get(callId) ?? null);
 }
 
 /** The calls a pending approval names: their rows stay, the card joins them. */
 function callsPendingApproval(pending: PendingRequests | undefined): ReadonlySet<string> {
   const calls = new Set<string>();
   for (const approval of pending?.approvals ?? []) {
-    const callId = trimmed(approval.toolUseId);
-    if (callId !== undefined) calls.add(callId);
+    const callId = asTrimmedString(approval.toolUseId);
+    if (callId !== null) calls.add(callId);
   }
   return calls;
 }
 
-function callIdOf(item: ThreadItem): string | undefined {
-  return item.kind === "activity" ? trimmed(asRecord(item.payload)?.toolUseId) : undefined;
+function callIdOf(item: ThreadItem): string | null {
+  return item.kind === "activity" ? asTrimmedString(asRecord(item.payload)?.toolUseId) : null;
 }
 
 /**
@@ -184,7 +179,7 @@ export function omitOnDemandAgentRows(snapshot: ThreadSnapshotPayload): ThreadSn
     const owner = onDemandRowOwner(item, callOwners);
     if (owner !== null && settled.has(owner)) {
       const callId = callIdOf(item);
-      if (callId === undefined || !pendingCalls.has(callId)) {
+      if (callId === null || !pendingCalls.has(callId)) {
         omitted.add(owner);
         continue;
       }
@@ -261,8 +256,8 @@ function withinBytes(frame: AgentRowsFrame, maxBytes: number): AgentRowsFrame {
 function isLaunchRowOf(item: ThreadItem, agentIds: ReadonlySet<string>): boolean {
   if (item.kind !== "activity") return false;
   if (item.activityKind !== "task.started" && item.activityKind !== "task.completed") return false;
-  const taskId = trimmed(asRecord(item.payload)?.taskId);
-  return (taskId !== undefined && agentIds.has(taskId)) || (item.agentId !== undefined && agentIds.has(item.agentId));
+  const taskId = asTrimmedString(asRecord(item.payload)?.taskId);
+  return (taskId !== null && agentIds.has(taskId)) || (item.agentId !== undefined && agentIds.has(item.agentId));
 }
 
 /**

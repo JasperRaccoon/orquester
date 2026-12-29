@@ -18,6 +18,7 @@
  */
 
 import {
+  asTrimmedString,
   itemsDroppedByRetention,
   NOTHING_STREAMS,
   startedTurns,
@@ -50,7 +51,7 @@ import {
   type TimelineRowsProjection
 } from "./rows.logic";
 import { AgentChatCommandError } from "./transport";
-import { isRecord } from "../json-record";
+import { asRecord, isRecord } from "../json-record";
 
 /** How many older pages (400 activities each) a reveal may pull in before it gives up. */
 export const HISTORY_REVEAL_PAGE_CAP = 25;
@@ -877,18 +878,6 @@ const TOOL_LIFECYCLE_KINDS = new Set([
 /** The rows the timeline folds into ONE row per task (its spawn row). */
 const TASK_LIFECYCLE_KINDS = new Set(["task.started", "task.progress", "task.completed"]);
 
-const trimmedPayloadString = (payload: unknown, key: string): string | null => {
-  if (!isRecord(payload)) {
-    return null;
-  }
-  const value = payload[key];
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
 /**
  * The key the timeline folds a row into its call's (or its task's) one row
  * by — the same identity `entries.logic` collapses on: a tool lifecycle row
@@ -899,11 +888,11 @@ function lifecycleKeyOf(item: ThreadItem): string | null {
     return null;
   }
   if (TASK_LIFECYCLE_KINDS.has(item.activityKind)) {
-    const taskId = trimmedPayloadString(item.payload, "taskId");
+    const taskId = asTrimmedString(asRecord(item.payload)?.taskId);
     return taskId === null ? null : `task:${taskId}`;
   }
   if (TOOL_LIFECYCLE_KINDS.has(item.activityKind)) {
-    const toolUseId = trimmedPayloadString(item.payload, "toolUseId");
+    const toolUseId = asTrimmedString(asRecord(item.payload)?.toolUseId);
     return toolUseId === null ? null : `tool:${item.turnId ?? "no-turn"}:${toolUseId}`;
   }
   return null;
@@ -920,13 +909,13 @@ function spawnGroupKeyOf(item: ThreadItem): string | null {
   if (item.kind !== "activity" || item.activityKind !== "task.started") {
     return null;
   }
-  const payload = isRecord(item.payload) ? item.payload : null;
-  const taskId = trimmedPayloadString(payload, "taskId");
+  const payload = asRecord(item.payload);
+  const taskId = asTrimmedString(payload?.taskId);
   if (payload === null || taskId === null || payload.agentKind !== "agent") {
     return null;
   }
   const isWorkflowCoordinator =
-    payload.taskType === "local_workflow" || trimmedPayloadString(payload, "workflowName") !== null;
+    payload.taskType === "local_workflow" || asTrimmedString(payload.workflowName) !== null;
   return `spawn:${agentSpawnGroupKey({ taskId, turnId: item.turnId, isWorkflowCoordinator })}`;
 }
 
