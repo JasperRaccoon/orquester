@@ -9,11 +9,10 @@
  *
  * Both the host (the `/revert` command, the checkpoint numbering) and the
  * client (the "rewind to here" affordance) derive it from here, so the two can
- * never disagree on which turn a number names. The checkpoint list used to be
- * that numbering, and it is sparse exactly where a rewind matters most: a
- * non-git project captures nothing, a failed capture skips a turn, and a
- * thread resumed from the provider's own transcript has no checkpoint for any
- * of its history.
+ * never disagree on which turn a number names. The checkpoint list is sparse
+ * exactly where a rewind matters most: a non-git project captures nothing, a
+ * failed capture skips a turn, and a thread resumed from the provider's own
+ * transcript has no checkpoint for any of its history.
  */
 
 import type { Turn } from "./thread.ts";

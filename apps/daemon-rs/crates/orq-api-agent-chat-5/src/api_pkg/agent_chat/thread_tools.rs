@@ -247,8 +247,8 @@ pub struct BuildThreadMessageInput<'a> {
     pub from_title: &'a str,
     pub text: &'a str,
     /// The sending chat's session id. With it the header is v2: it names the session, the project, and a second line
-    /// that depends on `reply_mode`. Without it: the v1 header every older build wrote (old-daemon aliases keep producing
-    /// it).
+    /// that depends on `reply_mode`. Without it (or when no id character is left): the v1 header older builds wrote,
+    /// still read from old chats.
     pub from_session_id: Option<&'a str>,
     /// v2: the sending chat's `workspace/project`; omitted for a chat bound to no project.
     pub from_project: Option<&'a str>,

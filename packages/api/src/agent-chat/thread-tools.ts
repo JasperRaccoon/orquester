@@ -203,8 +203,8 @@ export interface BuildThreadMessageInput {
   text: string;
   /**
    * The sending chat's session id. With it the header is v2: it names the session, the
-   * project, and a second line that depends on {@link replyMode}. Without it: the v1 header every
-   * older build wrote (old-daemon aliases keep producing it).
+   * project, and a second line that depends on {@link replyMode}. Without it (or when no id
+   * character is left): the v1 header older builds wrote, still read from old chats.
    */
   fromSessionId?: string;
   /** v2: the sending chat's `workspace/project`; omitted for a chat bound to no project. */
