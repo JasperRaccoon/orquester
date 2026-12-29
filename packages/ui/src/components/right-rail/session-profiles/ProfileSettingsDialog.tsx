@@ -432,7 +432,6 @@ const KnowledgeSection: React.FC<{
   // otherwise leave the section "Loading" until the next connect.
   useEffect(() => {
     if (missing) read();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [missing, api]);
 
   // Several graphs: every graph's collections, read here (the store only holds the shown graph's).

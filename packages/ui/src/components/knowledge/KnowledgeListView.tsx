@@ -190,7 +190,6 @@ function useRediscover(api: KnowledgeListApi | null, seeds: readonly string[], c
       });
     return () => controller.abort();
     // `key` stands for `request`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, key, revision]);
   return key === null ? null : entries;
 }
@@ -220,7 +219,6 @@ function useExampleTitles(api: KnowledgeListApi | null, ids: readonly string[], 
         .catch(() => setRead((r) => ({ ...r, [id]: null })));
     }
     // `idsKey` stands for `ids`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, idsKey, known, revision]);
   const remember = useCallback((id: string, title: string) => setRead((r) => ({ ...r, [id]: title })), []);
   const titleOf = useCallback((id: string): string | null | undefined => known.get(id) ?? read[id], [known, read]);

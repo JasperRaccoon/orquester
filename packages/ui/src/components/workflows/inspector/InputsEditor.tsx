@@ -52,7 +52,6 @@ const ValuesEditor: React.FC<{ values: readonly string[]; onValues: (values: str
   useEffect(() => {
     if (valuesFromLines(text).join("\n") !== joined) setText(joined);
     // Only a change of the config itself re-reads it; the text's own edits write it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [joined]);
   return (
     <TextArea

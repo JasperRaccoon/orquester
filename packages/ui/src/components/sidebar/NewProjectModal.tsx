@@ -80,7 +80,6 @@ const CLONE_PLACEHOLDER: Record<string, string> = {
  */
 function isPlausibleCloneUrl(value: string): boolean {
   const url = value.trim();
-  // eslint-disable-next-line no-control-regex -- the point is to reject controls
   if (!url || /\s/.test(url) || url.includes("'") || /[^\x21-\x7e]/.test(url)) {
     return false;
   }

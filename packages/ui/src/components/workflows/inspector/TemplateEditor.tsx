@@ -302,7 +302,6 @@ export const TemplateEditor = React.forwardRef<TemplateEditorHandle, TemplateEdi
       ...(placeholder ? [placeholderExtension(placeholder)] : [])
     ];
     // The scope rides a ref: a new upstream list must not rebuild the editor.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [multiline, monospace, scope.promptVariables, ariaLabel, placeholder, control.id, control.describedBy, control.labelledBy, invalid, known, readOnly]);
 
   return (

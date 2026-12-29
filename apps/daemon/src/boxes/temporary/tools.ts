@@ -1821,7 +1821,6 @@ function abortWith(signal: AbortSignal | undefined, fn: () => void): void {
  * box process's `exit` (a link drop ends that one with SIGHUP).
  */
 function tarExit(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   tar: { once(event: string, listener: (...args: any[]) => void): unknown },
   stderr: Readable,
   ended: "close" | "exit"

@@ -293,7 +293,6 @@ function OptionChoices({
     chosen?.focus({ preventScroll: true });
     chosen?.scrollIntoView?.({ block: "nearest" });
     // On open only: a pick must not pull focus back here.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Only the reasoning select answers to `/effort` and the effort chord.
   const combo = isReasoning(descriptor) ? shortcutLabelFor("effort") : null;

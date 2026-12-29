@@ -472,7 +472,6 @@ export function archiveListingProblem(names: string, verbose: string): string | 
   for (let i = 0; i < entries.length; i += 1) {
     const name = entries[i]!;
     const line = lines[i]!;
-    // eslint-disable-next-line no-control-regex
     if (name === "" || /[\u0000-\u001f\u007f]/.test(name)) return "an entry has an unreadable name";
     if (name.startsWith("/") || name.split("/").includes("..")) return `the entry ${JSON.stringify(name.slice(0, 120))} points outside the archive`;
     if (throughLink(posix.dirname(name))) return `the entry ${JSON.stringify(name.slice(0, 120))} is inside a link`;

@@ -84,7 +84,6 @@ export const KnowledgeInsightsView: React.FC<KnowledgeInsightsViewProps> = ({
     const read = api?.getKnowledgeInsights;
     return api && read ? (signal: AbortSignal) => read.call(api, insightsQueryOf(filter), signal) : null;
     // `filterKey` stands for `filter`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, filterKey]);
   const load = useLayerLoad<KnowledgeInsightsResponse>(true, readInsights, tick, (error) => {
     if (!isMissingRoute(error)) return false;

@@ -294,7 +294,7 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
       else roles.set(node.id, connectionRefusal(workflow, { source: picking.nodeId, sourceHandle: picking.handle, target: node.id }) === null ? "valid" : "invalid");
     }
     return roles;
-  }, [picking?.nodeId, picking?.handle, workflow]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [picking?.nodeId, picking?.handle, workflow]);
 
   const nodes = useMemo(() => {
     const next: (BlockFlowNode | NoteFlowNode)[] = [];
@@ -680,7 +680,6 @@ export const WorkflowCanvas = forwardRef<WorkflowCanvasHandle, WorkflowCanvasPro
     const ids = [{ id: picking!.nodeId }, ...near];
     const frame = requestAnimationFrame(() => void flow.fitView({ nodes: ids, padding: 0.25, maxZoom: 0.9, minZoom: 0.45, duration: 260 }));
     return () => cancelAnimationFrame(frame);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phone, pickingKey]);
   const longPress = useLongPress((point, target) => {
     const element = target as Element | null;

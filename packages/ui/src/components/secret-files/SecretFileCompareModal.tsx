@@ -83,7 +83,6 @@ const CompareBody: React.FC<{
     }
     return () => controller.abort();
     // `targets` is read through `fetchKey`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, workspace, repoKey, projectPath, fetchKey]);
 
   // The file viewer opens files of the open project only.

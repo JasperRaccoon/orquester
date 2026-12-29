@@ -53,7 +53,6 @@ export const KnowledgeGraphDialog: React.FC<KnowledgeGraphDialogProps> = ({ api,
     setError(null);
     setConfirmDelete(false);
     // The form starts over each time the dialog opens, not when the list refetches.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, graph?.id]);
 
   const invalid = graphFormError(form, graphs, graph?.id ?? null);

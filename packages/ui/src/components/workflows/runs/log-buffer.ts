@@ -20,20 +20,14 @@ export const LOG_MAX_LINE_CHARS = 4_000;
 
 // CSI: ESC [ params intermediates final. OSC: ESC ] … (BEL | ESC \). Other two/three-byte escapes.
 // A C1 CSI (U+009B) reads as a CSI too.
-// eslint-disable-next-line no-control-regex
 const CSI = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/g;
-// eslint-disable-next-line no-control-regex
 const OSC = /\u001b\][\s\S]*?(?:\u0007|\u001b\\)/g;
-// eslint-disable-next-line no-control-regex
 const DCS = /\u001b[PX^_][\s\S]*?\u001b\\/g;
-// eslint-disable-next-line no-control-regex
 const SHORT_ESC = /\u001b[ -/]*[0-~]/g;
 // Every other control character but tab, newline and carriage return.
-// eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001a\u001c-\u001f\u007f]/g;
 
 // An OSC or DCS string no terminator ended yet: the text's end, or only the ESC of its ESC \.
-// eslint-disable-next-line no-control-regex
 const OPEN_STRING = /\u001b(?:\][^\u0007\u001b]*|[PX^_][^\u001b]*)\u001b?$/;
 
 /** Text without ANSI escape sequences or stray control characters (tabs, newlines and CRs stay). */

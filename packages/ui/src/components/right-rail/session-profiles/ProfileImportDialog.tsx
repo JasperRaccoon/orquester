@@ -242,7 +242,6 @@ const ConflictPrompt: React.FC<{
 function useImportFlow(subject: readonly unknown[]) {
   const send = useImportSend();
   const [asking, setAsking] = useState<{ names: string[]; keepBoth: boolean; go: (policy?: ConflictChoice) => void } | null>(null);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => setAsking(null), subject);
   const start = (names: readonly string[], go: (policy?: ConflictChoice) => void, keepBoth = true) => {
     send.clear();

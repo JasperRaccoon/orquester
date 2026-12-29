@@ -99,7 +99,6 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 }
 
 function clip(text: string): string {
-  // eslint-disable-next-line no-control-regex
   const line = text.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
   return line.length > MAX_REFUSAL_CHARS ? `${line.slice(0, MAX_REFUSAL_CHARS - 1)}…` : line;
 }

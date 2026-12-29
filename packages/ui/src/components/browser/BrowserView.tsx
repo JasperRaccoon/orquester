@@ -327,7 +327,6 @@ export const BrowserView: React.FC<{ browser: BrowserSummary; active: boolean }>
   // An empty tab offers the addresses it knows before the field is even touched.
   useEffect(() => {
     if (active && channel && blankPage) loadSuggestions();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, channel, blankPage, browser.projectPath]);
 
   // Keyed on the EVENT-DRIVEN browser.status prop (not the frame-subscription

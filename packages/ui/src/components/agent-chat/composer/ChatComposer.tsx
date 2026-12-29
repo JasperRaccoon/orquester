@@ -815,7 +815,6 @@ function ChatComposerView({
     if (isMobile || active === false || hasPendingRequest || reverting) return;
     textareaRef.current?.focus({ preventScroll: true });
     // One shot per thread, not per keystroke: `sessionId` is the identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, isMobile, active]);
 
   /**

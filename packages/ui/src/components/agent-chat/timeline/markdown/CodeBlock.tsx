@@ -131,7 +131,6 @@ const HighlightedLineView = React.memo(function HighlightedLineView({
       {line.map((token, index) => (
         <span
           // A line's token positions are stable as the document grows.
-          // eslint-disable-next-line react/no-array-index-key
           key={index}
           style={token.cls === null ? undefined : { color: inkOf(line, index) }}
         >
@@ -232,7 +231,6 @@ export const CodeBlock = React.memo(function CodeBlock({
           <code className="block">
             {lines.map((line, index) => (
               // A line's position is stable as tokens and new lines are appended.
-              // eslint-disable-next-line react/no-array-index-key
               <HighlightedLineView key={index} line={line} />
             ))}
           </code>

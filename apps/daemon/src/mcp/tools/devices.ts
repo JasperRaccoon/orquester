@@ -90,7 +90,6 @@ const REF_SUMMARY_MAX = 200;
 
 /** One line of at most `max` characters: control characters and line breaks become spaces. */
 function refText(text: string, max: number): string | undefined {
-  // eslint-disable-next-line no-control-regex
   const line = text.replace(/[\u0000-\u001f\u007f\u2028\u2029\s]+/g, " ").trim();
   if (line === "") return undefined;
   const chars = [...line];

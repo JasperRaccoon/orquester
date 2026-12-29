@@ -456,7 +456,6 @@ const PhoneRuns: React.FC<WorkflowRunsModeProps> = (context) => {
       setDetailsFor(focusedNode);
     }
     // Once per request (`seq`), not on every re-render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusedSeq]);
 
   /** "Open session": the sheets close first, or the step sheet would cover the chat it opens. */

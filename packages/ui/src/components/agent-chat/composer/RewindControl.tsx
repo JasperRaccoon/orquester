@@ -223,7 +223,6 @@ function RewindTargetList({
     row?.focus({ preventScroll: true });
     row?.scrollIntoView?.({ block: "nearest" });
     // Mount only: a target list that re-renders must not steal focus back.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (

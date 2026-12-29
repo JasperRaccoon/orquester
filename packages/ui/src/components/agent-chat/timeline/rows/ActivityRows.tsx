@@ -125,7 +125,6 @@ function ToolOutput({
       atEndRef.current = false;
     }
     // Restore once per mount; later scrolls are the user's.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   // Follow-to-bottom, and only while the user is already there: scrolling up

@@ -91,7 +91,6 @@ export function useRouteSupport<A extends object>(
       });
     return () => controller.abort();
     // `known` reads `api`, `cache` and `probeOf`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, cache, probeOf, skip, record]);
   return [supported, record];
 }

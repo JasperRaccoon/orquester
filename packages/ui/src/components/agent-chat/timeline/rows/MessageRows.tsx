@@ -119,18 +119,15 @@ function MessageBodyText({ text }: { text: string }): React.ReactElement {
       {runs.map((run, index) =>
         run.link ? (
           <ForgeLinkPill
-            // eslint-disable-next-line react/no-array-index-key
             key={index}
             link={run.link}
             // The bubble is a wash of neutral-800 already; a darker one keeps the pill visible on it.
             className="bg-neutral-950/45 can-hover:hover:bg-neutral-950/70"
           />
         ) : run.skill === undefined ? (
-          // eslint-disable-next-line react/no-array-index-key
           <React.Fragment key={index}>{run.text}</React.Fragment>
         ) : (
           <span
-            // eslint-disable-next-line react/no-array-index-key
             key={index}
             title={`Skill: ${run.skill}`}
             className={cn(
@@ -223,7 +220,6 @@ function QuotedBodyText({ text }: { text: string }): React.ReactElement {
       {split.quotes.map((quote, index) => (
         <blockquote
           // A message's quotes never reorder.
-          // eslint-disable-next-line react/no-array-index-key
           key={index}
           data-user-quote="true"
           className={cn(

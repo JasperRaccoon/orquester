@@ -65,7 +65,6 @@ export const KnowledgeCollectionDialog: React.FC<KnowledgeCollectionDialogProps>
     setError(null);
     setConfirmDelete(false);
     // The form starts over each time the dialog opens, not when the list refetches.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, collection?.id]);
 
   const invalid = collectionFormError(form, collections, collection?.id ?? null);

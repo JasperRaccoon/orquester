@@ -213,7 +213,6 @@ export function useWorkflowSecrets(workflowId?: string | null): WorkflowSecretsV
     if (!connected) return;
     void loadWorkflowSecrets(api, workflowId ?? null);
     // `key` stands for `workflowId`; `stale` re-runs it after a change was announced.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, connected, key, stale]);
 
   const status = !list || list.status === "idle" ? "loading" : list.status;

@@ -2003,7 +2003,6 @@ const GPT_IMAGE_FOLDER_MAX_LENGTH = 200;
  */
 export function isSafeGptImageFolder(folder: unknown): folder is string {
   if (typeof folder !== "string" || folder.length === 0 || folder.length > GPT_IMAGE_FOLDER_MAX_LENGTH) return false;
-  // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f\\:]/.test(folder) || folder.startsWith("/")) return false;
   const segments = folder.replace(/\/$/, "").split("/");
   return segments.every((segment) => segment !== "" && segment !== "." && segment !== ".." && segment.trim() === segment);

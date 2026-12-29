@@ -169,7 +169,6 @@ function swipePoints(direction: "up" | "down" | "left" | "right", screen: { widt
 
 /** A URL `open_url` accepts: any scheme (deep links too), no whitespace or control characters. */
 function checkUrl(url: string): string {
-  // eslint-disable-next-line no-control-regex
   if (/[\s\u0000-\u001f\u007f]/.test(url)) throw new DeviceError("INVALID_ARGUMENT", "`url` must not contain spaces or control characters.");
   try {
     new URL(url);

@@ -44,7 +44,6 @@ export function useRepoIconImage(repoKey: string | undefined, icon: RepoIcon | u
   useEffect(() => {
     if (api && repoKey && !present) void ensureRepoIconImage(api, repoKey, icon);
     // `icon` is read through `version` (its identity changes on every identity update).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, repoKey, version, present]);
   return image;
 }

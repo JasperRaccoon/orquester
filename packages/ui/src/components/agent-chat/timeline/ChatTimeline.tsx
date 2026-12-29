@@ -763,7 +763,6 @@ export function ChatTimeline(props: ChatTimelineProps): React.ReactElement {
     headKeyRef.current = headKey;
     armSettling(listIdentity);
     // Only on a thread switch: a rows change must not re-run the restore.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, agentId]);
 
   // Re-pin on new rows. `bottomInset` is deliberately NOT a dependency — the

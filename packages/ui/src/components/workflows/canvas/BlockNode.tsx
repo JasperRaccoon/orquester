@@ -262,7 +262,6 @@ function useConnectState(nodeId: string): ConnectState | null {
     if (!verdict) return null;
     return verdict.kind === "refused" ? "refused" : over ? "over" : "valid";
     // The rules read the graph, which does not change while a connection is dragged.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [origin, over, nodeId]);
 }
 

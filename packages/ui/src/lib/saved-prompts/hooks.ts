@@ -61,7 +61,6 @@ export function useSavedPrompts(projectPath: string): SavedPromptsView {
     void loadSavedPrompts(api, projectPath || null);
     // `key` stands for `projectPath` (a trailing slash is the same project);
     // `stale` re-runs it after a reconnect marked the rows out of date.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, connected, key, stale]);
 
   const prompts = useMemo(

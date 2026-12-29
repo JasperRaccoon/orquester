@@ -132,7 +132,6 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ focus, active, Can
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.nonce]);
   const focusApplied = useCallback(() => setRouted(null), []);
 
@@ -383,7 +382,6 @@ const KnowledgeGraphBody: React.FC<KnowledgeGraphBodyProps> = ({ client, api, fo
     if (!focus) return;
     select({ kind: focus.kind, id: focus.id });
     onFocusApplied();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.nonce]);
 
   // Filters naming a collection that no longer exists let go of it: at once for one this client

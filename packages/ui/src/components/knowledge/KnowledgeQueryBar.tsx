@@ -70,7 +70,6 @@ const FacetOptions: React.FC<{
       });
     return () => controller.abort();
     // `key` stands for `request`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, key, field, revision]);
 
   const chosen = query.filters[field] ?? [];

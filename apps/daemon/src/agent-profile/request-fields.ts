@@ -33,7 +33,6 @@ export function stringField(value: unknown, field: string, { allowEmpty, max = N
   if (typeof value !== "string") throw invalid(`${field} must be a string.`);
   if (!allowEmpty && value.trim() === "") throw invalid(`${field} is required.`);
   if (value.length > max) throw invalid(`${field} is longer than ${max} characters.`);
-  // eslint-disable-next-line no-control-regex
   if (!multiline && /[\u0000-\u001f\u007f]/.test(value)) throw invalid(`${field} must not contain control characters.`);
   return value;
 }

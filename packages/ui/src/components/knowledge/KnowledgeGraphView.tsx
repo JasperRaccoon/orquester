@@ -251,7 +251,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const readConcepts = useMemo(
     () => (api ? (signal: AbortSignal) => api.getKnowledgeGraph(graphQueryOf({ collections: filter, focus }), signal) : null),
     // `scopeKey` stands for `filter` and `focus`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [api, scopeKey]
   );
   const load = useLayerLoad<KnowledgeGraphResponse>(layer === "concepts", readConcepts, conceptTick, (error) => {
@@ -277,7 +276,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
       return answer;
     };
     // `filterKey` stands for `filter`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, filterKey, recordSupport]);
   const similarityLoad = useLayerLoad<KnowledgeSimilarityGraphResponse>(layer === "similarity", readSimilarity, similarityTick, (error) => {
     if (!isMissingRoute(error)) return false;
@@ -310,7 +308,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     }
     placeLater.current = false;
     setFocus((current) => focusFor(selection, graphRef.current, current));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectionKey]);
   useEffect(() => {
     if (!graph || !placeLater.current) return;
@@ -334,7 +331,6 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
     chooseLayer("similarity");
     setConceptMarks(marksRequest.marks);
     onMarksShownRef.current?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [marksNonce]);
 
   const colorOf = useMemo(() => new Map<string, KnowledgeColor>(collections.map((c) => [c.id, c.color])), [collections]);

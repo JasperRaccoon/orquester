@@ -42,7 +42,6 @@ function imageInput(entry: string): ChatImageInput {
 }
 
 function caption(prompt: string): string {
-  // eslint-disable-next-line no-control-regex
   const line = prompt.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
   return line.length > IMAGE_CAPTION_MAX_LENGTH ? `${line.slice(0, IMAGE_CAPTION_MAX_LENGTH - 1)}…` : line;
 }

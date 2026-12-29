@@ -261,7 +261,6 @@ function LoopEdgeView({
   const loop = data!.loop!;
   const from = { x: sourceX - (sourcePosition === Position.Right ? INSET : 0), y: sourceY };
   const to = { x: targetX + (targetPosition === Position.Left ? INSET : 0), y: targetY };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   const selectLane = useMemo(() => laneSelector(from, to, loop.level), [from.x, from.y, to.x, to.y, loop.level]);
   const lane = useStore(selectLane);
   const { path, labelX, labelY } = loopEdgePath(from, to, lane);

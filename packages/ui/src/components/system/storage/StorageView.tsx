@@ -326,7 +326,6 @@ export const StorageView: React.FC = () => {
     );
     return () => controller.abort();
     // `volume` is read through its id; a new status object for the same volume must not refetch.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, volume?.id, path, shownScan, revision]);
 
   const navigate = (target: string) => {

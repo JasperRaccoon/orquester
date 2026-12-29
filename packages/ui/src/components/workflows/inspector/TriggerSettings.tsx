@@ -508,7 +508,6 @@ const ListInput: React.FC<{ value: readonly string[]; onChange: (value: string[]
   useEffect(() => {
     if (splitList(text).join(",") !== value.join(",")) setText(value.join(", "));
     // Only an outside change (undo, another tab) rewrites what is typed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
   return (
     <TextInput

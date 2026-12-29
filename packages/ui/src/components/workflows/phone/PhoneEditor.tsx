@@ -297,7 +297,6 @@ export const PhoneEditor: React.FC<PhoneEditorProps> = (props) => {
         setLoopFor(edgeId);
       }
     }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [tapConnect, onTapConnect, editor, draft.edges]
   );
 

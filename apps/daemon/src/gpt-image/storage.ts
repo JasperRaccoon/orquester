@@ -73,7 +73,6 @@ export function plannedSave(input: { saveAs?: string; setting: GptImageSaveTo; p
     return { kind: "project", projectPath: input.projectPath, target: `${folder.replace(/\/+$/, "")}/` };
   }
   const raw = input.saveAs.trim();
-  // eslint-disable-next-line no-control-regex
   if (raw === "" || raw.length > SAVE_AS_MAX_LENGTH || /[\u0000-\u001f\u007f]/.test(raw)) throw NOT_ALLOWED("give a project-relative path, e.g. assets/logo.png or assets/.");
   const folder = raw.endsWith("/");
   const root = resolve(input.projectPath);
