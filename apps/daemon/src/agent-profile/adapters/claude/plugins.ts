@@ -20,8 +20,6 @@ export interface InstalledPlugin {
   marketplace: string;
   installPath: string;
   version?: string;
-  /** The raw record (display and revision). */
-  record: Record<string, unknown>;
 }
 
 /**
@@ -45,8 +43,7 @@ export function parseInstalledPlugins(text: string): InstalledPlugin[] {
       name: at > 0 ? id.slice(0, at) : id,
       marketplace: at > 0 ? id.slice(at + 1) : "",
       installPath: record.installPath as string,
-      ...(typeof record.version === "string" ? { version: record.version } : {}),
-      record
+      ...(typeof record.version === "string" ? { version: record.version } : {})
     });
   }
   return out.sort((a, b) => a.id.localeCompare(b.id));

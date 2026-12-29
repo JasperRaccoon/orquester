@@ -40,8 +40,6 @@ pub struct InstalledPlugin {
     pub install_path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
-    /// The raw record (display and revision).
-    pub record: Map<String, Value>,
 }
 
 /// The user-scope plugins of an `installed_plugins.json` text, sorted by id (global only: project/local records are another scope).
@@ -63,7 +61,6 @@ pub fn parse_installed_plugins(text: &str) -> rt::Result<Vec<InstalledPlugin>> {
             marketplace: marketplace.to_owned(),
             install_path,
             version: text_of(record, "version"),
-            record: record.clone(),
         });
     }
     sort_by(&mut out, |a, b| locale_compare(&a.id, &b.id));
