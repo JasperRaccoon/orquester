@@ -41,7 +41,7 @@ use orq_api_5::api_pkg::{
     BoxDestroyedReason, BoxErrorCode, BoxProviderId, BoxSummary, CreateSessionRequest, DesktopVoxlStatus, EPHEMERAL_VMS_PLUGIN_ID,
     MachineCapability, PluginId, PluginsResponse, RegistryKind, SessionSummary,
 };
-use orq_boxes_1::boxes::contracts::{AgentTokenBroker, BoxConfigSync, BoxConnection, BoxHub, BoxRegistry, BoxSyncScope, ProjectLocation, TailscaleKeys};
+use orq_boxes_1::boxes::contracts::{AgentTokenBroker, BoxConfigSync, BoxConnection, BoxHub, BoxRegistry, BoxSyncScope, ProjectLocation};
 use orq_boxes_github_1::boxes::broker::broker::{AgentTokenBrokerDeps, TokenBrokerSession, create_agent_token_broker};
 use orq_boxes_github_1::boxes::broker::credentials::node_credential_files;
 use orq_boxes_github_1::boxes::broker::register::{register_token_broker, register_token_broker_routes};
@@ -615,14 +615,13 @@ impl DaemonBoxes {
         register_box_git_auth(&*hub, auth);
         register_box_gh_api(&*hub, self.gh_api.clone());
         let (session_path, home, informed) = (deps.session_path.clone(), deps.home.clone(), self.log.clone());
+        let base_env = Rc::new(move || IndexMap::from([("PATH".to_owned(), session_path()), ("HOME".to_owned(), home.clone())]));
         let bridge = McpBridgeDeps {
-            appdir: deps.base_dir.clone(),
-            base_env: Some(Rc::new(move || IndexMap::from([("PATH".to_owned(), session_path()), ("HOME".to_owned(), home.clone())]))),
             logger: McpBridgeLogger {
                 info: Some(Rc::new(move |message, detail| AgentSshLogger::info(&informed, message, detail))),
                 warn: Some(self.log.warn_with_meta()),
             },
-            ..Default::default()
+            ..McpBridgeDeps::new(&deps.base_dir, base_env)
         };
         register_mcp_bridge(&*hub, bridge);
 
@@ -899,8 +898,8 @@ pub fn create_daemon_boxes(deps: DaemonBoxesDeps) -> Rc<DaemonBoxes> {
             providers: box_providers(),
             hub: hub.clone(),
             build_bootstrap: Rc::new(build_bootstrap),
-            tailscale: Rc::new(|credentials| -> Rc<dyn TailscaleKeys> {
-                create_tailscale_keys(TailscaleKeysDeps::new(Rc::new(move || tailscale_api_credentials(&credentials))))
+            tailscale: Rc::new(|credentials| {
+                create_tailscale_keys(TailscaleKeysDeps { credentials: Rc::new(move || tailscale_api_credentials(&credentials)) })
             }),
             config_sync: Some(watched_sync.clone()),
             tooling: Some(tooling.clone()),

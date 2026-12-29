@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 
-import { createTailscaleKeys, policySnippet } from "./keys.ts";
+import { createTailscaleKeys } from "./keys.ts";
 
 interface Call {
   method: string;
@@ -65,14 +65,13 @@ test("an OAuth client gets an access token once and reuses it until it nearly ex
       assert.equal(form.get("client_secret"), "tskey-client-SECRET");
       return Response.json({ access_token: `oauth-${issued}`, expires_in: 3600, token_type: "Bearer" });
     },
-    "POST /api/v2/tailnet/-/keys": () => Response.json({ id: "k1", key: "tskey-auth-1" }),
-    "DELETE /api/v2/tailnet/-/keys/k1": () => new Response(null, { status: 200 })
+    "POST /api/v2/tailnet/-/keys": () => Response.json({ id: "k1", key: "tskey-auth-1" })
   });
   const keys = createTailscaleKeys({
     credentials: () => ({ oauthClientId: "client-id", oauthClientSecret: "tskey-client-SECRET" })
   });
   await keys.mintAuthKey({ boxId: "box-0123456789ab", ttlSeconds: 300, signal });
-  await keys.deleteAuthKey({ keyId: "k1", signal });
+  await keys.mintAuthKey({ boxId: "box-0123456789ab", ttlSeconds: 300, signal });
   assert.equal(issued, 1);
   assert.deepEqual(
     api.calls.filter((call) => !call.url.includes("oauth")).map((call) => call.authorization),
@@ -107,12 +106,9 @@ test("unconfigured credentials and API errors fail without leaking secrets", asy
   await assert.rejects(unconfigured.mintAuthKey({ boxId: "box-0123456789ab", ttlSeconds: 60, signal }), /not configured/);
 
   const api = fakeApi(t, {
-    "GET /api/v2/tailnet/-/keys": () => Response.json({ message: "API token invalid" }, { status: 401 }),
     "POST /api/v2/tailnet/-/keys": () => Response.json({ message: "requested tags [tag:orq-box] are invalid or not permitted" }, { status: 400 })
   });
   const keys = createTailscaleKeys({ credentials: () => ({ apiToken: "tskey-api-" + "SECRET-VALUE" }) });
-  const validation = await keys.validate({ signal });
-  assert.equal(validation.ok, false);
   await assert.rejects(keys.mintAuthKey({ boxId: "box-0123456789ab", ttlSeconds: 60, signal }), (error: Error) => {
     assert.match(error.message, /tags \[tag:orq-box\] are invalid/);
     assert.ok(!error.message.includes("SECRET"));
@@ -120,37 +116,4 @@ test("unconfigured credentials and API errors fail without leaking secrets", asy
   });
   // A failed create is not retried (it could leave a second key).
   assert.equal(api.calls.filter((call) => call.method === "POST").length, 1);
-});
-
-test("evaluates the tailnet policy", async (t) => {
-  const policies = [
-    {
-      hosts: { "orq-host": "100.80.44.62" },
-      tagOwners: { "tag:orq-box": ["autogroup:admin"] },
-      grants: [
-        { src: ["autogroup:member"], dst: ["*"], ip: ["*"] },
-        { src: ["tag:orq-box"], dst: ["orq-host"], ip: ["tcp:8443"] }
-      ]
-    },
-    { tagOwners: { "tag:orq-box": [] }, grants: [{ src: ["*"], dst: ["*"], ip: ["*"] }] },
-    { acls: [{ action: "accept", src: ["tag:orq-box"], dst: ["orq-host:8443"] }] },
-    {}
-  ];
-  const api = fakeApi(t, {
-    "GET /api/v2/tailnet/-/acl": () => Response.json(policies.shift())
-  });
-  const keys = createTailscaleKeys({ credentials: () => ({ apiToken: "tskey-api-TOKEN" }) });
-  for (const expected of [[true, true, false], [true, false, true], [false, true, false], [false, false, false]]) {
-    const check = await keys.checkTailnetPolicy({ signal });
-    assert.deepEqual([check.tagOwner, check.boxGrant, check.unrestricted], expected);
-  }
-  assert.equal(api.calls.length, 4);
-});
-
-test("the policy snippet names the alias, IP and ports", () => {
-  const snippet = policySnippet("orq-host", [8443, 10000], "100.80.44.62");
-  assert.match(snippet, /"orq-host": "100\.80\.44\.62"/);
-  assert.match(snippet, /"tag:orq-box": \["autogroup:admin"\]/);
-  assert.match(snippet, /\{"src": \["tag:orq-box"\], "dst": \["orq-host"\], "ip": \["tcp:8443", "tcp:10000"\]\}/);
-  assert.match(policySnippet("bad alias!", []), /"orq-host": "<this machine's Tailscale IP/);
 });
