@@ -33,7 +33,7 @@ struct Script {
 async fn message(s: &mut (impl AsyncRead + Unpin), had: &mut Vec<u8>) -> Option<(String, Vec<u8>)> {
     loop {
         if let Some(end) = had.windows(4).position(|w| w == b"\r\n\r\n").map(|e| e + 4) {
-            let head: String = had[..end].iter().map(|b| char::from(*b)).collect();
+            let head = rt::buffer::to_latin1(&had[..end]);
             let size = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ")?.parse().ok()).unwrap_or(0);
             if had.len() >= end + size {
                 let rest = had.split_off(end + size);
@@ -58,8 +58,7 @@ async fn play(s: &mut (impl AsyncRead + AsyncWrite + Unpin), steps: &[Value]) ->
             }
             Some("END") => break,
             Some(text) => {
-                let bytes: Vec<u8> = text.chars().map(|c| c as u8).collect();
-                let _ = s.write_all(&bytes).await;
+                let _ = s.write_all(&rt::buffer::from_latin1(text)).await;
                 let _ = s.flush().await;
             }
         }

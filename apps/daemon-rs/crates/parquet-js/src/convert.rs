@@ -73,7 +73,7 @@ pub(crate) fn parse_float16(bytes: &[u8]) -> f64 {
     }
 }
 pub(crate) fn uuid(bytes: &[u8]) -> String {
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let hex = rt_js::buffer::to_hex(bytes);
     let part = |from: usize, to: usize| hex.get(from.min(hex.len())..to.min(hex.len())).unwrap_or_default();
     format!("{}-{}-{}-{}-{}", part(0, 8), part(8, 12), part(12, 16), part(16, 20), part(20, 32))
 }

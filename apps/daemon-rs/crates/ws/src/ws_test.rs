@@ -2,7 +2,7 @@
 use crate::header_test::deflate_options;
 use crate::{ClientOptions, PerMessageDeflate, ReadyState, SendOptions, ServerOptions, VerifyInfo, WebSocket, WebSocketServer};
 use bytes::Bytes;
-use rt::buffer::{from_latin1, to_hex};
+use rt::buffer::{from_latin1, to_hex, to_latin1};
 use rt::http::{self, HeaderValue, HeadersInit, HttpHeaders, Socket};
 use rt::stream::Duplex;
 use rt::time::{set_timeout, sleep};
@@ -264,7 +264,7 @@ async fn program(spec: Value, dir: String) -> Value {
             let (text, off, socket) = (RefCell::new(String::new()), on_head.clone(), s.clone());
             let (log, flush, answer, extra) = (log.clone(), flush.clone(), answer.clone(), head.clone());
             *on_head.borrow_mut() = Some(s.on_data(move |c| {
-                text.borrow_mut().extend(c.iter().map(|b| char::from(*b)));
+                text.borrow_mut().push_str(&to_latin1(c));
                 let head = text.borrow().clone();
                 if !head.contains("\r\n\r\n") {
                     return;

@@ -1,7 +1,7 @@
 //! The apps of `tests/oracle/apps.mjs`, answering what the real fastify did: on the wire, to `inject`, and in the log.
 use crate::*;
 use bytes::Bytes;
-use rt::buffer::to_latin1;
+use rt::buffer::{from_latin1, to_latin1};
 use rt::net::{ConnectOptions, connect};
 use rt::stream::{Readable, Transform, TransformOptions};
 use rt::{Error, json, spawn};
@@ -392,7 +392,7 @@ pub(crate) async fn exchange(port: u16, text: &str) -> String {
     socket.once_close(move || {
         close.resolve(());
     });
-    socket.write(text.chars().map(|c| c as u8).collect::<Vec<u8>>());
+    socket.write(from_latin1(text));
     closed.promise().await;
     let got = to_latin1(&got.borrow());
     rt::re!(r"\r\nDate: [^\r]*", "g").replace(&got, "\r\nDate: now")
