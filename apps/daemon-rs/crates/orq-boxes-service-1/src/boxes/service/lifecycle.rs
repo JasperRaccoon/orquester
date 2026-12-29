@@ -33,6 +33,7 @@ use orq_boxes_1::boxes::contracts::{
 };
 use orq_boxes_remote_2::boxes::remote::git_auth::{BoxGitEndpoint, box_clone_url, box_git_config, box_git_ssh_target};
 use orq_config_3::config_pkg::{StoredBox, StoredBoxSetupStep, agent_accounts_dir, agent_chat_threads_dir, session_profile_prepared_root_dir};
+use orq_root_1::abortable::abortable;
 use orq_root_3::workflows::git_remote::{clone_args, is_full_sha, is_missing_remote_ref, may_be_abbreviated_sha};
 use orq_root_4::boxes::service::box_exec::{BoxCommandResult, BoxCommandSpec, BoxSetupLog, RunBoxCommandOptions, run_box_command};
 use orq_root_4::boxes::service::errors::{BoxError, BoxServiceErrorCode, error_line, is_abort_error};
@@ -1365,19 +1366,9 @@ impl BoxLifecycle {
             signal.throw_if_aborted()?;
             let name = sync_agent_name(agent);
             // The install itself is bounded (`BOX_INSTALL_TIMEOUT_MS`); an abort stops waiting for it.
-            let ended = Deferred::<Result<BoxAgentCliEnsured>>::new();
-            let (aborted, settled) = (ended.clone(), ended.clone());
-            let listener = signal.on_abort(move |reason| {
-                aborted.reject(reason.clone());
-            });
-            let (clis, connection, on_progress, watched) = (clis.clone(), connection.clone(), log.clone(), signal.clone());
-            rt::spawn(async move {
-                let result = clis.ensure(connection, agent, on_progress).await;
-                settled.resolve(result);
-                watched.off(listener);
-            })
-            .detach();
-            match ended.promise().await {
+            let (clis, connection, on_progress) = (clis.clone(), connection.clone(), log.clone());
+            let ensured = rt::spawn(async move { clis.ensure(connection, agent, on_progress).await });
+            match abortable(ensured, signal, |reason| reason).await {
                 Ok(result) if result.installed => installed.push(name),
                 Ok(_) => present.push(name),
                 Err(error) if signal.aborted() => return Err(error),

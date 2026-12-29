@@ -47,6 +47,7 @@ import type {
   ProviderManagedInstance,
   ProviderOffers
 } from "../contracts.ts";
+import { abortable } from "../../abortable.ts";
 import { isoTime } from "./gpu-common.ts";
 import { abortableDelay, ProviderHttpError, isNotFound, providerRequest, type ProviderRequest, type ProviderResponse } from "./http.ts";
 import { monthlyToHourly, ORACLE_PART_PRICES_USD, roundUsd } from "./price-tables.ts";
@@ -486,16 +487,6 @@ function live<T extends OciResource>(resources: T[]): T[] {
     .sort((a, b) => (a.timeCreated ?? "").localeCompare(b.timeCreated ?? ""));
 }
 
-/** `promise`, or a rejection with the signal's reason as soon as it aborts (the shared work goes on). */
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    if (signal.aborted) return reject(signal.reason);
-    const onAbort = (): void => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
-  });
-}
-
 /** Running {@link setUpSubnet} calls by region and compartment; each settles without failing. */
 const networkSetups = new Map<string, Promise<void>>();
 
@@ -506,7 +497,7 @@ const networkSetups = new Map<string, Promise<void>>();
 async function ensureSubnet(ctx: OciContext, options: ProviderCallOptions): Promise<string> {
   const key = `${ctx.region}/${ctx.compartmentId}`;
   for (let running = networkSetups.get(key); running; running = networkSetups.get(key)) {
-    await untilAborted(running, options.signal);
+    await abortable(running, options.signal, () => options.signal.reason);
   }
   const setup = setUpSubnet(ctx, options);
   const release = (): void => void networkSetups.delete(key);

@@ -40,6 +40,7 @@
 import { DEVICE_ERROR_CODES, boxAndroidDeviceHostId, boxDeviceHostId, type BoxSizeOffer, type DevicePlatform, type DevicesSettings } from "@orquester/api";
 import type { StoredBox } from "@orquester/config";
 
+import { abortable } from "../../abortable.ts";
 import type { BoxConnection } from "../../boxes/contracts.ts";
 import type { DaemonBoxes } from "../../boxes/wiring.ts";
 import { DeviceError, isDeviceError } from "../errors.ts";
@@ -568,19 +569,5 @@ const DEVICE_ERROR_PLATFORM = DEVICE_ERROR_CODES.PLATFORM_NOT_READY;
 
 /** `promise`, or `CANCELLED` once this caller's `signal` aborts (the shared work goes on). */
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new DeviceError("CANCELLED", "The request was cancelled (the host keeps starting)."));
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new DeviceError("CANCELLED", "The request was cancelled (the host keeps starting)."));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      }
-    );
-  });
+  return abortable(promise, signal, () => new DeviceError("CANCELLED", "The request was cancelled (the host keeps starting)."));
 }

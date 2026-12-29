@@ -1,4 +1,5 @@
-//! orq-root-1: port of 8 TypeScript modules (see plan/PORTMAP.tsv).
+//! orq-root-1: port of 9 TypeScript modules (see plan/PORTMAP.tsv).
+pub mod abortable;
 pub mod agent_hooks;
 pub mod daemon_config;
 pub mod keyed_queue;

@@ -5,8 +5,8 @@
 //! Every request hop resolves its host once, refuses it when ANY answer is a non-public address, and pins the TCP connection to the
 //! vetted answers (an undici `Agent` whose connect `lookup` returns them), so a second DNS answer can't swap in a private address. TLS
 //! still verifies the real hostname. Redirects are followed by hand, each hop re-validated the same way.
-use futures::future::{Either, select};
 use indexmap::IndexMap;
+use orq_root_1::abortable::abortable;
 use rt::abort::AbortSignal;
 use rt::dns::{LookupAddress, LookupFunction};
 use rt::http::HttpHeaders;
@@ -17,7 +17,6 @@ use rt::url::Url;
 use rt::{Error, ErrorClass, LocalBoxFuture, Result, re, str16};
 use std::borrow::Cow;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::pin::pin;
 use std::rc::Rc;
 
 rt::string_enum! {
@@ -311,7 +310,7 @@ async fn ask(url: &Url, options: &GuardedGetOptions, agent: &Agent) -> Result<Ho
 
 /// Resolve once and refuse the host if any answer is not a public address.
 async fn vet_host(hostname: &str, lookup: &LookupAll, signal: &AbortSignal) -> Result<Vec<LookupAddress>> {
-    let Ok(addresses) = until_aborted(lookup(hostname.to_owned()), signal).await else {
+    let Ok(addresses) = abortable(rt::spawn(lookup(hostname.to_owned())), signal, |_| SafeFetchError::new(SafeFetchErrorKind::Aborted, "Deadline passed").into()).await else {
         if signal.aborted() {
             return failed(SafeFetchErrorKind::Aborted, "Deadline passed");
         }
@@ -347,18 +346,6 @@ pub fn pinned_lookup(hostname: &str, addresses: Vec<LookupAddress>) -> LookupFun
         };
         Box::pin(async move { answer })
     })
-}
-
-/// `promise`'s outcome, or an `Aborted` error as soon as `signal` fires (`promise` then goes on unheard).
-async fn until_aborted<T: Clone + 'static>(promise: LocalBoxFuture<'static, Result<T>>, signal: &AbortSignal) -> Result<T> {
-    let running = rt::spawn(promise);
-    if signal.aborted() {
-        return failed(SafeFetchErrorKind::Aborted, "Deadline passed");
-    }
-    match select(pin!(signal.wait()), running).await {
-        Either::Left(_) => failed(SafeFetchErrorKind::Aborted, "Deadline passed"),
-        Either::Right((outcome, _)) => outcome,
-    }
 }
 
 fn flatten_headers(raw: &HttpHeaders) -> IndexMap<String, String> {

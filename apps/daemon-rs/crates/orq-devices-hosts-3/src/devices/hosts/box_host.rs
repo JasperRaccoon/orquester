@@ -53,6 +53,7 @@ use orq_devices_hosts_1::devices::hosts::r#box::rental::{DeviceHostRentalSpec, D
 use orq_devices_hosts_2::devices::direct::machine_gate::{DirectStreamActivity, DirectStreamGate, DirectStreamGateDeps};
 use orq_devices_hosts_2::devices::hosts::r#box::host::{BoxDeviceHost, BoxDeviceHostDeps};
 use orq_devices_hosts_2::devices::hosts::r#box::shared_load::{MachineDeviceLoad, NO_LOAD};
+use orq_root_1::abortable::abortable;
 use rt::abort::{AbortController, AbortSignal};
 use rt::console::Logger;
 use rt::events::Subscription;
@@ -907,18 +908,8 @@ impl ReadyWait {
 
 /// `promise`, or `CANCELLED` once this caller's `signal` aborts (the shared work goes on).
 async fn until_aborted<T: Clone + 'static>(promise: Promise<rt::Result<T>>, signal: &AbortSignal) -> rt::Result<T> {
-    let cancelled = || Err(DeviceError::new(DeviceErrorCodeOrGeneric::Cancelled, "The request was cancelled (the host keeps starting).").into());
-    if signal.aborted() {
-        return cancelled();
-    }
-    let aborted = Deferred::new();
-    let on_abort = aborted.clone();
-    let id = signal.on_abort(move |_| {
-        on_abort.resolve(cancelled());
-    });
-    let first = rt::promise::race([promise, aborted.promise()]).await;
-    signal.off(id);
-    first
+    let cancelled = |_| DeviceError::new(DeviceErrorCodeOrGeneric::Cancelled, "The request was cancelled (the host keeps starting).").into();
+    abortable(promise, signal, cancelled).await
 }
 
 #[async_trait(?Send)]

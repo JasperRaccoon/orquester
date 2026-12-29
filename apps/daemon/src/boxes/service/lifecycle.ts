@@ -57,6 +57,7 @@ import type {
   ProviderManagedInstance,
   TailscaleKeys
 } from "../contracts.ts";
+import { abortable } from "../../abortable.ts";
 import { cloneArgs, isFullSha, isMissingRemoteRef, mayBeAbbreviatedSha } from "../../workflows/git-remote/index.ts";
 import { runBoxCommand, type BoxCommandResult, type BoxCommandSpec, type BoxSetupLog } from "./box-exec.ts";
 import { BoxError, errorLine, isAbortError } from "./errors.ts";
@@ -978,14 +979,7 @@ export class BoxLifecycle {
       const name = SYNC_AGENT_NAMES[agent];
       try {
         // The install itself is bounded (`BOX_INSTALL_TIMEOUT_MS`); an abort stops waiting for it.
-        const result = await new Promise<{ installed: boolean }>((resolve, reject) => {
-          const onAbort = () => reject(signal.reason);
-          signal.addEventListener("abort", onAbort, { once: true });
-          clis
-            .ensure(connection, agent, log)
-            .then(resolve, reject)
-            .finally(() => signal.removeEventListener("abort", onAbort));
-        });
+        const result = await abortable(clis.ensure(connection, agent, log), signal, () => signal.reason);
         (result.installed ? installed : present).push(name);
       } catch (error) {
         if (signal.aborted) throw error;

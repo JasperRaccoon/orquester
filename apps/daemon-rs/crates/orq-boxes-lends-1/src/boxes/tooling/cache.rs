@@ -8,12 +8,13 @@ use orq_agent_host_checkpoints_1::plugins::ts_rust::installer::{sha512_base64, s
 use orq_boxes_1::boxes::contracts::ToolTarget;
 use orq_boxes_sync_1::boxes::tooling::types::{ToolArtifact, ToolingStep, ToolingStepError};
 use orq_config_3::config_pkg::{BoxToolingArchiveKey, box_tooling_archive_path, box_tooling_cache_dir};
+use orq_root_1::abortable::abortable;
 use rt::abort::AbortSignal;
 use rt::crypto::random_uuid;
 use rt::fetch::{RequestInit, fetch};
 use rt::fs::{self, MkdirOptions, RmOptions, WriteStreamOptions, create_write_stream};
 use rt::stream::{PipelineOptions, pipeline_with};
-use rt::{Deferred, Error, Promise, Result, path, re};
+use rt::{Error, Promise, Result, path, re};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -80,7 +81,8 @@ impl ToolingArchiveCache {
             self.inflight.borrow_mut().insert(file, pending.clone());
             pending
         });
-        abortable(pending, signal).await
+        // The shared download carries on for others.
+        abortable(pending, signal, |_| ToolingStepError::new(ToolingStep::Download, "cancelled").into()).await
     }
     /// Delete every cached version of `tool` (all platforms) that `in_use` denies when its turn comes.
     pub async fn prune(&self, tool: &str, in_use: impl Fn(&str) -> bool) -> Result<()> {
@@ -140,23 +142,4 @@ async fn fetch_to(partial: &str, url: &str, timeout: &AbortSignal) -> Result<()>
     };
     let sink = create_write_stream(partial, WriteStreamOptions { mode: Some(0o600), ..Default::default() });
     pipeline_with(&[&body.to_readable(), &sink], PipelineOptions { signal: Some(timeout.clone()) }).await
-}
-
-/// `pending`, or a failure as soon as `signal` aborts (the shared download carries on for others).
-async fn abortable(pending: Promise<Result<String>>, signal: &AbortSignal) -> Result<String> {
-    if signal.aborted() {
-        return Err(ToolingStepError::new(ToolingStep::Download, "cancelled").into());
-    }
-    let outcome = Deferred::new();
-    let (cancelled, done) = (outcome.clone(), outcome.clone());
-    let listener = signal.on_abort(move |_| {
-        cancelled.reject(ToolingStepError::new(ToolingStep::Download, "cancelled").into());
-    });
-    rt::spawn(async move {
-        done.resolve(pending.await);
-    })
-    .detach();
-    let result = outcome.promise().await;
-    signal.off(listener);
-    result
 }

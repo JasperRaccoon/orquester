@@ -15,6 +15,7 @@ import { pipeline } from "node:stream/promises";
 
 import { boxToolingArchivePath, boxToolingCacheDir } from "@orquester/config";
 
+import { abortable } from "../../abortable.ts";
 import { isFile } from "../../path-probes.ts";
 import { sha512Base64, sha512Digests } from "../../plugins/ts-rust/installer.ts";
 import type { ToolTarget } from "../contracts.ts";
@@ -59,7 +60,8 @@ export class ToolingArchiveCache {
       pending = this.fill(file, artifact, digests).finally(() => this.inflight.delete(file));
       this.inflight.set(file, pending);
     }
-    return await abortable(pending, signal);
+    // The shared download carries on for others.
+    return await abortable(pending, signal, () => new ToolingStepError("download", "cancelled"));
   }
 
   /** Delete every cached version of `tool` (all platforms) that `inUse` denies when its turn comes. */
@@ -115,21 +117,3 @@ export class ToolingArchiveCache {
   }
 }
 
-/** `promise`, or a rejection as soon as `signal` aborts (the shared download carries on for others). */
-function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new ToolingStepError("download", "cancelled"));
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new ToolingStepError("download", "cancelled"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(error);
-      }
-    );
-  });
-}

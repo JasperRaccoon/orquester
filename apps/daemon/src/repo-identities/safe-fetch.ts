@@ -2,6 +2,8 @@ import { promises as dnsPromises, type LookupAddress } from "node:dns";
 import { isIPv4, isIPv6, type LookupFunction } from "node:net";
 import { Agent, buildConnector, request } from "undici";
 
+import { abortable } from "../abortable.ts";
+
 /**
  * An SSRF guard for fetching from user-named websites.
  *
@@ -233,7 +235,7 @@ async function guardedHop(
 async function vetHost(hostname: string, lookup: LookupAll, signal: AbortSignal): Promise<LookupAddress[]> {
   let addresses: LookupAddress[];
   try {
-    addresses = await untilAborted(lookup(hostname), signal);
+    addresses = await abortable(lookup(hostname), signal, () => new SafeFetchError("aborted", "Deadline passed"));
   } catch {
     if (signal.aborted) throw new SafeFetchError("aborted", "Deadline passed");
     throw new SafeFetchError("network", `DNS lookup of ${hostname} failed`);
@@ -269,15 +271,6 @@ export function pinnedLookup(hostname: string, addresses: LookupAddress[]): Look
     if (options.all) callback(null, matching);
     else callback(null, matching[0].address, matching[0].family);
   };
-}
-
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new SafeFetchError("aborted", "Deadline passed"));
-    if (signal.aborted) return onAbort();
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
-  });
 }
 
 function flattenHeaders(raw: Record<string, string | string[] | undefined>): Record<string, string> {

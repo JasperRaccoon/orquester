@@ -1093,6 +1093,7 @@ apps/daemon/src/agent-host/ingestion/text-boundary.ts	orq-agent-host-ingestion-1
 apps/daemon/src/agent-host/adapters/opencode/semver.ts	orq-adapter-opencode-2	src/agent_host/adapters/opencode/semver.rs
 apps/daemon/src/agent-host/adapters/opencode/snapshot.ts	orq-adapter-opencode-2	src/agent_host/adapters/opencode/snapshot.rs
 apps/daemon/src/agent-host/adapters/opencode/testing/peer.ts	orq-adapter-opencode-2	src/agent_host/adapters/opencode/testing/peer.rs
+apps/daemon/src/abortable.ts	orq-root-1	src/abortable.rs
 apps/daemon/src/keyed-queue.ts	orq-root-1	src/keyed_queue.rs
 apps/daemon/src/knowledge/install/installer.ts	orq-knowledge-linking-1	src/knowledge/install/installer.rs
 apps/daemon/src/knowledge/install/overlay.ts	orq-knowledge-linking-1	src/knowledge/install/overlay.rs
