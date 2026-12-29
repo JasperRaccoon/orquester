@@ -486,6 +486,19 @@ async fn files_add_exclude_include_and_unmanage() {
     let detail = update_files(&h, json!({ "exclude": [".env"] })).await.unwrap();
     assert_eq!(file_paths(&detail), [""; 0]);
     assert_eq!(detail.excluded, [".env"]);
+
+    // Up to the limit, and a file that goes makes room for another.
+    let mut add = Vec::new();
+    for index in 0..=SECRET_FILES_MAX_PER_VAULT {
+        h.put(&format!("{a}/f{index}.env"), "KEY=one\n");
+        add.push(from_clone(&format!("f{index}.env"), &a));
+    }
+    let last = add.pop().unwrap();
+    let detail = update_files(&h, json!({ "add": add })).await.unwrap();
+    assert_eq!(detail.files.len(), SECRET_FILES_MAX_PER_VAULT);
+    refused(update_files(&h, json!({ "add": [last] })), SecretFilesErrorCode::TooManyFiles).await;
+    let detail = update_files(&h, json!({ "add": [last], "unmanage": ["f0.env"] })).await.unwrap();
+    assert_eq!(detail.files.len(), SECRET_FILES_MAX_PER_VAULT);
 }
 
 // Plugin switch, store availability
@@ -534,6 +547,63 @@ async fn plugin_off_reads_answer_and_nothing_is_written() {
     // Turning the plugin on reconciles.
     h.holds(&b_env, "KEY=one\n");
     assert_eq!(h.pending(FakeTimerKind::Interval), 1);
+}
+
+/// a read made while the plugin was off is not served once it is on, also when the reconcile can't list the projects
+#[rt::test]
+async fn a_read_made_while_off_is_not_served_once_on() {
+    let listing_fails = Rc::new(Cell::new(false));
+    let fails = listing_fails.clone();
+    let overrides = move |options: &mut SecretFilesServiceOptions| {
+        let list_projects = options.list_projects.clone();
+        options.list_projects = Rc::new(move || {
+            if fails.get() {
+                return Box::pin(async { Err(rt::Error::new("no listing").with_code("EIO")) });
+            }
+            list_projects()
+        });
+    };
+    let h = make_harness(HarnessOptions { enabled: Some(false), overrides: Some(Box::new(overrides)) }).await;
+    let a = h.add("a");
+    h.put(&format!("{a}/.env"), "KEY=one\n");
+    h.plugin.set(true);
+    setup_env(&h, "a", &[".env"]).await;
+    h.plugin.set(false);
+    assert_state(&vault(&h).await, "a", ".env", "synced");
+    h.put(&format!("{a}/.env"), "KEY=two\n");
+
+    listing_fails.set(true);
+    h.plugin.set(true);
+    h.settle().await;
+    listing_fails.set(false);
+    assert_state(&vault(&h).await, "a", ".env", "modified");
+}
+
+/// list: a vault deleted while the list is being built is left out
+#[rt::test]
+async fn list_leaves_out_a_vault_deleted_meanwhile() {
+    const OTHER: &str = "github.com/acme/other";
+    let h = harness().await;
+    let a = h.add("a");
+    let a_env = format!("{a}/.env");
+    h.put(&a_env, "KEY=one\n");
+    setup_env(&h, "a", &[".env"]).await;
+    let x = h.clone("x", HarnessCloneOptions { repo_key: Some(OTHER.into()), ..Default::default() });
+    h.put(&format!("{x}/.env"), "KEY=x\n");
+    let request = json!({ "workspace": WS, "repoKey": OTHER, "files": [from_clone(".env", &x)], "excluded": [] });
+    h.service.setup(&request, SecretFilesActor::User).await.unwrap();
+    let listed = async || h.service.list().await.unwrap().vaults.into_iter().map(|vault| vault.repo_key).collect::<Vec<_>>();
+    assert_eq!(listed().await, [REPO, OTHER]);
+
+    // While off every read evaluates: the second vault goes as the first one's clone is read.
+    h.plugin.set(false);
+    let store = h.store.clone();
+    *h.fs.on_read.borrow_mut() = Some(Rc::new(move |abs| {
+        if abs == a_env {
+            store.records.borrow_mut().shift_remove(&format!("{WS}\0{OTHER}"));
+        }
+    }));
+    assert_eq!(listed().await, [REPO]);
 }
 
 /// a plugin that is off at start arms nothing; an unreadable store answers 503 on mutations
@@ -863,14 +933,18 @@ async fn no_secret_value_or_content_hash_ever_leaks() {
     outputs.push(output(compare(&h, json!({ "projectPath": c, "path": ".env" })).await));
     outputs.push(output(push(&h, json!({ "projectPath": b })).await));
     outputs.push(output(push(&h, json!({ "projectPath": b })).await));
-    // A write that fails logs a line.
-    h.fs.refusals.borrow_mut().insert(format!("{a}/{conf}"), CloneFileRefusal::Outside);
+    // A write that fails logs a line; its error quotes the content.
+    h.edit(&format!("{a}/{conf}"), &contents[2]);
+    drain(&h).await;
+    let failure = format!("could not write {} (sha256 {})", contents[2], sha(&contents[2]));
+    h.fs.write_fails.borrow_mut().insert(format!("{a}/{conf}"), failure);
     outputs.push(output(reset(&h, json!({ "projectPath": a })).await));
     outputs.push(output(h.service.get_vault(WS, REPO).await));
     outputs.push(output(h.service.list().await));
     drain(&h).await;
 
     assert!(h.event_count() > 0 && outputs.len() > 10);
+    assert_eq!(*h.logs.borrow(), ["secret-files: could not reset deploy/targets.conf in a (EIO)"]);
     let everything = json::stringify(&json!({ "outputs": outputs, "events": *h.events.borrow(), "logs": *h.logs.borrow() }));
     assert!(!everything.contains("SUPERSECRET"));
     let mut hashes: IndexSet<String> = h.store.blobs.borrow().keys().cloned().chain(contents.iter().map(sha)).collect();

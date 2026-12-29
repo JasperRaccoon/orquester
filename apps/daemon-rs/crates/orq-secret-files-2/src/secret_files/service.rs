@@ -855,6 +855,10 @@ impl SecretFilesService {
         }
         self.enabled.set(enabled);
         if enabled {
+            // Reads made while off left states that nothing kept fresh.
+            for runtime in self.all_runtimes() {
+                *runtime.evals.borrow_mut() = None;
+            }
             let service = Rc::downgrade(self);
             let every = Rc::new(move || {
                 if let Some(service) = service.upgrade() {
@@ -1002,8 +1006,8 @@ impl SecretFilesService {
     pub async fn list(self: &Rc<Self>) -> rt::Result<SecretVaultsResponse> {
         let mut vaults = Vec::new();
         for record in self.options.store.list() {
-            // A vault already gone when its turn comes fails the list; one that goes while queued is left out.
-            match self.read(&record.workspace, &record.repo_key)?.await {
+            // One deleted meanwhile is left out.
+            match self.read(&record.workspace, &record.repo_key).await {
                 Ok(detail) => vaults.push(detail.summary()),
                 Err(error) if error.downcast_ref::<SecretFilesError>().is_some_and(|own| own.code == SecretFilesErrorCode::VaultNotFound) => {}
                 Err(error) => return Err(error),
@@ -1018,16 +1022,15 @@ impl SecretFilesService {
     /// One vault's detail (404 VAULT_NOT_FOUND). `get_vault("acme", "github.com/acme/engine")`, or the raw JSON values.
     pub async fn get_vault(self: &Rc<Self>, workspace: impl Into<Value>, repo_key: impl Into<Value>) -> rt::Result<SecretVaultDetail> {
         let (workspace, repo_key) = vault_id_of(Some(&workspace.into()), Some(&repo_key.into()))?;
-        self.read(&workspace, &repo_key)?.await
+        self.read(&workspace, &repo_key).await
     }
 
-    /// Queues a read of one vault; fails at once when there is none.
-    fn read(self: &Rc<Self>, workspace: &str, repo_key: &str) -> rt::Result<Promise<rt::Result<SecretVaultDetail>>> {
+    async fn read(self: &Rc<Self>, workspace: &str, repo_key: &str) -> rt::Result<SecretVaultDetail> {
         // No runtime for a vault that doesn't exist (an arbitrary query must not grow the map).
         self.require_vault(workspace, repo_key)?;
         let runtime = self.runtime(workspace, repo_key);
         let service = self.clone();
-        Ok(self.enqueue(&runtime.clone(), async move {
+        self.enqueue(&runtime.clone(), async move {
             let record = service.require_vault(&runtime.workspace, &runtime.repo_key)?;
             // While on, watchers and reconciles keep the evaluation fresh.
             if service.enabled.get() && runtime.evals.borrow().is_some() {
@@ -1037,7 +1040,8 @@ impl SecretFilesService {
             let projects = Rc::new((service.options.list_projects)().await?);
             let options = RefreshOptions { projects: Some(projects), only: None, scan: true, git: true, auto: false };
             service.refresh_vault(&runtime, options).await?.ok_or_else(vault_not_found)
-        }))
+        })
+        .await
     }
 
     /// The names-only compare of a clone's copy (left) against the vault's (right). `query`: an object with `workspace`, `repoKey`,

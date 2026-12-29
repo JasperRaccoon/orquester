@@ -353,6 +353,16 @@ test("files: add, exclude (stops managing), include and unmanage; the per-vault 
   detail = await h.service.updateFiles({ workspace: WS, repoKey: REPO, exclude: [".env"] });
   assert.deepEqual(detail.files, []);
   assert.deepEqual(detail.excluded, [".env"]);
+
+  // Up to the limit, and a file that goes makes room for another.
+  const add = Array.from({ length: SECRET_FILES_MAX_PER_VAULT + 1 }, (_, index) => ({ path: `f${index}.env`, source: { projectPath: a } }));
+  for (const file of add) h.fs.put(`${a}/${file.path}`, "KEY=one\n");
+  const last = add.pop()!;
+  detail = await h.service.updateFiles({ workspace: WS, repoKey: REPO, add });
+  assert.equal(detail.fileCount, SECRET_FILES_MAX_PER_VAULT);
+  await refused(h.service.updateFiles({ workspace: WS, repoKey: REPO, add: [last] }), "TOO_MANY_FILES");
+  detail = await h.service.updateFiles({ workspace: WS, repoKey: REPO, add: [last], unmanage: ["f0.env"] });
+  assert.equal(detail.fileCount, SECRET_FILES_MAX_PER_VAULT);
 });
 
 // ---------------------------------------------------------------------------
@@ -398,6 +408,51 @@ test("plugin off: no watcher, no timer, no write; mutations 409, reads answer; t
   await h.settle();
   assert.equal(h.fs.read(`${b}/.env`), "KEY=one\n", "turning the plugin on reconciles");
   assert.equal(h.timers.pending("interval").length, 1);
+});
+
+test("a read made while the plugin was off is not served once it is on, also when the reconcile can't list the projects", async () => {
+  let listingFails = false;
+  const h: Harness = await makeHarness({
+    enabled: false,
+    overrides: {
+      listProjects: async () => {
+        if (listingFails) throw Object.assign(new Error("no listing"), { code: "EIO" });
+        return [...h.projects];
+      }
+    }
+  });
+  const a = h.clone("a");
+  h.fs.put(`${a}/.env`, "KEY=one\n");
+  h.plugin.set(true);
+  await setupEnv(h, "a");
+  h.plugin.set(false);
+  assert.equal(stateOf(await h.service.getVault(WS, REPO), "a", ".env"), "synced");
+  h.fs.put(`${a}/.env`, "KEY=two\n");
+
+  listingFails = true;
+  h.plugin.set(true);
+  await h.settle();
+  listingFails = false;
+  assert.equal(stateOf(await h.service.getVault(WS, REPO), "a", ".env"), "modified");
+});
+
+test("list: a vault deleted while the list is being built is left out", async () => {
+  const h = await makeHarness();
+  const a = h.clone("a");
+  h.fs.put(`${a}/.env`, "KEY=one\n");
+  await setupEnv(h, "a");
+  const other = "github.com/acme/other";
+  const x = h.clone("x", { repoKey: other });
+  h.fs.put(`${x}/.env`, "KEY=x\n");
+  await h.service.setup({ workspace: WS, repoKey: other, files: [{ path: ".env", source: { projectPath: x } }], excluded: [] });
+  assert.deepEqual((await h.service.list()).vaults.map((vault) => vault.repoKey), [REPO, other]);
+
+  // While off every read evaluates: the second vault goes as the first one's clone is read.
+  h.plugin.set(false);
+  h.fs.onRead = (abs) => {
+    if (abs === `${a}/.env`) h.store.records.delete(`${WS}\u0000${other}`);
+  };
+  assert.deepEqual((await h.service.list()).vaults.map((vault) => vault.repoKey), [REPO]);
 });
 
 test("a plugin that is off at start arms nothing; an unreadable store answers 503 on mutations", async () => {
@@ -727,8 +782,10 @@ test("no secret value or content hash ever appears in a result, an error, an eve
   await attempt(() => h.service.compare({ workspace: WS, repoKey: REPO, projectPath: c, path: ".env" }));
   await attempt(() => h.service.push({ workspace: WS, repoKey: REPO, projectPath: b }));
   await attempt(() => h.service.push({ workspace: WS, repoKey: REPO, projectPath: b }));
-  // A write that fails logs a line.
-  h.fs.refusals.set(`${a}/deploy/targets.conf`, "outside");
+  // A write that fails logs a line; its error quotes the content.
+  h.fs.put(`${a}/deploy/targets.conf`, contents[2]!, { notify: true });
+  await drain(h);
+  h.fs.writeFails.set(`${a}/deploy/targets.conf`, `could not write ${contents[2]} (sha256 ${sha(contents[2]!)})`);
   await attempt(() => h.service.reset({ workspace: WS, repoKey: REPO, projectPath: a }));
   await attempt(() => h.service.getVault(WS, REPO));
   await attempt(() => h.service.list());
@@ -736,6 +793,7 @@ test("no secret value or content hash ever appears in a result, an error, an eve
 
   const everything = JSON.stringify({ outputs, events: h.events, logs: h.logs });
   assert.ok(h.events.length > 0 && outputs.length > 10);
+  assert.deepEqual(h.logs, ["secret-files: could not reset deploy/targets.conf in a (EIO)"]);
   assert.doesNotMatch(everything, /SUPERSECRET/);
   const hashes = new Set<string>([...h.store.blobs.keys(), ...contents.map((content) => sha(content))]);
   for (const record of h.store.list()) for (const file of record.files) for (const version of file.versions) hashes.add(version.sha256);

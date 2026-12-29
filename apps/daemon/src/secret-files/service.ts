@@ -633,6 +633,8 @@ export class SecretFilesService {
     if (this.stopped || enabled === this.enabled) return;
     this.enabled = enabled;
     if (enabled) {
+      // Reads made while off left states that nothing kept fresh.
+      for (const runtime of this.runtimes.values()) runtime.evals = null;
       this.interval = this.timers.setInterval(() => void this.reconcile(true), this.intervalMs);
       void this.reconcile(true);
     } else {
@@ -757,7 +759,7 @@ export class SecretFilesService {
     return this.read(id.workspace, id.repoKey);
   }
 
-  private read(workspace: string, repoKey: string): Promise<SecretVaultDetail> {
+  private async read(workspace: string, repoKey: string): Promise<SecretVaultDetail> {
     // No runtime for a vault that doesn't exist (an arbitrary query must not grow the map).
     this.requireVault(workspace, repoKey);
     const runtime = this.runtime(workspace, repoKey);
