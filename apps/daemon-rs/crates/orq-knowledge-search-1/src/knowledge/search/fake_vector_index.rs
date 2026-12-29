@@ -75,12 +75,6 @@ impl FakeVectorIndex {
         self.changes.set(self.changes.get() + 1);
         self
     }
-    pub fn remove(&self, entry_id: &str) {
-        if self.chunks.borrow_mut().shift_remove(entry_id).is_some() {
-            self.means.borrow_mut().swap_remove(entry_id);
-            self.changes.set(self.changes.get() + 1);
-        }
-    }
 }
 #[async_trait(?Send)]
 impl KnowledgeVectorIndex for FakeVectorIndex {

@@ -58,13 +58,6 @@ export class FakeVectorIndex implements KnowledgeVectorIndex {
     return this;
   }
 
-  remove(entryId: string): void {
-    if (this.chunks.delete(entryId)) {
-      this.means.delete(entryId);
-      this.gen += 1;
-    }
-  }
-
   modelId(): string | null {
     return this.model;
   }
