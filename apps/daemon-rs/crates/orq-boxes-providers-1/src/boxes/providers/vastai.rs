@@ -6,10 +6,10 @@
 //!
 //! Offers and size ids: `offers()` searches rentable, verified, on-demand,
 //! single-GPU offers from hosts with ≥ 98 % reliability, room for the box disk and
-//! a CUDA driver new enough for every image below, and returns each GPU model at its
-//! best price per country, one size per price: what is listed can be rented with any
+//! a CUDA driver new enough for every image below, and returns each GPU model's
+//! best offer per country, one size per price, vCPU and RAM: what is listed can be rented with any
 //! image. A size id is the vast.ai `gpu_name` (`RTX 4090`), with `@<country>` where
-//! the best offer costs more; a region id is a two-letter country code or `any`.
+//! the best offer is another one; a region id is a two-letter country code or `any`.
 //! `create()` repeats that search with the chosen image's CUDA floor, narrowed to the
 //! size (and country), and rents the cheapest offer; when the offer was taken in
 //! between (404/410 `no_such_ask`, nothing rented) it tries the next one, up to three.
@@ -29,7 +29,7 @@ use super::gpu_common::{
     sort_by_price, str, text_or_null, validate_with,
 };
 use super::http::{ProviderHttpError, ProviderMethod, ProviderRequest, ProviderResponse, box_id_from_instance_name};
-use super::vm_common::{RegionalSizeBase, base_size_id, offers_by_regional_price};
+use super::vm_common::base_size_id;
 use async_trait::async_trait;
 use indexmap::{IndexMap, IndexSet};
 use orq_api_5::api_pkg::{
@@ -126,6 +126,24 @@ fn vast_search_body(filters: SearchFilters) -> Value {
         ("limit", Some(json!(filters.limit))),
     ])
     .into()
+}
+
+/// The size `offer` stands for in `region`; its label holds everything a size shows besides the price.
+fn vast_size(offer: &Value, model: &str, price: f64, region: &str) -> BoxSizeOffer {
+    let vram_mb = num(offer.get("gpu_ram")).filter(|vram| *vram != 0.0);
+    let gpu = BoxGpuInfo { model: model.to_owned(), count: 1, vram_gb: vram_mb.map(|vram| rt::num::round(vram / 1024.0)) };
+    let vcpu = num(offer.get("cpu_cores_effective")).unwrap_or(0.0).floor();
+    let ram_gb = rt::num::round(num(offer.get("cpu_ram")).unwrap_or(0.0) / 1024.0);
+    BoxSizeOffer {
+        id: if region == VAST_ANY_REGION { model.to_owned() } else { format!("{model}@{region}") },
+        label: gpu_size_label(&gpu, GpuSizeLabelExtras { vcpu: Some(vcpu), ram_gb: Some(ram_gb), note: Some("best offer now".into()) }),
+        vcpu,
+        ram_gb,
+        disk_gb: Some(VAST_DISK_GB as f64),
+        gpu: Some(gpu),
+        hourly_usd: Some(price),
+        regions: vec![region.to_owned()],
+    }
 }
 
 async fn search_offers(credentials: &ProviderCredentials, filters: SearchFilters<'_>, options: &ProviderCallOptions) -> Result<Vec<Value>> {
@@ -235,37 +253,28 @@ impl BoxProviderAdapter for VastaiAdapter {
             return Ok(no_offers());
         }
         let offers = search_offers(credentials, SearchFilters { gpu_name: None, country: None, min_cuda: highest_cuda(), limit: 1000 }, options).await?;
-        // Offers arrive cheapest first, so the first offer per GPU model (and country) is its best price.
-        let mut by_model: IndexMap<String, (&Value, IndexMap<String, Option<f64>>)> = IndexMap::new();
+        // Offers arrive cheapest first, so the first offer per GPU model (and country) is its best one.
+        let mut by_model: IndexMap<String, (IndexSet<String>, Vec<BoxSizeOffer>)> = IndexMap::new();
         let mut countries: IndexSet<String> = IndexSet::new();
         for offer in &offers {
             let Some(price) = hourly(num(offer.get("dph_total"))) else { continue };
-            let country = vast_country(json::get_str(offer, &["geolocation"]));
-            let (_, prices) = by_model
-                .entry(shown(offer.get("gpu_name")))
-                .or_insert_with(|| (offer, IndexMap::from([(VAST_ANY_REGION.to_owned(), Some(price))])));
-            if let Some(country) = country {
-                prices.entry(country.clone()).or_insert(Some(price));
-                countries.insert(country);
+            let model = shown(offer.get("gpu_name"));
+            let (listed, sizes) =
+                by_model.entry(model.clone()).or_insert_with(|| (IndexSet::new(), vec![vast_size(offer, &model, price, VAST_ANY_REGION)]));
+            let Some(country) = vast_country(json::get_str(offer, &["geolocation"])) else { continue };
+            if !listed.insert(country.clone()) {
+                continue;
             }
+            let size = vast_size(offer, &model, price, &country);
+            match sizes.iter_mut().find(|listed| listed.hourly_usd == Some(price) && listed.label == size.label) {
+                Some(same) => same.regions.push(country.clone()),
+                None => sizes.push(size),
+            }
+            countries.insert(country);
         }
         let mut countries: Vec<String> = countries.into_iter().collect();
         rt::sort::sort(&mut countries);
-        let mut sizes: Vec<BoxSizeOffer> = vec![];
-        for (model, (best, prices)) in by_model {
-            let vram_mb = num(best.get("gpu_ram")).filter(|vram| *vram != 0.0);
-            let gpu = BoxGpuInfo { model: model.clone(), count: 1, vram_gb: vram_mb.map(|vram| rt::num::round(vram / 1024.0)) };
-            let vcpu = num(best.get("cpu_cores_effective")).unwrap_or(0.0).floor();
-            let ram_gb = rt::num::round(num(best.get("cpu_ram")).unwrap_or(0.0) / 1024.0);
-            let base = RegionalSizeBase {
-                label: gpu_size_label(&gpu, GpuSizeLabelExtras { vcpu: Some(vcpu), ram_gb: Some(ram_gb), note: Some("best offer now".into()) }),
-                vcpu,
-                ram_gb,
-                disk_gb: Some(VAST_DISK_GB as f64),
-                gpu: Some(gpu),
-            };
-            sizes.extend(offers_by_regional_price(&base, &model, &prices));
-        }
+        let mut sizes: Vec<BoxSizeOffer> = by_model.into_values().flat_map(|(_, sizes)| sizes).collect();
         sort_by_price(&mut sizes);
         let mut regions = vec![BoxRegionOffer { id: VAST_ANY_REGION.into(), label: "Any country (cheapest)".into(), country: None }];
         regions.extend(countries.into_iter().map(|country| BoxRegionOffer { id: country.clone(), label: country.clone(), country: Some(country) }));

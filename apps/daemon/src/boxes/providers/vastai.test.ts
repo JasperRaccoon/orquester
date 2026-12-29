@@ -25,7 +25,7 @@ test("vastai: validate reads the current user; a bad key is ok:false", async (t)
   assert.match((result as { message: string }).message, /Invalid user key/);
 });
 
-test("vastai: offers search verified on-demand single-GPU offers and keep the best price per GPU model and country", async (t) => {
+test("vastai: offers search verified on-demand single-GPU offers and keep the best offer per GPU model and country", async (t) => {
   const { fetch, seen } = routedFetch([{ method: "POST", path: "/api/v0/bundles/", replies: [{ body: f("bundles.json") }] }]);
   const offers = await vastaiAdapter.offers(creds, "linux-gpu", callOptions(t, fetch));
   const body = seen[0]!.body as Record<string, unknown>;
@@ -53,7 +53,10 @@ test("vastai: offers search verified on-demand single-GPU offers and keep the be
   assert.equal(rtx4090.vcpu, 12);
   assert.equal(rtx4090.ramGb, 126);
   assert.deepEqual(rtx4090.regions, ["any", "US"]);
-  assert.deepEqual(offers.sizes[2]!.regions, ["DE"]);
+  const german = offers.sizes[2]!;
+  assert.deepEqual(german.regions, ["DE"]);
+  assert.deepEqual([german.vcpu, german.ramGb], [6, 63], "a country's entry shows that country's offer");
+  assert.match(german.label, /6 vCPU · 63 GB RAM/);
   assert.deepEqual(
     offers.regions.map((region) => region.id),
     ["any", "CA", "DE", "US"]

@@ -37,9 +37,9 @@ async fn validate_reads_the_current_user() {
     assert!(message.contains("Invalid user key"), "{message}");
 }
 
-/// vastai: offers search verified on-demand single-GPU offers and keep the best price per GPU model and country
+/// vastai: offers search verified on-demand single-GPU offers and keep the best offer per GPU model and country
 #[rt::test]
-async fn offers_keep_the_best_price_per_gpu_model_and_country() {
+async fn offers_keep_the_best_offer_per_gpu_model_and_country() {
     let stub = routed_fetch(vec![search()]);
     let offers = vastai_adapter().offers(&creds(), BoxKind::LinuxGpu, &call_options(&stub.fetch)).await.unwrap();
     let body = stub.seen.borrow()[0].body.clone();
@@ -61,7 +61,10 @@ async fn offers_keep_the_best_price_per_gpu_model_and_country() {
     assert_eq!(js(&rtx4090.gpu), json!({ "model": "RTX 4090", "count": 1, "vramGb": 24 }));
     assert_eq!((rtx4090.vcpu, rtx4090.ram_gb), (12.0, 126.0));
     assert_eq!(rtx4090.regions, ["any", "US"]);
-    assert_eq!(offers.sizes[2].regions, ["DE"]);
+    let german = &offers.sizes[2];
+    assert_eq!(german.regions, ["DE"]);
+    assert_eq!((german.vcpu, german.ram_gb), (6.0, 63.0), "a country's entry shows that country's offer");
+    assert!(german.label.contains("6 vCPU · 63 GB RAM"), "{}", german.label);
     assert_eq!(rows(&offers.regions, |region| json!(region.id)), json!(["any", "CA", "DE", "US"]));
     assert_eq!(offers.images[0].id, "vastai/base-image:cuda-12.8.1-auto");
     let none = vastai_adapter().offers(&creds(), BoxKind::Linux, &call_options(&stub.fetch)).await.unwrap();

@@ -5,10 +5,10 @@
  *
  * Offers and size ids: `offers()` searches rentable, verified, on-demand,
  * single-GPU offers from hosts with ≥ 98 % reliability, room for the box disk and
- * a CUDA driver new enough for every image below, and returns each GPU model at its
- * best price per country, one size per price: what is listed can be rented with any
+ * a CUDA driver new enough for every image below, and returns each GPU model's
+ * best offer per country, one size per price, vCPU and RAM: what is listed can be rented with any
  * image. A size id is the vast.ai `gpu_name` (`RTX 4090`), with `@<country>` where
- * the best offer costs more; a region id is a two-letter country code or `any`.
+ * the best offer is another one; a region id is a two-letter country code or `any`.
  * `create()` repeats that search with the chosen image's CUDA floor, narrowed to the
  * size (and country), and rents the cheapest offer; when the offer was taken in
  * between (404/410 `no_such_ask`, nothing rented) it tries the next one, up to three.
@@ -41,7 +41,7 @@ import { ORQ_AGENT_ENV } from "../bootstrap/bootstrap.ts";
 import { bearer, gpuSizeLabel, hourly, isoTime, num, providerRequestWorded, refField, str, validateWith } from "./gpu-common.ts";
 import { ProviderHttpError, boxIdFromInstanceName } from "./http.ts";
 import type { ProviderRequest, ProviderResponse } from "./http.ts";
-import { baseSizeId, offersByRegionalPrice } from "./vm-common.ts";
+import { baseSizeId } from "./vm-common.ts";
 
 const PROVIDER = "vast.ai";
 const API = "https://console.vast.ai/api";
@@ -128,6 +128,24 @@ function vastSearchBody(filters: { gpuName?: string; country?: string; minCuda: 
   };
 }
 
+/** The size `offer` stands for in `region`; its label holds everything a size shows besides the price. */
+function vastSize(offer: VastOffer, model: string, hourlyUsd: number, region: string): BoxSizeOffer {
+  const vramMb = num(offer.gpu_ram);
+  const gpu = { model, count: 1, vramGb: vramMb ? Math.round(vramMb / 1024) : null };
+  const vcpu = Math.floor(num(offer.cpu_cores_effective) ?? 0);
+  const ramGb = Math.round((num(offer.cpu_ram) ?? 0) / 1024);
+  return {
+    id: region === VAST_ANY_REGION ? model : `${model}@${region}`,
+    label: gpuSizeLabel(gpu, { vcpu, ramGb, note: "best offer now" }),
+    vcpu,
+    ramGb,
+    diskGb: VAST_DISK_GB,
+    gpu,
+    hourlyUsd,
+    regions: [region]
+  };
+}
+
 async function searchOffers(
   credentials: ProviderCredentials,
   filters: Parameters<typeof vastSearchBody>[0],
@@ -194,30 +212,25 @@ export const vastaiAdapter: BoxProviderAdapter = {
   async offers(credentials, kind, options): Promise<ProviderOffers> {
     if (kind !== "linux-gpu") return { sizes: [], regions: [], images: [], priceSource: "live" };
     const offers = await searchOffers(credentials, { minCuda: HIGHEST_CUDA, limit: 1000 }, options);
-    // Offers arrive cheapest first, so the first offer per GPU model (and country) is its best price.
-    const byModel = new Map<string, { best: VastOffer; prices: Map<string, number> }>();
+    // Offers arrive cheapest first, so the first offer per GPU model (and country) is its best one.
+    const byModel = new Map<string, { countries: Set<string>; sizes: BoxSizeOffer[] }>();
     const countries = new Set<string>();
     for (const offer of offers) {
       const price = hourly(num(offer.dph_total));
       if (price === null) continue;
       const model = offer.gpu_name!;
-      const country = vastCountry(offer.geolocation);
-      const entry = byModel.get(model) ?? { best: offer, prices: new Map([[VAST_ANY_REGION, price]]) };
-      if (country) {
-        countries.add(country);
-        if (!entry.prices.has(country)) entry.prices.set(country, price);
-      }
+      const entry = byModel.get(model) ?? { countries: new Set<string>(), sizes: [vastSize(offer, model, price, VAST_ANY_REGION)] };
       byModel.set(model, entry);
+      const country = vastCountry(offer.geolocation);
+      if (!country || entry.countries.has(country)) continue;
+      countries.add(country);
+      entry.countries.add(country);
+      const size = vastSize(offer, model, price, country);
+      const same = entry.sizes.find((listed) => listed.hourlyUsd === price && listed.label === size.label);
+      if (same) same.regions.push(country);
+      else entry.sizes.push(size);
     }
-    const sizes: BoxSizeOffer[] = [];
-    for (const [model, { best, prices }] of byModel) {
-      const vramMb = num(best.gpu_ram);
-      const gpu = { model, count: 1, vramGb: vramMb ? Math.round(vramMb / 1024) : null };
-      const vcpu = Math.floor(num(best.cpu_cores_effective) ?? 0);
-      const ramGb = Math.round((num(best.cpu_ram) ?? 0) / 1024);
-      const label = gpuSizeLabel(gpu, { vcpu, ramGb, note: "best offer now" });
-      sizes.push(...offersByRegionalPrice({ label, vcpu, ramGb, diskGb: VAST_DISK_GB, gpu }, model, prices));
-    }
+    const sizes = [...byModel.values()].flatMap((entry) => entry.sizes);
     sizes.sort((a, b) => (a.hourlyUsd ?? Infinity) - (b.hourlyUsd ?? Infinity));
     const regions: BoxRegionOffer[] = [
       { id: VAST_ANY_REGION, label: "Any country (cheapest)", country: null },
