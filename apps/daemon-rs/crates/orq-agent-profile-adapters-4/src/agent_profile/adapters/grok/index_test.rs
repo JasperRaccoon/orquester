@@ -127,6 +127,8 @@ struct Fixture {
     orquester_hooks: String,
     demo_plugin_path: String,
     linked_plugin_target: String,
+    /// A skill another writer turns off, after `shared-skill`, while the next inspect runs.
+    off_during_inspect: Rc<Cell<Option<&'static str>>>,
 }
 impl Drop for Fixture {
     /// Never a secret in any process argument; Orquester's hooks never touched.
@@ -193,13 +195,17 @@ fn printed(stdout: impl Into<String>) -> AgentCliResult {
 }
 
 /// File mutations reuse the arranged native inspect report. Process-boundary cases retain real CLI argv/env and failure handling.
-fn arranged_inspect(state_path: &str) -> RunAgentCliFn {
-    let state_path = state_path.to_owned();
+fn arranged_inspect(state_path: &str, config_path: &str, off_during_inspect: Rc<Cell<Option<&'static str>>>) -> RunAgentCliFn {
+    let (state_path, config_path) = (state_path.to_owned(), config_path.to_owned());
     Rc::new(move |run| {
-        let state_path = state_path.clone();
+        let (state_path, config_path, off_during_inspect) = (state_path.clone(), config_path.clone(), off_during_inspect.clone());
         Box::pin(async move {
             if run.args[0] != "inspect" {
                 return run_agent_cli_or_throw(run).await;
+            }
+            if let Some(name) = off_during_inspect.take() {
+                let edited = read(&config_path).await.replace("\"shared-skill\"", &format!("\"shared-skill\", \"{name}\""));
+                write(&config_path, &edited).await;
             }
             Ok(printed(json::stringify(&read_json(&state_path).await["inspect"])))
         })
@@ -299,10 +305,11 @@ async fn setup_with(state: Value, real_inspect: bool) -> Fixture {
     write(&state_path, &json::stringify(&full_state)).await;
     let appdir = join(&[&root, "appdir"]);
     let stash = Rc::new(ProfileStash::new(ProfileStashOptions { dir: agent_profile_stash_dir(&appdir), ..Default::default() }));
+    let off_during_inspect = Rc::new(Cell::new(None));
     let adapter = GrokProfileAdapter::new(
         context(&homes, &appdir, &bin, Rc::new(Cell::new(start_of_the_clock()))),
         GrokProfileAdapterDeps {
-            run_cli: (!real_inspect).then(|| arranged_inspect(&state_path)),
+            run_cli: (!real_inspect).then(|| arranged_inspect(&state_path, &grok("config.toml"), off_during_inspect.clone())),
             ..GrokProfileAdapterDeps::new(backups_of(&appdir), stash.clone())
         },
     );
@@ -317,6 +324,7 @@ async fn setup_with(state: Value, real_inspect: bool) -> Fixture {
         orquester_hooks,
         demo_plugin_path,
         linked_plugin_target,
+        off_during_inspect,
     }
 }
 
@@ -634,6 +642,27 @@ async fn skills_and_commands_create_edit_toggle_delete() {
     assert!(read(&fx.grok("skills/new-skill-3/SKILL.md")).await.starts_with("---\nname: new-skill-3\n"));
 }
 
+/// deleting or renaming an off skill or command keeps what was turned off while grok inspect ran
+#[rt::test]
+async fn deleting_or_renaming_an_off_item_keeps_what_was_turned_off_during_inspect() {
+    let fx = setup().await;
+    fx.turn("skill:own-skill", false).await;
+    fx.turn("command:my-cmd", false).await;
+    let skill = fx.item("skill:own-skill").await;
+    let command = fx.item("command:my-cmd").await;
+    // A write drops the cached inspect, so the delete runs one.
+    fx.turn("skill:agents/shared-skill", false).await;
+
+    fx.off_during_inspect.set(Some("by-hand"));
+    fx.try_remove(&skill).await.unwrap();
+    assert_eq!(fx.doc().await["skills"]["disabled"], json!(["my-cmd", "shared-skill", "by-hand"]));
+
+    fx.off_during_inspect.set(Some("by-hand-2"));
+    let renamed = json!({ "kind": "command", "document": { "name": "my-command", "frontmatter": {}, "body": "Do it\n" } });
+    fx.try_update(&command, renamed).await.unwrap();
+    assert_eq!(fx.doc().await["skills"]["disabled"], json!(["shared-skill", "by-hand-2", "by-hand", "my-command"]));
+}
+
 /// hooks: create into profile.json, off by stash and back, edit, delete; Orquester's and config.toml's are refused
 #[rt::test]
 async fn hooks_create_stash_edit_delete_and_refuse_foreign_ones() {
@@ -714,6 +743,7 @@ async fn plugins_toggle_install_uninstall_and_remove_a_linked_one() {
     assert_eq!(fx.create(from_mkt("gdrive"), Fail).await, ["plugin:gdrive"]);
     refused(fx.try_create(from_spec("--evil"), Fail).await, "INVALID_ITEM");
     refused(fx.try_create(from_mkt("demo-plug"), Fail).await, "ITEM_EXISTS");
+    fx.create(from_spec("ssh://git@github.com/acme/tools.git"), Fail).await;
 
     fx.remove("plugin:demo-plug").await;
     fx.remove("plugin:linked-plug").await;
@@ -723,7 +753,11 @@ async fn plugins_toggle_install_uninstall_and_remove_a_linked_one() {
     refused(fx.try_remove(&claude_plug).await, "NOT_DELETABLE");
     refused(fx.try_update(&claude_plug, from_spec("x")).await, "NOT_EDITABLE");
 
-    let expected = [json!(["plugin", "install", "gdrive@mkt", "--trust"]), json!(["plugin", "uninstall", "demo-plug"])];
+    let expected = [
+        json!(["plugin", "install", "gdrive@mkt", "--trust"]),
+        json!(["plugin", "install", "ssh://git@github.com/acme/tools.git", "--trust"]),
+        json!(["plugin", "uninstall", "demo-plug"]),
+    ];
     assert_eq!(fx.plugin_calls().await, expected);
 }
 
@@ -745,6 +779,9 @@ async fn marketplaces_add_with_a_branch_list_plugins_remove() {
     assert_eq!(json::to_value(&market.meta), json!({ "source": "acme/team-plugins", "branch": "stable" }));
     let with_credentials = from(json!({ "type": "git", "url": "https://user:tok@git.example/x.git" }));
     refused(fx.try_create(with_credentials, Fail).await, "INVALID_ITEM");
+    for url in ["ssh://git:tok@git.example/x.git", "ssh://git@git:tok@git.example/x.git"] {
+        refused(fx.try_create(from(json!({ "type": "git", "url": url })), Fail).await, "INVALID_ITEM");
+    }
 
     let entry = |name: &str, description: Option<&str>, version: &str, installed: bool| MarketplacePluginEntry {
         name: name.to_owned(),
@@ -1011,20 +1048,31 @@ async fn an_inspect_still_running_when_a_write_lands_is_not_cached() {
     assert!(fresh.items.iter().any(|item| item.id == "plugin:gdrive"));
 }
 
-/// Not in the TS suite: `servers[name] !== undefined` holds for what every JS object inherits, and assigning text to `__proto__` writes
-/// no entry.
+/// a server name every JavaScript object has a member for is free until a server takes it
 #[rt::test]
-async fn a_server_named_like_something_every_js_object_inherits_reads_as_taken() {
+async fn a_server_name_every_js_object_has_a_member_for_is_free() {
     let fx = setup().await;
     let server = |env: Value| json!({ "kind": "mcp", "mcp": { "name": "constructor", "transport": "stdio", "command": "x", "env": env } });
-    refused(fx.try_create(server(json!([])), Fail).await, "ITEM_EXISTS");
     let asked = [KeepBothRequest { kind: ProfileCopyableKind::Mcp, name: "valueOf".to_owned() }];
-    assert_eq!(fx.adapter.keep_both_names(&asked, None).unwrap().await.unwrap(), ["valueOf-2"]);
-    refused(fx.try_create(server(json!([{ "key": "toString", "keep": true }])), Replace).await, "INVALID_ITEM");
-    // "replace" finds no table to replace, and creates it.
+    assert_eq!(fx.adapter.keep_both_names(&asked, None).unwrap().await.unwrap(), ["valueOf"]);
+    refused(fx.try_create(server(json!([{ "key": "toString", "keep": true }])), Fail).await, "INVALID_ITEM");
+    // Assigning text to `__proto__` writes no entry in TS.
     let env = json!([{ "key": "__proto__", "value": "x" }, { "key": "A", "value": "1" }]);
-    assert_eq!(fx.create(server(env), Replace).await, ["mcp:constructor"]);
+    assert_eq!(fx.create(server(env), Fail).await, ["mcp:constructor"]);
     assert_eq!(fx.doc().await["mcp_servers"]["constructor"], json!({ "command": "x", "env": { "A": "1" } }));
+    refused(fx.try_create(server(json!([])), Fail).await, "ITEM_EXISTS");
+}
+
+/// an inherited server whose definition cannot be read keeps the transport grok reported
+#[rt::test]
+async fn an_inherited_server_without_a_definition_keeps_the_reported_transport() {
+    let fx = setup().await;
+    let mut state = read_json(&fx.state_path).await;
+    let cursor = json!({ "name": "cursor-srv", "transport": "http", "source": { "type": "cursor", "path": "/x/.cursor/mcp.json" } });
+    state["inspect"]["mcpServers"].as_array_mut().unwrap().push(cursor);
+    write(&fx.state_path, &json::stringify(&state)).await;
+    let ProfileItemDetail::Mcp { mcp, .. } = fx.adapter.read_item("mcp:cursor-srv").await.unwrap() else { panic!("not an mcp detail") };
+    assert_eq!(json::to_value(&mcp), json!({ "name": "cursor-srv", "transport": "http" }));
 }
 
 /// Not in the TS suite: a TOML date is no string, so an unquoted one is neither shown nor copied as text.

@@ -320,6 +320,12 @@ function listEdit(
   return { op: "set", path, value: next };
 }
 
+/** The edit that puts `to` in the off list at `path` for `from`; `null` when `from` is not in it. */
+function renameInList(doc: TomlTable, path: readonly string[], from: string, to: string): TomlEdit | null {
+  if (!stringsIn(getTomlPath(doc, path)).includes(from)) return null;
+  return listEdit(doc, path, { add: [to], remove: (entry) => entry === from }, true);
+}
+
 function transportOf(def: Record<string, unknown>): McpTransport {
   const type = typeof def.type === "string" ? def.type.toLowerCase() : "";
   if (type === "sse") return "sse";
@@ -408,9 +414,13 @@ function cliArgument(value: unknown, what: string): string {
   return trimmed;
 }
 
-/** Credentials must stay out of process arguments (AGENTS.md): no `scheme://user:secret@host` sources. */
+/**
+ * Credentials must stay out of process arguments (AGENTS.md): no `scheme://user:secret@host` sources.
+ * Only an ssh URL may name a user: it is the login name, while an https one may be a token.
+ */
 function refuseUrlCredentials(value: string): void {
-  if (/^[a-z][a-z0-9+.-]*:\/\/[^/@]*@/i.test(value)) {
+  const hasUserinfo = /^[a-z][a-z0-9+.-]*:\/\/[^/@]*@/i.test(value);
+  if (hasUserinfo && !/^ssh:\/\/[^/@:-][^/@:]*@[^/@]*(?:\/|$)/i.test(value)) {
     throw profileErrors.invalidItem("Put git credentials in a credential helper, not in the URL.");
   }
 }
@@ -511,7 +521,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
       case "mcp-own":
         return { kind: "mcp", item, mcp: mcpView(ref.name, ref.table) };
       case "mcp-inherited":
-        return { kind: "mcp", item, mcp: mcpView(ref.name, (await this.inheritedMcpDefinition(ref)) ?? {}) };
+        return { kind: "mcp", item, mcp: mcpView(ref.name, (await this.inheritedMcpDefinition(ref)) ?? { type: ref.transport }) };
       case "skill":
       case "command": {
         const document = await this.readDocument(ref.file);
@@ -1415,14 +1425,14 @@ export class GrokProfileAdapter implements ProfileAdapter {
   // Writing
   // -------------------------------------------------------------------------
 
-  private requireConfig(model: Model): void {
+  private requireConfig(model: Pick<Model, "config">): void {
     if (model.config.error !== undefined) {
       throw profileErrors.unreadable(model.config.path, model.config.error);
     }
   }
 
   /** Applies `edits` to `config.toml`, comment-preserving and verified; refuses an unreadable or moved file. */
-  private async writeConfig(model: Model, edits: readonly (TomlEdit | null)[]): Promise<void> {
+  private async writeConfig(model: Pick<Model, "config">, edits: readonly (TomlEdit | null)[]): Promise<void> {
     const list = edits.filter((edit): edit is TomlEdit => edit !== null);
     if (list.length === 0) return;
     this.requireConfig(model);
@@ -1875,13 +1885,10 @@ export class GrokProfileAdapter implements ProfileAdapter {
     if (model.entries.some((entry) => entry.item.kind === "mcp" && entry.item.name === draft.name)) {
       throw profileErrors.exists(draft.name);
     }
-    const wasOff = stringsIn(getTomlPath(model.config.doc, ["disabled_mcp_servers"])).includes(ref.name);
     await this.writeConfig(model, [
       { op: "delete", path: ["mcp_servers", ref.name] },
       { op: "set", path: ["mcp_servers", draft.name], value: table },
-      wasOff
-        ? listEdit(model.config.doc, ["disabled_mcp_servers"], { add: [draft.name], remove: (entry) => entry === ref.name }, true)
-        : null
+      renameInList(model.config.doc, ["disabled_mcp_servers"], ref.name, draft.name)
     ]);
     return { itemIds: [itemId("mcp", draft.name)], notes: [] };
   }
@@ -1909,7 +1916,6 @@ export class GrokProfileAdapter implements ProfileAdapter {
     }
     const current = await this.readDocument(ref.file);
     const wasOff = stringsIn(getTomlPath(model.config.doc, ["skills", "disabled"])).includes(ref.name);
-    if (wasOff) this.requireConfig(model);
     await writeCommand(
       this.commandsDir,
       { name: document.name, frontmatter: { ...current.frontmatter, ...document.frontmatter }, body: document.body },
@@ -1918,9 +1924,10 @@ export class GrokProfileAdapter implements ProfileAdapter {
     await removeProfilePath(ref.file, { backups: this.backups, agent: AGENT });
     this.invalidate();
     if (wasOff) {
-      await this.writeConfig(await this.load(), [
-        listEdit(model.config.doc, ["skills", "disabled"], { add: [document.name], remove: (entry) => entry === ref.name }, true)
-      ]);
+      // Read again: a list from before the inspect would undo what was turned on or off meanwhile.
+      const fresh = { config: await this.readConfig() };
+      this.requireConfig(fresh);
+      await this.writeConfig(fresh, [renameInList(fresh.config.doc, ["skills", "disabled"], ref.name, document.name)]);
     }
     return { itemIds: [itemId("command", document.name)], notes: [] };
   }
@@ -2057,10 +2064,9 @@ export class GrokProfileAdapter implements ProfileAdapter {
         if (ref.scope !== "user") throw profileErrors.notDeletable(item.name);
         await removeProfilePath(ref.type === "skill" ? ref.dir : ref.file, { backups: this.backups, agent: AGENT });
         this.invalidate();
-        const cleanup = model.config.error === undefined ? listEdit(doc, ["skills", "disabled"], { remove: (entry) => entry === ref.name }, true) : null;
-        if (cleanup !== null) {
-          await this.writeConfig(await this.load(), [cleanup]);
-        }
+        // As for a rename: the off list as it is on disk, not as it was before the inspect.
+        const fresh = { config: await this.readConfig() };
+        await this.writeConfig(fresh, [listEdit(fresh.config.doc, ["skills", "disabled"], { remove: (entry) => entry === ref.name }, true)]);
         break;
       }
       case "hook-file": {
@@ -2233,7 +2239,7 @@ export class GrokProfileAdapter implements ProfileAdapter {
   private mcpNameTaken(model: Awaited<ReturnType<GrokProfileAdapter["load"]>>): (candidate: string) => boolean {
     const servers = tableAt(model.config.doc, ["mcp_servers"]);
     const mcpNames = new Set(model.entries.filter((entry) => entry.item.kind === "mcp").map((entry) => entry.item.name));
-    return (candidate) => mcpNames.has(candidate) || servers[candidate] !== undefined;
+    return (candidate) => mcpNames.has(candidate) || Object.hasOwn(servers, candidate);
   }
 
   private async commandNameTaken(candidate: string): Promise<boolean> {

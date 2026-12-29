@@ -210,6 +210,14 @@ struct ConfigState {
     doc: TomlTable,
     error: Option<String>,
 }
+impl ConfigState {
+    fn require_readable(&self) -> Result<()> {
+        match &self.error {
+            Some(error) => Err(profile_errors::unreadable(&self.path, error).into()),
+            None => Ok(()),
+        }
+    }
+}
 
 struct HookFileState {
     path: String,
@@ -240,13 +248,6 @@ impl Model {
     /// The parsed hook file, when it exists and parses.
     fn hook_data(&self, file: &str) -> Option<&JsonObject> {
         self.hook_files.get(file)?.data.as_ref()
-    }
-
-    fn require_config(&self) -> Result<()> {
-        match &self.config.error {
-            Some(error) => Err(profile_errors::unreadable(&self.config.path, error).into()),
-            None => Ok(()),
-        }
     }
 }
 
@@ -496,9 +497,11 @@ fn cli_argument(value: &str, what: &str) -> Result<String> {
     Ok(trimmed.to_owned())
 }
 
-/// Credentials must stay out of process arguments (AGENTS.md): no `scheme://user:secret@host` sources.
+/// Credentials must stay out of process arguments (AGENTS.md): no `scheme://user:secret@host` sources. Only an ssh URL may name a user: it
+/// is the login name, while an https one may be a token.
 fn refuse_url_credentials(value: &str) -> Result<()> {
-    if rt::re!(r"^[a-z][a-z0-9+.-]*:\/\/[^/@]*@", "i").test(value) {
+    let has_userinfo = rt::re!(r"^[a-z][a-z0-9+.-]*:\/\/[^/@]*@", "i").test(value);
+    if has_userinfo && !rt::re!(r"^ssh:\/\/[^/@:-][^/@:]*@[^/@]*(?:\/|$)", "i").test(value) {
         return Err(profile_errors::invalid_item("Put git credentials in a credential helper, not in the URL.").into());
     }
     Ok(())
@@ -741,11 +744,8 @@ fn inspect_warning(inspect: &InspectResult) -> Vec<ProfileItemWarning> {
 fn taken_mcp_names(model: &Model) -> HashSet<String> {
     let listed = model.entries.iter().filter(|entry| entry.item.kind == ProfileItemKind::Mcp).map(|entry| entry.item.name.clone());
     let held = table_at(&model.config.doc, &["mcp_servers"]).into_iter().flat_map(|servers| servers.keys().cloned());
-    listed.chain(held).chain(OBJECT_PROTOTYPE_NAMES.map(str::to_owned)).collect()
+    listed.chain(held).collect()
 }
-/// The valid server names every JS object answers something for: TS reads them as held by `config.toml`.
-const OBJECT_PROTOTYPE_NAMES: [&str; 7] =
-    ["constructor", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf"];
 
 fn marketplace_source_of(raw: &TomlTable) -> Option<MarketplaceSource> {
     let text = |field: &str| raw.get(field).and_then(TomlValue::as_str).map(str::to_owned);
@@ -1561,13 +1561,12 @@ impl GrokProfileAdapter {
 // Writing
 impl GrokProfileAdapter {
     /// Applies `edits` to `config.toml`, comment-preserving and verified; refuses an unreadable or moved file.
-    async fn write_config(&self, model: &Model, edits: impl IntoIterator<Item = Option<TomlEdit>>) -> Result<()> {
+    async fn write_config(&self, config: &ConfigState, edits: impl IntoIterator<Item = Option<TomlEdit>>) -> Result<()> {
         let edits: Vec<TomlEdit> = edits.into_iter().flatten().collect();
         if edits.is_empty() {
             return Ok(());
         }
-        model.require_config()?;
-        let config = &model.config;
+        config.require_readable()?;
         if read_text_if_exists(&config.path).await? != config.text {
             let message = "config.toml changed on disk while this change was being made. The list has been refreshed.";
             return Err(profile_errors::conflict_with(message).into());
@@ -1626,7 +1625,7 @@ impl GrokProfileAdapter {
     /// A `grok plugin …` call that rewrites `config.toml` itself: refused when the file is unreadable, backed up first, and followed by a
     /// note when Grok's rewrite dropped comments. Answers what it printed and the notes.
     async fn grok_rewriting_config(&self, model: &Model, args: &[&str], timeout_ms: i64) -> Result<(AgentCliResult, Vec<String>)> {
-        model.require_config()?;
+        model.config.require_readable()?;
         let before = model.config.text.as_deref();
         if before.is_some() {
             self.backups.save(AGENT, &resolve_write_target(&self.config_path()).await?).await?;
@@ -1646,7 +1645,7 @@ impl GrokProfileAdapter {
     async fn create_mcp(&self, draft: &McpServerDraft, on_conflict: ProfileConflictPolicy) -> Result<AdapterMutationResult> {
         assert_mcp_server_name(&draft.name)?;
         let model = self.load().await?;
-        model.require_config()?;
+        model.config.require_readable()?;
         let taken = taken_mcp_names(&model);
         let mut name = draft.name.clone();
         let mut notes = Vec::new();
@@ -1667,7 +1666,7 @@ impl GrokProfileAdapter {
             }
         }
         let table = build_mcp_table(draft, existing, false)?;
-        self.write_config(&model, [Some(TomlEdit::set(&["mcp_servers", &name], table))]).await?;
+        self.write_config(&model.config, [Some(TomlEdit::set(&["mcp_servers", &name], table))]).await?;
         Ok(mutated(ProfileItemKind::Mcp, &name, notes))
     }
 
@@ -1829,7 +1828,7 @@ impl GrokProfileAdapter {
                     entry.insert("branch", str16::trim(branch));
                 }
             }
-            self.write_config(&after, [Some(TomlEdit::set(&path, next))]).await?;
+            self.write_config(&after.config, [Some(TomlEdit::set(&path, next))]).await?;
         }
         Ok(mutated(ProfileItemKind::Marketplace, &name, notes))
     }
@@ -1838,7 +1837,7 @@ impl GrokProfileAdapter {
         assert_mcp_server_name(&draft.name)?;
         let next = build_mcp_table(draft, Some(table), true)?;
         if draft.name == name {
-            self.write_config(model, [Some(TomlEdit::set(&["mcp_servers", name], next))]).await?;
+            self.write_config(&model.config, [Some(TomlEdit::set(&["mcp_servers", name], next))]).await?;
             return Ok(mutated(ProfileItemKind::Mcp, name, Vec::new()));
         }
         if model.entries.iter().any(|entry| entry.item.kind == ProfileItemKind::Mcp && entry.item.name == draft.name) {
@@ -1849,7 +1848,7 @@ impl GrokProfileAdapter {
             Some(TomlEdit::set(&["mcp_servers", &draft.name], next)),
             rename_in_list(&model.config.doc, &["disabled_mcp_servers"], name, &draft.name)?,
         ];
-        self.write_config(model, edits).await?;
+        self.write_config(&model.config, edits).await?;
         Ok(mutated(ProfileItemKind::Mcp, &draft.name, Vec::new()))
     }
 
@@ -1876,9 +1875,6 @@ impl GrokProfileAdapter {
         let MarkdownDocument { mut frontmatter, .. } = read_document(&command.file).await?;
         let path = ["skills", "disabled"];
         let was_off = strings_in(get_toml_path(&model.config.doc, &path)).contains(&command.name.as_str());
-        if was_off {
-            model.require_config()?;
-        }
         frontmatter.extend(frontmatter_from_json(&document.frontmatter));
         let name = document.name;
         let draft = MarkdownItemDraft { name: name.clone(), frontmatter, body: document.body };
@@ -1886,8 +1882,10 @@ impl GrokProfileAdapter {
         remove_profile_path(&command.file, &self.write_options()).await?;
         self.invalidate();
         if was_off {
-            let fresh = self.load().await?;
-            self.write_config(&fresh, [rename_in_list(&model.config.doc, &path, &command.name, &name)?]).await?;
+            // Read again: a list from before the inspect would undo what was turned on or off meanwhile.
+            let fresh = self.read_config().await;
+            fresh.require_readable()?;
+            self.write_config(&fresh, [rename_in_list(&fresh.doc, &path, &command.name, &name)?]).await?;
         }
         Ok(mutated(ProfileItemKind::Command, &name, Vec::new()))
     }
@@ -2010,7 +2008,8 @@ impl ProfileAdapter for GrokProfileAdapter {
         Ok(match r#ref {
             Ref::McpOwn { name, table } => ProfileItemDetail::Mcp { item, mcp: mcp_view(name, &own_definition(table)) },
             Ref::McpInherited(server) => {
-                let def = self.inherited_mcp_definition(server).await.unwrap_or_default();
+                let reported = || server.transport.iter().map(|transport| ("type".to_owned(), transport.as_str().into())).collect();
+                let def = self.inherited_mcp_definition(server).await.unwrap_or_else(reported);
                 ProfileItemDetail::Mcp { item, mcp: mcp_view(&server.name, &def) }
             }
             Ref::Skill(skill) => {
@@ -2113,10 +2112,10 @@ impl ProfileAdapter for GrokProfileAdapter {
                     |table: &TomlTable| !enabled || table.get("enabled").and_then(TomlValue::as_bool) == Some(false);
                 let is_own = matches!(r#ref, Ref::McpOwn { table, .. } if is_flagged_off(table));
                 let flag = is_own.then(|| TomlEdit::set(&["mcp_servers", name, "enabled"], enabled));
-                self.write_config(&model, [list, flag]).await?;
+                self.write_config(&model.config, [list, flag]).await?;
             }
             Ref::Skill(SkillRef { name, .. }) | Ref::Command(CommandRef { name, .. }) => {
-                self.write_config(&model, [off_list_edit(doc, &["skills", "disabled"], name, enabled)?]).await?;
+                self.write_config(&model.config, [off_list_edit(doc, &["skills", "disabled"], name, enabled)?]).await?;
             }
             Ref::Plugin(PluginRef { name, .. }) => {
                 let is_plugin = |entry: &str| names_plugin(entry, name);
@@ -2124,7 +2123,7 @@ impl ProfileAdapter for GrokProfileAdapter {
                     let path = ["plugins", list];
                     if listed { list_edit(doc, &path, Some(name), None, false) } else { list_edit(doc, &path, None, Some(&is_plugin), false) }
                 };
-                self.write_config(&model, [edit("enabled", enabled)?, edit("disabled", !enabled)?]).await?;
+                self.write_config(&model.config, [edit("enabled", enabled)?, edit("disabled", !enabled)?]).await?;
             }
             Ref::HookFile(location) => self.stash_hook(&model, item, location).await?,
             Ref::HookStash(location) => self.restore_hook(&model, id, location).await?,
@@ -2148,7 +2147,7 @@ impl ProfileAdapter for GrokProfileAdapter {
         match r#ref {
             Ref::McpOwn { name, .. } => {
                 let edits = [Some(TomlEdit::delete(&["mcp_servers", name])), off_list_edit(doc, &["disabled_mcp_servers"], name, true)?];
-                self.write_config(&model, edits).await?;
+                self.write_config(&model.config, edits).await?;
             }
             Ref::Skill(SkillRef { scope, name, dir: path, .. }) | Ref::Command(CommandRef { scope, name, file: path }) => {
                 if *scope != MarkdownScope::User {
@@ -2156,11 +2155,9 @@ impl ProfileAdapter for GrokProfileAdapter {
                 }
                 remove_profile_path(path, &self.write_options()).await?;
                 self.invalidate();
-                let cleanup =
-                    if model.config.error.is_none() { off_list_edit(doc, &["skills", "disabled"], name, true)? } else { None };
-                if cleanup.is_some() {
-                    self.write_config(&self.load().await?, [cleanup]).await?;
-                }
+                // As for a rename: the off list as it is on disk, not as it was before the inspect.
+                let fresh = self.read_config().await;
+                self.write_config(&fresh, [off_list_edit(&fresh.doc, &["skills", "disabled"], name, true)?]).await?;
             }
             Ref::HookFile(location) => {
                 let next = model.hook_data(&location.file).and_then(|data| remove_handler(data, location));
@@ -2292,7 +2289,7 @@ impl ProfileAdapter for GrokProfileAdapter {
                         assert_mcp_server_name(name)?;
                         if on_disk.is_none() {
                             let model = self.load().await?;
-                            model.require_config()?;
+                            model.config.require_readable()?;
                             on_disk = Some(taken_mcp_names(&model));
                         }
                         let known = on_disk.get_or_insert_default();

@@ -3,7 +3,7 @@ import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import type { ProfileItem } from "@orquester/api";
+import type { ProfileItem, ProfileItemDraft, SecretEntryDraft } from "@orquester/api";
 import { agentProfileBackupsDir, agentProfileStashDir } from "@orquester/config";
 import { AgentProfileError } from "../../errors.ts";
 import { ProfileBackups, ProfileStash, runAgentCliOrThrow } from "../../infra/index.ts";
@@ -72,6 +72,8 @@ interface Fixture {
   orquesterHooks: string;
   demoPluginPath: string;
   linkedPluginTarget: string;
+  /** What another writer makes of config.toml while the next inspect runs. */
+  editDuringInspect?: (config: string) => string;
 }
 
 interface FakeState {
@@ -218,6 +220,11 @@ async function setup(t: test.TestContext, state: FakeState = {}, options: { real
       // Process-boundary cases retain real CLI argv/env and failure handling.
       runCli: options.realInspect ? undefined : async (run) => {
         if (run.args[0] !== "inspect") return runAgentCliOrThrow(run);
+        const edit = fx.editDuringInspect;
+        if (edit !== undefined) {
+          delete fx.editDuringInspect;
+          await writeFile(join(g, "config.toml"), edit(await config(fx)));
+        }
         const current: FakeState = JSON.parse(await readFile(statePath, "utf8"));
         return { code: 0, signal: null, stdout: JSON.stringify(current.inspect), stderr: "", timedOut: false };
       }
@@ -226,7 +233,7 @@ async function setup(t: test.TestContext, state: FakeState = {}, options: { real
   const fx: Fixture = { root, homes, adapter, stash, argvLog: join(binDir, "argv.log"), statePath, clock, orquesterHooks, demoPluginPath, linkedPluginTarget };
   await writeFile(statePath, JSON.stringify({ inspect: inspectReport(fx), ...state }));
   t.after(async () => {
-    // Never a secret in any process argument; the compat pin and Orquester's hooks never touched.
+    // Never a secret in any process argument; Orquester's hooks never touched.
     const log = await readFile(fx.argvLog, "utf8").catch(() => "");
     for (const secret of SECRETS) assert.ok(!log.includes(secret), "a secret reached a grok argv");
     assert.equal(await readFile(join(g, "hooks/orquester.json"), "utf8"), orquesterHooks);
@@ -522,6 +529,27 @@ test("skills and commands: create, edit, toggle via [skills] disabled (inherited
   assert.match(await readFile(join(fx.homes.grokHome, "skills/new-skill-3/SKILL.md"), "utf8"), /^---\nname: new-skill-3\n/);
 });
 
+test("deleting or renaming an off skill or command keeps what was turned off while grok inspect ran", async (t) => {
+  const fx = await setup(t);
+  for (const id of ["skill:own-skill", "command:my-cmd"]) {
+    await fx.adapter.setEnabled(id, (await item(fx, id)).revision, false);
+  }
+  const skill = await item(fx, "skill:own-skill");
+  const command = await item(fx, "command:my-cmd");
+  // A write drops the cached inspect, so the delete runs one.
+  await fx.adapter.setEnabled("skill:agents/shared-skill", (await item(fx, "skill:agents/shared-skill")).revision, false);
+  const turnOff = (name: string) => (text: string) => text.replace('"shared-skill"', `"shared-skill", "${name}"`);
+  const off = async (): Promise<unknown> => (parseToml(await config(fx)).skills as Record<string, unknown>).disabled;
+
+  fx.editDuringInspect = turnOff("by-hand");
+  await fx.adapter.remove("skill:own-skill", skill.revision);
+  assert.deepEqual(await off(), ["my-cmd", "shared-skill", "by-hand"]);
+
+  fx.editDuringInspect = turnOff("by-hand-2");
+  await fx.adapter.update("command:my-cmd", command.revision, { kind: "command", document: { name: "my-command", frontmatter: {}, body: "Do it\n" } });
+  assert.deepEqual(await off(), ["shared-skill", "by-hand-2", "by-hand", "my-command"]);
+});
+
 test("hooks: create into profile.json, off by stash and back, edit, delete; Orquester's and config.toml's are refused", async (t) => {
   const fx = await setup(t);
   const created = await fx.adapter.create(
@@ -599,6 +627,7 @@ test("plugins: toggle through [plugins] lists, install and uninstall through gro
   await rejects(fx.adapter.create({ kind: "plugin", plugin: { spec: "--evil" } }, { onConflict: "fail" }), "INVALID_ITEM");
   await rejects(fx.adapter.create({ kind: "plugin", plugin: { plugin: "demo-plug", marketplace: "mkt" } }, { onConflict: "fail" }), "ITEM_EXISTS");
 
+  await fx.adapter.create({ kind: "plugin", plugin: { spec: "ssh://git@github.com/acme/tools.git" } }, { onConflict: "fail" });
   await fx.adapter.remove("plugin:demo-plug", (await item(fx, "plugin:demo-plug")).revision);
   await fx.adapter.remove("plugin:linked-plug", (await item(fx, "plugin:linked-plug")).revision);
   await assert.rejects(lstat(join(fx.homes.grokHome, "plugins/linked-plug")), { code: "ENOENT" });
@@ -609,6 +638,7 @@ test("plugins: toggle through [plugins] lists, install and uninstall through gro
   const cli = (await calls(fx)).filter((call) => call.args[0] === "plugin").map((call) => call.args);
   assert.deepEqual(cli, [
     ["plugin", "install", "gdrive@mkt", "--trust"],
+    ["plugin", "install", "ssh://git@github.com/acme/tools.git", "--trust"],
     ["plugin", "uninstall", "demo-plug"]
   ]);
 });
@@ -638,6 +668,9 @@ test("marketplaces: add through grok with a branch, list its plugins, remove", a
     fx.adapter.create({ kind: "marketplace", marketplace: { source: { type: "git", url: "https://user:tok@git.example/x.git" } } }, { onConflict: "fail" }),
     "INVALID_ITEM"
   );
+  for (const url of ["ssh://git:tok@git.example/x.git", "ssh://git@git:tok@git.example/x.git"]) {
+    await rejects(fx.adapter.create({ kind: "marketplace", marketplace: { source: { type: "git", url } } }, { onConflict: "fail" }), "INVALID_ITEM");
+  }
 
   assert.deepEqual(await fx.adapter.listMarketplacePlugins("team-plugins"), [
     { name: "demo-plug", version: "1.2.3", installed: true },
@@ -855,4 +888,27 @@ test("an inspect still running when a write lands is not cached: the next snapsh
   autoAnswer = JSON.stringify(after);
   const fresh = await adapter.snapshot();
   assert.ok(fresh.items.some((entry) => entry.id === "plugin:gdrive"));
+});
+
+test("a server name every JavaScript object has a member for is free until a server takes it", async (t) => {
+  const fx = await setup(t);
+  const server = (env: SecretEntryDraft[]): ProfileItemDraft => ({
+    kind: "mcp",
+    mcp: { name: "constructor", transport: "stdio", command: "x", env }
+  });
+  assert.deepEqual(await fx.adapter.keepBothNames([{ kind: "mcp", name: "valueOf" }]), ["valueOf"]);
+  await rejects(fx.adapter.create(server([{ key: "toString", keep: true }]), { onConflict: "fail" }), "INVALID_ITEM");
+  const created = await fx.adapter.create(server([{ key: "__proto__", value: "x" }, { key: "A", value: "1" }]), { onConflict: "fail" });
+  assert.deepEqual(created.itemIds, ["mcp:constructor"]);
+  assert.deepEqual((parseToml(await config(fx)).mcp_servers as Record<string, unknown>).constructor, { command: "x", env: { A: "1" } });
+  await rejects(fx.adapter.create(server([]), { onConflict: "fail" }), "ITEM_EXISTS");
+});
+
+test("an inherited server whose definition cannot be read keeps the transport grok reported", async (t) => {
+  const fx = await setup(t);
+  const state = JSON.parse(await readFile(fx.statePath, "utf8"));
+  state.inspect.mcpServers.push({ name: "cursor-srv", transport: "http", source: { type: "cursor", path: "/x/.cursor/mcp.json" } });
+  await writeFile(fx.statePath, JSON.stringify(state));
+  const detail = await fx.adapter.readItem("mcp:cursor-srv");
+  assert.deepEqual(detail.kind === "mcp" ? detail.mcp : null, { name: "cursor-srv", transport: "http" });
 });
