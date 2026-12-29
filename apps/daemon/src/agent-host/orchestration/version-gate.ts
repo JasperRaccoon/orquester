@@ -15,6 +15,8 @@
 
 import type { AgentAdapterId } from "@orquester/api/agent-chat";
 
+import { meetsMinimumVersion } from "../support/minimum-version.ts";
+
 /**
  * OpenCode and Antigravity have a pinned floor. Other adapters declare their
  * validated range in their own adapter. A `null` here means "no host-side
@@ -27,26 +29,6 @@ const MINIMUM_CLI_VERSIONS: Readonly<Record<AgentAdapterId, string | null>> = {
   grok: null,
   antigravity: "1.5.1"
 };
-
-/** Numeric-dotted comparison; a trailing pre-release tag is ignored. */
-function compareVersions(left: string, right: string): number {
-  const parse = (value: string): number[] =>
-    value
-      .trim()
-      .replace(/^v/i, "")
-      .split(/[-+]/, 1)[0]!
-      .split(".")
-      .map((part) => Number.parseInt(part, 10))
-      .map((part) => (Number.isFinite(part) ? part : 0));
-  const a = parse(left);
-  const b = parse(right);
-  const length = Math.max(a.length, b.length);
-  for (let index = 0; index < length; index += 1) {
-    const diff = (a[index] ?? 0) - (b[index] ?? 0);
-    if (diff !== 0) return diff < 0 ? -1 : 1;
-  }
-  return 0;
-}
 
 interface VersionGateResult {
   ok: boolean;
@@ -66,7 +48,8 @@ export function checkMinimumVersion(input: {
     // Unknown is not out-of-range.
     return { ok: true };
   }
-  if (compareVersions(version, minimum) >= 0) {
+  // A leading `v` and a pre-release or build tag do not count.
+  if (meetsMinimumVersion(version.trim().replace(/^v/i, "").split(/[-+]/, 1)[0]!, minimum)) {
     return { ok: true };
   }
   return {
