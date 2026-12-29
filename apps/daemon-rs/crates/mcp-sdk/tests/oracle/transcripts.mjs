@@ -26,9 +26,7 @@ async function run({ side, options = {}, steps }) {
   if (side === "server") {
     server = makeServer((t) => note("note", t)).server;
   } else {
-    const changed = (name) => ({ ...options.listChanged?.[name], onChanged: (e, items) => note("changed", name, e ? error(e) : null, items) });
-    const listChanged = Object.fromEntries(Object.keys(options.listChanged ?? {}).map((name) => [name, changed(name)]));
-    client = new Client({ name: "raw", version: "0" }, { ...(options.capabilities && { capabilities: options.capabilities }), enforceStrictCapabilities: options.strict, debouncedNotificationMethods: options.debounced, listChanged });
+    client = new Client({ name: "raw", version: "0" }, { ...(options.capabilities && { capabilities: options.capabilities }) });
     client.onerror = (e) => note("onerror", e.message);
     client.onclose = () => note("onclose");
   }
@@ -48,14 +46,10 @@ async function run({ side, options = {}, steps }) {
     else if (op === "listTools") track(id, client.listTools(s.params));
     else if (op === "callTool") track(id, client.callTool(s.params, undefined, requestOptions(id, s.options)));
     else if (op === "ping") track(id, client.ping());
-    else if (op === "setLevel") track(id, client.setLoggingLevel(s.level));
     else if (op === "rootsChanged") track(id, client.sendRootsListChanged());
     else if (op === "info") note("info", client.getServerCapabilities() ?? null, client.getServerVersion() ?? null, client.getInstructions() ?? null);
     else if (op === "onRoots") {
       try { client.setRequestHandler(T.ListRootsRequestSchema, async () => ({ roots: [{ uri: "file:///r" }] })); note("set"); } catch (e) { note("refused", error(e)); }
-    }
-    else if (op === "register") {
-      try { client.registerCapabilities(s.capabilities); note("registered"); } catch (e) { note("refused", error(e)); }
     }
     else if (op === "abort") aborts[id].abort(s.reason);
     else if (op === "advance") { for (let left = s.ms; left > 0; left -= 50) mock.timers.tick(Math.min(50, left)); }
@@ -92,7 +86,7 @@ const servers = {
   "progress goes with its request": [...ready, call(1, "progress", { steps: 3 }, { _meta: { progressToken: 5 } })],
   "asks the client": [connect, init("2025-11-25", { roots: {} }), call(1, "ask"), answer(0, { roots: [{ uri: "file:///a", name: "A" }] }), call(2, "ask"), fail(1, { code: -32601, message: "Method not found", data: [1] }), call(3, "ask"), answer(2, { roots: 5 }), call(4, "ask"), note("notifications/cancelled", { requestId: 4 }), call(5, "ask"), { op: "advance", ms: 60000 }],
   "logging": [...ready, call(1, "log", { level: "debug" }), rpc(2, "logging/setLevel", { level: "error" }), call(3, "log", { level: "warning" }), call(4, "log", { level: "critical" }), rpc(5, "logging/setLevel", { level: "loud" })],
-  "tools that change": [...ready, ...["disable", "rename", "schema", "remove", "add"].flatMap((what, i) => [call(i + 1, "change", { what })]), rpc(10, "tools/list"), call(11, "echo", { text: "x" }), call(12, "noargs"), call(13, "renamed"), call(14, "strict", { path: "", q: 1 }), call(15, "empty"), call(16, "added"), call(17, "change", { what: "enable" }), call(18, "echo", { text: "x" }), call(19, "change", { what: "again" })],
+  "tools that change": [...ready, call(1, "change", { what: "tell" }), call(2, "change", { what: "add" }), rpc(3, "tools/list"), call(4, "added"), call(5, "change", { what: "again" })],
   "messages that are none": [...ready, { op: "recv", message: { jsonrpc: "2.0", id: 5, result: {} } }, { op: "recv", message: { hello: 1 } }, note("notifications/progress", { progressToken: 9, progress: 1 }), note("notifications/progress", { progress: 1 })],
   "server's own requests": [connect, init("2025-11-25", { roots: { listChanged: true } }),
     { op: "request", id: "a", request: { method: "roots/list" }, schema: "ListRootsResultSchema" }, answer(0, { roots: [] }),
@@ -104,8 +98,8 @@ const welcome = (capabilities = {}, more) => answer(0, { protocolVersion: "2025-
 const up = (capabilities, more) => [{ op: "connect" }, welcome(capabilities, more)];
 const tool = (name, more) => ({ name, inputSchema: { type: "object" }, ...more });
 const clients = {
-  "initialize": { steps: [...up({ tools: { listChanged: true }, custom: { a: 1 } }, { instructions: "do", _meta: { q: 1 }, extra: 2 }), { op: "info" }, { op: "register", capabilities: {} }, { op: "ping", id: "p" }, answer(1, {}), { op: "close" }, { op: "ping", id: "q" }] },
-  "capabilities": { options: { capabilities: { roots: { listChanged: true }, sampling: {} } }, steps: [{ op: "register", capabilities: { roots: { more: 1 }, tasks: {}, experimental: { x: {} } } }, { op: "onRoots" }, ...up(), rpc(7, "roots/list"), rpc(8, "sampling/createMessage", {}), rpc(9, "ping"), { op: "rootsChanged", id: "r" }] },
+  "initialize": { steps: [...up({ tools: { listChanged: true }, custom: { a: 1 } }, { instructions: "do", _meta: { q: 1 }, extra: 2 }), { op: "info" }, { op: "ping", id: "p" }, answer(1, {}), { op: "close" }, { op: "ping", id: "q" }] },
+  "capabilities": { options: { capabilities: { roots: { listChanged: true }, sampling: {} } }, steps: [{ op: "onRoots" }, ...up(), rpc(7, "roots/list"), rpc(8, "sampling/createMessage", {}), rpc(9, "ping"), { op: "rootsChanged", id: "r" }] },
   "no roots": { steps: [{ op: "onRoots" }, ...up(), { op: "rootsChanged", id: "r" }] },
   "a version there is none of": { steps: [{ op: "connect" }, answer(0, { protocolVersion: "1.0", capabilities: {}, serverInfo: { name: "s", version: "1" } }), { op: "info" }] },
   "initialize fails": { steps: [{ op: "connect" }, fail(0, { code: -32000, message: "no" }), { op: "info" }] },
@@ -123,8 +117,6 @@ const clients = {
     { op: "callTool", id: "e", params: { name: "o" } }, fail(6, { code: -32602, message: "bad", data: { why: ["é"] } }),
     { op: "callTool", id: "u", params: { name: "o" } }, fail(7, { code: -32042, message: "sign in", data: { elicitations: [{ mode: "url", message: "m", url: "https://e.x/", elicitationId: "1" }] } }),
     { op: "listTools", id: "bad" }, answer(8, { tools: [{ name: "no schema" }] })] },
-  "strict": { options: { strict: true }, steps: [...up({ resources: {}, logging: {} }), { op: "listTools", id: "l" }, { op: "callTool", id: "c", params: { name: "x" } }, { op: "setLevel", id: "s", level: "info" }, answer(1, {}),
-    ...["prompts/get", "prompts/list", "resources/list", "resources/templates/list", "resources/read", "resources/subscribe", "resources/unsubscribe", "completion/complete", "own/thing"].map((method) => ({ op: "request", id: method, request: { method } }))] },
   "options of a request": { steps: [...up({ tools: {} }),
     { op: "callTool", id: "p", params: { name: "x", _meta: { mine: 1 } }, options: { onprogress: true, timeout: 1000, resetTimeoutOnProgress: true } }, { op: "advance", ms: 900 }, note("notifications/progress", { progressToken: 1, progress: 1, total: 3 }), { op: "advance", ms: 900 }, note("notifications/progress", { progressToken: 1, progress: 2, message: "m", more: 1 }), answer(1, { content: [] }), note("notifications/progress", { progressToken: 1, progress: 3 }),
     { op: "callTool", id: "t", params: { name: "x" }, options: { timeout: 1000 } }, { op: "advance", ms: 950 }, { op: "advance", ms: 50 }, answer(2, { content: [] }),
@@ -132,14 +124,7 @@ const clients = {
     { op: "callTool", id: "a", params: { name: "x" }, options: { signal: true } }, { op: "abort", id: "a", reason: "changed my mind" }, answer(4, { content: [] }),
     { op: "callTool", id: "b", params: { name: "x" }, options: { signal: true } }, { op: "abort", id: "b" },
     { op: "callTool", id: "c", params: { name: "x" }, options: { signal: true, aborted: true } }, { op: "advance", ms: 300 }] },
-  "answers that fit nothing": { steps: [...up(), answer(9, {}), fail("z", { code: 1, message: "m" }), { op: "recv", message: { jsonrpc: "2.0", error: { code: -32700, message: "Parse error" } } }, note("notifications/cancelled", { requestId: 1, reason: "x" }), { op: "ping", id: "p" }, answer("1", {})] },
-  "lists that change": { options: { listChanged: { tools: {}, prompts: { debounceMs: 0 }, resources: { autoRefresh: false, debounceMs: 100 } } }, steps: [...up({ tools: { listChanged: true }, prompts: { listChanged: true }, resources: { listChanged: true } }),
-    note("notifications/tools/list_changed"), { op: "advance", ms: 200 }, note("notifications/tools/list_changed"), { op: "advance", ms: 250 }, { op: "advance", ms: 50 }, answer(1, { tools: [tool("n")] }),
-    note("notifications/prompts/list_changed"), answer(2, { prompts: [{ name: "p" }] }), note("notifications/prompts/list_changed"), fail(3, { code: -1, message: "gone" }),
-    note("notifications/resources/list_changed"), note("notifications/resources/list_changed"), { op: "advance", ms: 100 }] },
-  "lists the server does not speak of": { options: { listChanged: { tools: {}, prompts: {} } }, steps: [...up({ tools: {} }), note("notifications/tools/list_changed"), { op: "advance", ms: 300 }] },
-  "list options that are none": { options: { listChanged: { tools: { debounceMs: -5 } } }, steps: up({ tools: { listChanged: true } }) },
-  "notifications of a turn": { options: { debounced: ["notifications/x"] }, steps: [...up(), { op: "notify", id: "1", notification: { method: "notifications/x" } }, { op: "notify", id: "2", notification: { method: "notifications/x", params: { a: 1 } } }] }
+  "answers that fit nothing": { steps: [...up(), answer(9, {}), fail("z", { code: 1, message: "m" }), { op: "recv", message: { jsonrpc: "2.0", error: { code: -32700, message: "Parse error" } } }, note("notifications/cancelled", { requestId: 1, reason: "x" }), { op: "ping", id: "p" }, answer("1", {})] }
 };
 const all = [];
 for (const [name, steps] of Object.entries(servers)) all.push({ side: "server", name, steps });

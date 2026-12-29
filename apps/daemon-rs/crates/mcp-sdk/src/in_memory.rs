@@ -12,7 +12,7 @@ use std::rc::Rc;
 pub struct InMemoryTransport {
     callbacks: Callbacks,
     other: RefCell<Option<Rc<InMemoryTransport>>>,
-    queue: RefCell<VecDeque<(JSONRPCMessage, MessageExtraInfo)>>,
+    queue: RefCell<VecDeque<JSONRPCMessage>>,
 }
 impl InMemoryTransport {
     /// `[client, server]`, each the other's other end.
@@ -28,17 +28,16 @@ impl Transport for InMemoryTransport {
     async fn start(&self) -> Result<()> {
         loop {
             let next = self.queue.borrow_mut().pop_front();
-            let Some((message, extra)) = next else { return Ok(()) };
-            self.callbacks.onmessage(message, extra);
+            let Some(message) = next else { return Ok(()) };
+            self.callbacks.onmessage(message, MessageExtraInfo::default());
         }
     }
-    async fn send(&self, message: JSONRPCMessage, options: TransportSendOptions) -> Result<()> {
+    async fn send(&self, message: JSONRPCMessage, _options: TransportSendOptions) -> Result<()> {
         let other = self.other.borrow().clone().ok_or_else(|| Error::new("Not connected"))?;
-        let extra = MessageExtraInfo { auth_info: options.auth_info, ..MessageExtraInfo::default() };
         if other.callbacks.listens() {
-            other.callbacks.onmessage(message, extra);
+            other.callbacks.onmessage(message, MessageExtraInfo::default());
         } else {
-            other.queue.borrow_mut().push_back((message, extra));
+            other.queue.borrow_mut().push_back(message);
         }
         Ok(())
     }

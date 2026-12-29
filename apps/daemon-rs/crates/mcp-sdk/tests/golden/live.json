@@ -1007,16 +1007,16 @@
    ]
   },
   "level": {},
-  "disabled": {
+  "added": {
    "content": [
     {
      "type": "text",
-     "text": "MCP error -32602: Tool echo disabled"
+     "text": "add"
     }
-   ],
-   "isError": true
+   ]
   },
   "listed": [
+   "echo",
    "noargs",
    "empty",
    "strict",
@@ -1028,7 +1028,8 @@
    "progress",
    "ask",
    "log",
-   "change"
+   "change",
+   "added"
   ],
   "log": {
    "content": [
@@ -1561,16 +1562,16 @@
    ]
   },
   "level": {},
-  "disabled": {
+  "added": {
    "content": [
     {
      "type": "text",
-     "text": "MCP error -32602: Tool echo disabled"
+     "text": "add"
     }
-   ],
-   "isError": true
+   ]
   },
   "listed": [
+   "echo",
    "noargs",
    "empty",
    "strict",
@@ -1582,7 +1583,8 @@
    "progress",
    "ask",
    "log",
-   "change"
+   "change",
+   "added"
   ],
   "log": {
    "content": [

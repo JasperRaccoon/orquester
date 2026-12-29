@@ -13,7 +13,6 @@ use std::fmt;
 use std::ops::Deref;
 
 pub const LATEST_PROTOCOL_VERSION: &str = "2025-11-25";
-pub const DEFAULT_NEGOTIATED_PROTOCOL_VERSION: &str = "2025-03-26";
 pub const SUPPORTED_PROTOCOL_VERSIONS: [&str; 5] = [LATEST_PROTOCOL_VERSION, "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
 /// The key of `_meta` that ties a message to a task.
 pub const RELATED_TASK_META_KEY: &str = "io.modelcontextprotocol/related-task";

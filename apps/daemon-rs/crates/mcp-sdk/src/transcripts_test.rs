@@ -1,6 +1,6 @@
 //! `tests/golden/transcripts.json`: what a server and a client send, answer and tell in programs run on the original.
-use crate::client::{Client, ClientOptions, ListChangedHandlers, ListChangedOptions};
-use crate::shared::protocol::{Protocol, ProtocolOptions, RequestOptions};
+use crate::client::{Client, ClientOptions};
+use crate::shared::protocol::{Protocol, RequestOptions};
 use crate::shared::transport::{Callbacks, MessageExtraInfo, Transport, TransportSendOptions};
 use crate::testing::{error_json, golden, make_server, settle};
 use crate::types::*;
@@ -71,16 +71,6 @@ fn track<T: Serialize + 'static>(log: &Log, id: &str, f: impl Future<Output = Re
     })
     .detach();
 }
-fn list_changed<T: Serialize>(log: &Log, options: &Value, name: &'static str) -> Option<ListChangedOptions<T>> {
-    let (o, log) = (json::get(options, &["listChanged", name])?, log.clone());
-    Some(ListChangedOptions {
-        auto_refresh: o["autoRefresh"].as_bool(),
-        debounce_ms: o["debounceMs"].as_i64(),
-        on_changed: Rc::new(move |e, items: Option<Vec<T>>| {
-            log.borrow_mut().push(json!(["changed", name, e.map(|e| error_json(&e)), items]));
-        }),
-    })
-}
 fn schema(name: Option<&str>) -> Schema {
     match name {
         None => ResultSchema,
@@ -95,7 +85,6 @@ fn notification(v: &Value) -> Notification {
 async fn run(program: &Value) -> Value {
     let (log, none) = (Log::default(), json!({}));
     let options = program.get("options").unwrap_or(&none);
-    let strs = |v: &Value| v.as_array().map(|a| a.iter().map(|s| s.as_str().unwrap().to_string()).collect()).unwrap_or_default();
     let transport = Rc::new(Bare {
         log: log.clone(),
         callbacks: Callbacks::default(),
@@ -108,12 +97,6 @@ async fn run(program: &Value) -> Value {
         Implementation::new("raw", "0"),
         ClientOptions {
             capabilities: options.get("capabilities").cloned(),
-            protocol: ProtocolOptions { enforce_strict_capabilities: options["strict"] == true, debounced_notification_methods: strs(&options["debounced"]) },
-            list_changed: ListChangedHandlers {
-                tools: list_changed(&log, options, "tools"),
-                prompts: list_changed(&log, options, "prompts"),
-                resources: list_changed(&log, options, "resources"),
-            },
         },
     );
     if server.is_none() {
@@ -188,10 +171,6 @@ async fn run(program: &Value) -> Value {
                 let c = client.clone();
                 track(&log, &id, async move { c.ping(asked).await });
             }
-            "setLevel" => {
-                let (c, level) = (client.clone(), json::from_value(step["level"].clone()).unwrap());
-                track(&log, &id, async move { c.set_logging_level(level, asked).await });
-            }
             "rootsChanged" => {
                 let c = client.clone();
                 track(&log, &id, async move { c.send_roots_list_changed().await });
@@ -203,10 +182,6 @@ async fn run(program: &Value) -> Value {
             "onRoots" => {
                 let set = client.set_request_handler(ListRootsRequestSchema, |_, _| async { Ok(json!({ "roots": [{ "uri": "file:///r" }] })) });
                 log.borrow_mut().push(set.map_or_else(|e| json!(["refused", error_json(&e)]), |()| json!(["set"])));
-            }
-            "register" => {
-                let done = client.register_capabilities(step["capabilities"].clone());
-                log.borrow_mut().push(done.map_or_else(|e| json!(["refused", error_json(&e)]), |()| json!(["registered"])));
             }
             "abort" => match step["reason"].as_str() {
                 Some(reason) => aborts[&id].abort_with(thrown(reason)),

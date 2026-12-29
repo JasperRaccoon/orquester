@@ -83,10 +83,10 @@ async function client(kind, url) {
     // The stream of a GET is a request of its own: it is open once something came through it.
     for (;;) {
       const now = new Promise((resolve) => { changed = resolve; });
-      await c.callTool({ name: "change", arguments: { what: "disable" } });
+      await c.callTool({ name: "change", arguments: { what: "tell" } });
       if (await Promise.race([now.then(() => true), new Promise((resolve) => setTimeout(resolve, 100))])) break;
     }
-    await note("disabled", c.callTool({ name: "echo", arguments: { text: "x" } }));
+    await note("added", c.callTool({ name: "change", arguments: { what: "add" } }));
     log.listed = (await c.listTools()).tools.map((t) => t.name);
     const now = new Promise((resolve) => { logged = resolve; });
     await note("log", c.callTool({ name: "log", arguments: { level: "error" } }));

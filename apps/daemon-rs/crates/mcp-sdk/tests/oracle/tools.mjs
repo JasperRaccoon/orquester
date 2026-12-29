@@ -12,8 +12,7 @@ export function makeServer(note = () => {}) {
     { name: "oracle", title: "The Oracle", version: "1.2.3", websiteUrl: "https://example.com/" },
     { instructions: "Ask, ünd you shall\nreceive.", capabilities: { logging: {}, resources: { subscribe: true } } }
   );
-  const tools = {};
-  const add = (name, config, cb) => { tools[name] = server.registerTool(name, config, cb); };
+  const add = (name, config, cb) => { server.registerTool(name, config, cb); };
   add("echo", {
     title: "Echo",
     description: "Gives back what it got.\n\n\"Quoted\" — ünïcode \u2028 😀",
@@ -78,11 +77,7 @@ export function makeServer(note = () => {}) {
     return text("logged");
   });
   add("change", { inputSchema: { what: z.string() } }, async ({ what }) => {
-    if (what === "disable") tools.echo.disable();
-    if (what === "enable") tools.echo.enable();
-    if (what === "remove") tools.empty.remove();
-    if (what === "rename") tools.noargs.update({ name: "renamed", title: "Renamed" });
-    if (what === "schema") tools.strict.update({ paramsSchema: { path: z.string(), n: z.number().optional() }, description: "now", callback: async (args) => text({ now: args }) });
+    if (what === "tell") server.sendToolListChanged();
     if (what === "add") add("added", { title: "Added" }, async () => text("new"));
     if (what === "again") add("echo", {}, async () => text("never"));
     return text(what);
@@ -91,5 +86,5 @@ export function makeServer(note = () => {}) {
   server.server.oninitialized = () => note(`initialized: ${JSON.stringify([server.server.getClientCapabilities(), server.server.getClientVersion()])}`);
   server.server.onerror = (e) => note(`error: ${e.message}`);
   server.server.onclose = () => note("closed");
-  return { server, tools };
+  return { server };
 }

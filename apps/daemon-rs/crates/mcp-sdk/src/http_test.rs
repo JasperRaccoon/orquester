@@ -1,60 +1,18 @@
 //! `tests/golden/http.json`: what the server transport answers to raw requests, byte for byte but for the date.
 use crate::server::mcp::McpServer;
 use crate::server::streamable_http::StreamableHTTPServerTransport;
-use crate::server::web_standard_streamable_http::{EventStore, ReplaySend, StreamableHTTPServerTransportOptions};
+use crate::server::web_standard_streamable_http::StreamableHTTPServerTransportOptions;
 use crate::shared::transport::Transport;
 use crate::testing::{golden, make_server};
 use crate::types::*;
-use async_trait::async_trait;
 use rt::http::{IncomingMessage, ServerResponse, create_server};
 use rt::json::{self, Value, stringify};
-use rt::{Deferred, Error, LocalBoxFuture, Result, spawn};
+use rt::{Deferred, Error, spawn};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 type Notes = Rc<RefCell<Vec<String>>>;
-
-/// Its streams have names of their own: s1, s2, …
-struct Store {
-    kind: String,
-    /// `(id, stream, message)`.
-    events: RefCell<Vec<(String, String, Value)>>,
-    names: RefCell<Vec<String>>,
-}
-#[async_trait(?Send)]
-impl EventStore for Store {
-    async fn store_event(&self, stream: &str, message: &Value) -> Result<String> {
-        if self.kind == "full" {
-            return Err(Error::type_error("no space"));
-        }
-        let mut names = self.names.borrow_mut();
-        let at = names.iter().position(|n| n == stream).unwrap_or_else(|| {
-            names.push(stream.into());
-            names.len() - 1
-        });
-        let id = format!("s{}-e{}", at + 1, self.events.borrow().len() + 1);
-        self.events.borrow_mut().push((id.clone(), stream.into(), message.clone()));
-        Ok(id)
-    }
-    fn get_stream_id_for_event_id(&self, id: &str) -> Option<LocalBoxFuture<'_, Result<Option<String>>>> {
-        let found = match self.kind.as_str() {
-            "blind" => return None,
-            "failing" => Err(Error::new("disk gone")),
-            _ => Ok(self.events.borrow().iter().find(|e| e.0 == id).map(|e| e.1.clone())),
-        };
-        Some(Box::pin(async { found }))
-    }
-    async fn replay_events_after(&self, last: &str, send: ReplaySend<'_>) -> Result<String> {
-        let events = self.events.borrow();
-        let at = events.iter().position(|e| e.0 == last);
-        let stream = at.map_or("nowhere", |at| &events[at].1);
-        for (id, _, message) in events.iter().skip(at.map_or(0, |at| at + 1)).filter(|e| e.1 == stream && e.2 != json!({})) {
-            send(id, message);
-        }
-        Ok(stream.into())
-    }
-}
 
 /// `{ head, body, ended }` of what came so far, or nothing before the head is there.
 fn response(bytes: &[u8]) -> Option<Value> {
@@ -99,7 +57,6 @@ struct Conn {
 struct Front {
     options: Value,
     notes: Notes,
-    store: Option<Rc<dyn EventStore>>,
     sessions: Rc<Cell<u32>>,
     now: RefCell<Option<(Rc<McpServer>, Rc<StreamableHTTPServerTransport>)>>,
 }
@@ -116,11 +73,9 @@ impl Front {
         });
         let mut options = StreamableHTTPServerTransportOptions {
             enable_json_response: on("enableJsonResponse"),
-            event_store: self.store.clone(),
             allowed_hosts: strs("allowedHosts"),
             allowed_origins: strs("allowedOrigins"),
             enable_dns_rebinding_protection: on("enableDnsRebindingProtection"),
-            retry_interval: o["retryInterval"].as_i64(),
             ..Default::default()
         };
         if on("sessions") {
@@ -163,8 +118,7 @@ impl Front {
 
 async fn run(program: &Value) -> Value {
     let options = program.get("options").cloned().unwrap_or_default();
-    let store = options["store"].as_str().map(|kind| Rc::new(Store { kind: kind.into(), events: RefCell::default(), names: RefCell::default() }) as Rc<dyn EventStore>);
-    let front = Rc::new(Front { options, notes: Notes::default(), store, sessions: Rc::default(), now: RefCell::default() });
+    let front = Rc::new(Front { options, notes: Notes::default(), sessions: Rc::default(), now: RefCell::default() });
     front.make().await;
     let arrived: Rc<RefCell<Vec<Deferred<ServerResponse>>>> = Rc::default();
     let (f, waiting) = (front.clone(), arrived.clone());
@@ -187,8 +141,6 @@ async fn run(program: &Value) -> Value {
                         let params = json::from_value(json!({ "level": "info", "data": s["data"] })).unwrap();
                         server.send_logging_message(params, None).await.unwrap();
                     }
-                    "closeStandalone" => transport.close_standalone_sse_stream(),
-                    "closeStream" => transport.close_sse_stream(&s["id"].as_i64().unwrap().into()),
                     "close" => transport.close().await.unwrap(),
                     other => panic!("{other}"),
                 }

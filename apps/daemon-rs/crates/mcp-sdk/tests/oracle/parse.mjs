@@ -85,5 +85,5 @@ golden("errors", {
   fromEmpty: error(() => { throw McpError.fromError(-32042, "go", { other: 1 }); }),
   url: error(() => { throw new UrlElicitationRequiredError([{ mode: "url" }, { mode: "url" }]); }),
   codes: Object.entries(T.ErrorCode).filter(([k]) => Number.isNaN(Number(k))),
-  versions: [T.LATEST_PROTOCOL_VERSION, T.DEFAULT_NEGOTIATED_PROTOCOL_VERSION, T.SUPPORTED_PROTOCOL_VERSIONS, T.RELATED_TASK_META_KEY, T.JSONRPC_VERSION]
+  versions: [T.LATEST_PROTOCOL_VERSION, T.SUPPORTED_PROTOCOL_VERSIONS, T.RELATED_TASK_META_KEY, T.JSONRPC_VERSION]
 });

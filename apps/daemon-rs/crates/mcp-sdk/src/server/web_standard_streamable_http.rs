@@ -3,7 +3,7 @@ use crate::shared::transport::{Callbacks, MessageExtraInfo, RequestInfo, Transpo
 use crate::types::*;
 use async_trait::async_trait;
 use indexmap::IndexMap;
-use rt::fetch::{BodyInit, Controller, Headers, ReadableStream, Request, Response, ResponseInit, UnderlyingSource};
+use rt::fetch::{BodyInit, Controller, Headers, ReadableStream, Response, ResponseInit, UnderlyingSource};
 use rt::http::{HeaderValue, HeadersInit};
 use rt::json::{Value, stringify};
 use rt::{Deferred, Error, LocalBoxFuture, Result};
@@ -11,21 +11,6 @@ use serde_json::json;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-/// Takes `(event id, message)`.
-pub type ReplaySend<'a> = &'a dyn Fn(&str, &JSONRPCMessage);
-/// Remembers what went out on a stream, so that a client that lost it can come back for the rest.
-#[async_trait(?Send)]
-pub trait EventStore {
-    /// Keeps a message; gives the id it can be asked for by. The message is `{}` for the event that opens a stream.
-    async fn store_event(&self, stream_id: &str, message: &JSONRPCMessage) -> Result<String>;
-    /// The stream an event was on, `None` inside when there is no such event. A store without this method (`None`, the
-    /// default) is asked by `replay_events_after` alone, and nothing sees to it that a stream has one reader.
-    fn get_stream_id_for_event_id(&self, _event_id: &str) -> Option<LocalBoxFuture<'_, Result<Option<String>>>> {
-        None
-    }
-    /// Gives `send` each `(event id, message)` there was after `last_event_id`, then the id of their stream.
-    async fn replay_events_after(&self, last_event_id: &str, send: ReplaySend<'_>) -> Result<String>;
-}
 /// Told a session's id.
 pub type OnSession = Rc<dyn Fn(String) -> LocalBoxFuture<'static, Result<()>>>;
 
@@ -40,14 +25,11 @@ pub struct StreamableHTTPServerTransportOptions {
     pub onsessionclosed: Option<OnSession>,
     /// Answers with JSON once all is there, in place of a stream.
     pub enable_json_response: bool,
-    pub event_store: Option<Rc<dyn EventStore>>,
     /// What a `Host` header must be one of, port included. Only with `enable_dns_rebinding_protection`, and if there are any.
     pub allowed_hosts: Vec<String>,
     /// The same for `Origin`, if a request has one.
     pub allowed_origins: Vec<String>,
     pub enable_dns_rebinding_protection: bool,
-    /// In how many ms a client should come back after its stream ended; with an event store.
-    pub retry_interval: Option<i64>,
 }
 
 /// The body of an [`HttpRequest`], read when it is needed.
@@ -61,25 +43,6 @@ pub struct HttpRequest {
     /// `request.json()`.
     pub json: ReadJson,
 }
-impl From<Request> for HttpRequest {
-    fn from(r: Request) -> Self {
-        let (method, url, headers) = (r.method().to_string(), r.url().to_string(), r.headers().clone());
-        let json: ReadJson = Rc::new(move || {
-            let r = r.clone();
-            Box::pin(async move { r.json().await })
-        });
-        Self { method, url, headers, json }
-    }
-}
-/// Options of `transport.handleRequest`.
-#[derive(Clone, Default)]
-pub struct HandleRequestOptions {
-    /// The body, if it was read already; `Some(Value::Null)` is a body that is `null`.
-    pub parsed_body: Option<Value>,
-    /// Handed to the request handlers.
-    pub auth_info: Option<Value>,
-}
-
 const STANDALONE: &str = "_GET_stream";
 
 /// Where the answers to a request go.
@@ -127,18 +90,17 @@ impl WebStandardStreamableHTTPServerTransport {
 
     /// Answers one HTTP request; what is wrong with it is in the answer and goes to `onerror`. `None` is a JSON answer that
     /// will not come because the transport was closed, where the SDK's promise never settles. Fails for a second request to a
-    /// transport without sessions.
-    pub async fn handle_request(&self, request: impl Into<HttpRequest>, options: HandleRequestOptions) -> Result<Option<Response>> {
+    /// transport without sessions. `parsed_body` is the body, if it was read already; `Some(Value::Null)` is a body that is `null`.
+    pub async fn handle_request(&self, request: HttpRequest, parsed_body: Option<Value>) -> Result<Option<Response>> {
         if self.options.session_id_generator.is_none() && self.handled.get() {
             return Err(Error::new("Stateless transport cannot be reused across requests. Create a new transport per request."));
         }
         self.handled.set(true);
-        let request = request.into();
         if let Some(refused) = self.validate_request_headers(&request)? {
             return Ok(Some(refused));
         }
         match request.method.as_str() {
-            "POST" => match self.handle_post(&request, options).await {
+            "POST" => match self.handle_post(&request, parsed_body).await {
                 Err(e) => {
                     self.callbacks.onerror(e.clone());
                     let error = json!({ "code": -32700, "message": "Parse error", "data": e.to_string() });
@@ -153,19 +115,6 @@ impl WebStandardStreamableHTTPServerTransport {
                 let error = json!({ "code": -32000, "message": "Method not allowed." });
                 error_response(405, error, &[("Allow", "GET, POST, DELETE")]).map(Some)
             }
-        }
-    }
-    /// Ends the stream of a request, so that the client comes back for the rest (it polls).
-    pub fn close_sse_stream(&self, request_id: &RequestId) {
-        let stream = self.requests.borrow().get(request_id).and_then(|id| self.stream(id));
-        if let Some(stream) = stream {
-            self.clean_up(&stream);
-        }
-    }
-    /// The same for the stream of a GET.
-    pub fn close_standalone_sse_stream(&self) {
-        if let Some(stream) = self.stream(STANDALONE) {
-            self.clean_up(&stream);
         }
     }
 
@@ -236,11 +185,11 @@ impl WebStandardStreamableHTTPServerTransport {
         }
     }
 
-    /// A stream and what writes to it; it is not found any more once the client has cancelled it, if `forgets`.
-    fn open_stream(&self, id: &str, forgets: bool) -> (ReadableStream, Rc<Stream>) {
+    /// A stream and what writes to it; it is not found any more once the client has cancelled it.
+    fn open_stream(&self, id: &str) -> (ReadableStream, Rc<Stream>) {
         let (me, name) = (self.this.clone(), id.to_string());
         let source = UnderlyingSource::new().cancel(move |_| {
-            if let Some(me) = me.upgrade().filter(|_| forgets) {
+            if let Some(me) = me.upgrade() {
                 me.streams.borrow_mut().shift_remove(&name);
             }
         });
@@ -251,14 +200,9 @@ impl WebStandardStreamableHTTPServerTransport {
         let own = [("Content-Type", "text/event-stream"), ("Cache-Control", cache_control), ("Connection", "keep-alive")];
         response(BodyInit::Stream(readable), 200, &own, self.session_id.borrow().as_deref())
     }
-    fn write_event(&self, controller: &Controller, message: &Value, event_id: Option<&str>) -> bool {
-        let id = event_id.filter(|id| !id.is_empty()).map(|id| format!("id: {id}\n")).unwrap_or_default();
-        match controller.enqueue(format!("event: message\n{id}data: {}\n\n", stringify(message))) {
-            Ok(()) => true,
-            Err(e) => {
-                self.callbacks.onerror(e);
-                false
-            }
+    fn write_event(&self, controller: &Controller, message: &Value) {
+        if let Err(e) = controller.enqueue(format!("event: message\ndata: {}\n\n", stringify(message))) {
+            self.callbacks.onerror(e);
         }
     }
 
@@ -269,45 +213,15 @@ impl WebStandardStreamableHTTPServerTransport {
         if let Some(refused) = self.validate(request)? {
             return Ok(refused);
         }
-        if let (Some(store), Some(id)) = (&self.options.event_store, request.headers.get("last-event-id").filter(|id| !id.is_empty())) {
-            return match self.replay(store.as_ref(), id).await {
-                Err(e) => {
-                    self.callbacks.onerror(e);
-                    error_response(500, json!({ "code": -32000, "message": "Error replaying events" }), &[])
-                }
-                answered => answered,
-            };
-        }
         if self.stream(STANDALONE).is_some() {
             return self.refuse(409, -32000, "Conflict: Only one SSE stream is allowed per session");
         }
-        let (readable, stream) = self.open_stream(STANDALONE, true);
+        let (readable, stream) = self.open_stream(STANDALONE);
         self.streams.borrow_mut().insert(STANDALONE.into(), stream);
         self.sse_response(readable, "no-cache, no-transform")
     }
-    async fn replay(&self, store: &dyn EventStore, last_event_id: &str) -> Result<Response> {
-        if let Some(stream_id) = store.get_stream_id_for_event_id(last_event_id) {
-            let Some(stream_id) = stream_id.await?.filter(|id| !id.is_empty()) else {
-                return self.refuse(400, -32000, "Invalid event ID format");
-            };
-            if self.stream(&stream_id).is_some() {
-                return self.refuse(409, -32000, "Conflict: Stream already has an active connection");
-            }
-        }
-        let (readable, controller) = ReadableStream::with_controller(UnderlyingSource::new());
-        let send = |event_id: &str, message: &Value| {
-            if !self.write_event(&controller, message, Some(event_id)) {
-                self.callbacks.onerror(Error::new("Failed replay events"));
-                drop(controller.close());
-            }
-        };
-        let id = store.replay_events_after(last_event_id, &send).await?;
-        let stream = Rc::new(Stream { id: id.clone(), answer: Answer::Sse(controller) });
-        self.streams.borrow_mut().insert(id, stream);
-        self.sse_response(readable, "no-cache, no-transform")
-    }
 
-    async fn handle_post(&self, request: &HttpRequest, options: HandleRequestOptions) -> Result<Option<Response>> {
+    async fn handle_post(&self, request: &HttpRequest, parsed_body: Option<Value>) -> Result<Option<Response>> {
         let has = |name: &str, what: &str| request.headers.get(name).is_some_and(|v| v.contains(what));
         if !has("accept", "application/json") || !has("accept", "text/event-stream") {
             return self.refuse(406, -32000, "Not Acceptable: Client must accept both application/json and text/event-stream").map(Some);
@@ -317,10 +231,8 @@ impl WebStandardStreamableHTTPServerTransport {
         }
         let extra = MessageExtraInfo {
             request_info: Some(RequestInfo { headers: request.headers.clone(), url: request.url.clone() }),
-            auth_info: options.auth_info,
-            ..MessageExtraInfo::default()
         };
-        let raw = match options.parsed_body {
+        let raw = match parsed_body {
             Some(body) => body,
             None => match (request.json)().await {
                 Ok(body) => body,
@@ -334,8 +246,8 @@ impl WebStandardStreamableHTTPServerTransport {
         let Ok(messages) = parsed else {
             return self.refuse(400, -32700, "Parse error: Invalid JSON-RPC message").map(Some);
         };
-        let initialize = messages.iter().find(|m| is_initialize_request(m));
-        if initialize.is_some() {
+        let initialize = messages.iter().any(is_initialize_request);
+        if initialize {
             if self.initialized.get() && self.session_id.borrow().is_some() {
                 return self.refuse(400, -32600, "Invalid Request: Server already initialized").map(Some);
             }
@@ -359,14 +271,6 @@ impl WebStandardStreamableHTTPServerTransport {
             return Response::new((), 202).map(Some);
         }
         let stream_id = rt::crypto::random_uuid();
-        // An older client takes no event without data, and could not come back.
-        let resumable = self.options.event_store.as_ref().filter(|_| {
-            let version = match initialize {
-                Some(m) => m["params"]["protocolVersion"].as_str().unwrap_or_default(),
-                None => request.headers.get("mcp-protocol-version").unwrap_or(DEFAULT_NEGOTIATED_PROTOCOL_VERSION),
-            };
-            rt::str16::compare(version, "2025-11-25").is_ge()
-        });
         let listen = |stream: Rc<Stream>| {
             self.streams.borrow_mut().insert(stream_id.clone(), stream);
             self.requests.borrow_mut().extend(requests.iter().map(|id| (id.clone(), stream_id.clone())));
@@ -379,29 +283,10 @@ impl WebStandardStreamableHTTPServerTransport {
             }
             return Ok(answer.promise().await);
         }
-        let (readable, stream) = self.open_stream(&stream_id, true);
-        listen(stream.clone());
-        if let (Some(store), Answer::Sse(controller)) = (resumable, &stream.answer) {
-            let id = store.store_event(&stream_id, &json!({})).await?;
-            let retry = self.options.retry_interval.map(|ms| format!("retry: {ms}\n")).unwrap_or_default();
-            controller.enqueue(format!("id: {id}\n{retry}data: \n\n"))?;
-        }
+        let (readable, stream) = self.open_stream(&stream_id);
+        listen(stream);
         for message in messages {
-            let mut extra = extra.clone();
-            if let Some(id) = RequestId::of(&message).filter(|_| resumable.is_some() && is_jsonrpc_request(&message)) {
-                let (me, all) = (self.this.clone(), self.this.clone());
-                extra.close_sse_stream = Some(Rc::new(move || {
-                    if let Some(me) = me.upgrade() {
-                        me.close_sse_stream(&id);
-                    }
-                }));
-                extra.close_standalone_sse_stream = Some(Rc::new(move || {
-                    if let Some(me) = all.upgrade() {
-                        me.close_standalone_sse_stream();
-                    }
-                }));
-            }
-            self.callbacks.onmessage(message, extra);
+            self.callbacks.onmessage(message, extra.clone());
         }
         self.sse_response(readable, "no-cache").map(Some)
     }
@@ -438,18 +323,12 @@ impl Transport for WebStandardStreamableHTTPServerTransport {
     async fn send(&self, message: JSONRPCMessage, options: TransportSendOptions) -> Result<()> {
         let is_response = is_jsonrpc_result_response(&message) || is_jsonrpc_error_response(&message);
         let request_id = if is_response { RequestId::of(&message) } else { options.related_request_id };
-        let store = self.options.event_store.as_deref();
         let Some(request_id) = request_id else {
             if is_response {
                 return Err(Error::new("Cannot send a response on a standalone SSE stream unless resuming a previous client request"));
             }
-            // Kept also while nobody listens.
-            let event_id = match store {
-                Some(store) => Some(store.store_event(STANDALONE, &message).await?),
-                None => None,
-            };
             if let Some(Answer::Sse(controller)) = self.stream(STANDALONE).as_ref().map(|s| &s.answer) {
-                self.write_event(controller, &message, event_id.as_deref());
+                self.write_event(controller, &message);
             }
             return Ok(());
         };
@@ -457,11 +336,7 @@ impl Transport for WebStandardStreamableHTTPServerTransport {
         let stream_id = self.requests.borrow().get(&request_id).cloned().ok_or_else(no_connection)?;
         let stream = self.stream(&stream_id);
         if let Some(Answer::Sse(controller)) = stream.as_ref().map(|s| &s.answer) {
-            let event_id = match store {
-                Some(store) => Some(store.store_event(&stream_id, &message).await?),
-                None => None,
-            };
-            self.write_event(controller, &message, event_id.as_deref());
+            self.write_event(controller, &message);
         }
         if !is_response {
             return Ok(());

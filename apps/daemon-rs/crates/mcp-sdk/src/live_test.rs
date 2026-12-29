@@ -147,12 +147,12 @@ async fn look(kind: &str, transport: Rc<dyn Transport>, http: Option<Rc<Streamab
             let now = changed.replace(Deferred::new());
             let heard = changed.borrow().promise();
             drop(now);
-            c.call_tool("change", json!({ "what": "disable" })).await.unwrap();
+            c.call_tool("change", json!({ "what": "tell" })).await.unwrap();
             if rt::time::timeout(100, heard).await.is_some() {
                 break;
             }
         }
-        put(&mut log, "disabled", c.call_tool("echo", json!({ "text": "x" })).await);
+        put(&mut log, "added", c.call_tool("change", json!({ "what": "add" })).await);
         let names: Vec<String> = c.list_tools(None).await.unwrap().tools.into_iter().map(|t| t.name).collect();
         log.insert("listed".into(), json!(names));
         put(&mut log, "log", c.call_tool("log", json!({ "level": "error" })).await);

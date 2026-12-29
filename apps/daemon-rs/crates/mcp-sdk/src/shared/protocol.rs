@@ -15,20 +15,11 @@ use serde::Serialize;
 use serde_json::json;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::rc::{Rc, Weak};
 
 pub const DEFAULT_REQUEST_TIMEOUT_MSEC: i64 = 60000;
-
-/// Options of `new Server`, `new McpServer` and `new Client` that concern both sides.
-#[derive(Clone, Debug, Default)]
-pub struct ProtocolOptions {
-    /// Requests the other side has no capability for fail before they are sent.
-    pub enforce_strict_capabilities: bool,
-    /// Notifications by these methods, without params, are sent once for all those of the same turn.
-    pub debounced_notification_methods: Vec<String>,
-}
 
 /// Options of a request.
 #[derive(Clone, Default)]
@@ -44,10 +35,7 @@ pub struct RequestOptions {
     /// In ms, whatever progress there is.
     pub max_total_timeout: Option<i64>,
     pub related_request_id: Option<RequestId>,
-    pub resumption_token: Option<String>,
     pub onresumptiontoken: Option<OnResumptionToken>,
-    /// `{ ttl }`: runs it as a task.
-    pub task: Option<Value>,
     /// `{ taskId }`: the task it belongs to.
     pub related_task: Option<Value>,
 }
@@ -67,35 +55,15 @@ pub struct RequestHandlerExtra {
     pub session_id: Option<String>,
     /// `request.params._meta`.
     pub _meta: Option<Meta>,
-    pub auth_info: Option<Value>,
     pub request_id: RequestId,
     pub request_info: Option<RequestInfo>,
     pub task_id: Option<String>,
     pub task_requested_ttl: Option<Value>,
-    pub close_sse_stream: Option<Rc<dyn Fn()>>,
-    pub close_standalone_sse_stream: Option<Rc<dyn Fn()>>,
-    /// None in one made by [`RequestHandlerExtra::new`].
-    protocol: Option<Weak<Protocol>>,
+    protocol: Weak<Protocol>,
 }
 impl RequestHandlerExtra {
-    /// One made by hand, to call a handler without a transport: it has nowhere to send anything.
-    pub fn new(request_id: impl Into<RequestId>, signal: AbortSignal) -> Self {
-        Self {
-            signal,
-            session_id: None,
-            _meta: None,
-            auth_info: None,
-            request_id: request_id.into(),
-            request_info: None,
-            task_id: None,
-            task_requested_ttl: None,
-            close_sse_stream: None,
-            close_standalone_sse_stream: None,
-            protocol: None,
-        }
-    }
     fn protocol(&self) -> Result<Rc<Protocol>> {
-        self.protocol.as_ref().and_then(Weak::upgrade).ok_or_else(|| Error::new("Not connected"))
+        self.protocol.upgrade().ok_or_else(|| Error::new("Not connected"))
     }
     fn related_task(&self) -> Option<Value> {
         self.task_id.as_ref().filter(|id| !id.is_empty()).map(|id| json!({ "taskId": id }))
@@ -124,10 +92,8 @@ impl RequestHandlerExtra {
 
 /// What a server or a client checks before it asks or answers.
 pub(crate) trait Capabilities {
-    fn assert_capability_for_method(&self, method: &str) -> Result<()>;
     fn assert_notification_capability(&self, method: &str) -> Result<()>;
     fn assert_request_handler_capability(&self, method: &str) -> Result<()>;
-    fn assert_task_capability(&self, method: &str) -> Result<()>;
     fn assert_task_handler_capability(&self, method: &str) -> Result<()>;
 }
 
@@ -147,7 +113,6 @@ struct Timeout {
 /// One side of a connection. Nobody makes one: `Server` and `Client` are it.
 pub struct Protocol {
     this: Weak<Self>,
-    options: ProtocolOptions,
     capabilities: Rc<dyn Capabilities>,
     transport: RefCell<Option<Rc<dyn Transport>>>,
     next_id: Cell<i64>,
@@ -157,17 +122,13 @@ pub struct Protocol {
     response_handlers: RefCell<IndexMap<i64, Respond>>,
     progress_handlers: RefCell<HashMap<i64, Rc<dyn Fn(Progress)>>>,
     timeouts: RefCell<HashMap<i64, Timeout>>,
-    debounced: RefCell<HashSet<String>>,
     onclose: RefCell<Option<Rc<dyn Fn()>>>,
     onerror: RefCell<Option<Rc<dyn Fn(Error)>>>,
-    fallback_request: RefCell<Option<RequestHandler>>,
-    fallback_notification: RefCell<Option<NotificationHandler>>,
 }
 impl Protocol {
-    pub(crate) fn new(capabilities: Rc<dyn Capabilities>, options: ProtocolOptions) -> Rc<Self> {
+    pub(crate) fn new(capabilities: Rc<dyn Capabilities>) -> Rc<Self> {
         let protocol = Rc::new_cyclic(|this| Self {
             this: this.clone(),
-            options,
             capabilities,
             transport: RefCell::default(),
             next_id: Cell::new(0),
@@ -177,11 +138,8 @@ impl Protocol {
             response_handlers: RefCell::default(),
             progress_handlers: RefCell::default(),
             timeouts: RefCell::default(),
-            debounced: RefCell::default(),
             onclose: RefCell::default(),
             onerror: RefCell::default(),
-            fallback_request: RefCell::default(),
-            fallback_notification: RefCell::default(),
         });
         let this = protocol.this.clone();
         protocol.set_notification_handler(CancelledNotificationSchema, move |n| {
@@ -215,14 +173,6 @@ impl Protocol {
     pub fn set_onerror(&self, f: impl Fn(Error) + 'static) {
         *self.onerror.borrow_mut() = Some(Rc::new(f));
     }
-    /// `protocol.fallbackRequestHandler = f`: requests with no handler of their own.
-    pub fn set_fallback_request_handler<F: Future<Output = Result<Value>> + 'static>(&self, f: impl Fn(Value, RequestHandlerExtra) -> F + 'static) {
-        *self.fallback_request.borrow_mut() = Some(Rc::new(move |r, extra| Box::pin(f(r, extra))));
-    }
-    /// `protocol.fallbackNotificationHandler = f`.
-    pub fn set_fallback_notification_handler<F: Future<Output = Result<()>> + 'static>(&self, f: impl Fn(Value) -> F + 'static) {
-        *self.fallback_notification.borrow_mut() = Some(Rc::new(move |n| Box::pin(f(n))));
-    }
     /// `protocol.transport`: what it is connected to.
     pub fn transport(&self) -> Option<Rc<dyn Transport>> {
         self.transport.borrow().clone()
@@ -234,11 +184,8 @@ impl Protocol {
         }
     }
 
-    /// Takes a transport for its own and starts it. Callbacks it already had are called before the protocol's.
-    pub async fn connect(&self, transport: Rc<dyn Transport>) -> Result<()> {
-        self.connect_for(transport, Rc::new(())).await
-    }
-    /// `owner` is what the original's closures are of: it lives as long as the transport does.
+    /// Takes a transport for its own and starts it. Callbacks it already had are called before the protocol's. `owner` is what the
+    /// original's closures are of: it lives as long as the transport does.
     pub(crate) async fn connect_for(&self, transport: Rc<dyn Transport>, owner: Rc<dyn Any>) -> Result<()> {
         if self.transport.borrow().is_some() {
             return Err(Error::new(
@@ -292,7 +239,6 @@ impl Protocol {
     fn on_close(&self) {
         let waiting = self.response_handlers.take();
         self.progress_handlers.borrow_mut().clear();
-        self.debounced.borrow_mut().clear();
         self.timeouts.take().values().for_each(|t| t.timer.clear());
         // They stop sending.
         let aborts = self.aborts.borrow().values().cloned().collect::<Vec<_>>();
@@ -311,7 +257,7 @@ impl Protocol {
 
     fn on_notification(&self, notification: Value) {
         let own = self.notification_handlers.borrow().get(notification["method"].as_str().unwrap_or_default()).cloned();
-        let Some(handler) = own.or_else(|| self.fallback_notification.borrow().clone()) else { return };
+        let Some(handler) = own else { return };
         let this = self.this.clone();
         spawn(async move {
             after_microtasks(1).await;
@@ -339,7 +285,7 @@ impl Protocol {
         // The answer goes where the request came from, whatever is connected by then.
         let transport = self.transport();
         let this = self.this.clone();
-        let Some(handler) = own.or_else(|| self.fallback_request.borrow().clone()) else {
+        let Some(handler) = own else {
             let error = json!({ "code": ErrorCode::MethodNotFound, "message": "Method not found" });
             let message = json!({ "jsonrpc": "2.0", "id": id, "error": error });
             if let Some(t) = transport {
@@ -361,13 +307,10 @@ impl Protocol {
             session_id: transport.as_ref().and_then(|t| t.session_id()),
             task_id: json::get_str(&request, &["params", "_meta", RELATED_TASK_META_KEY, "taskId"]).map(str::to_string),
             _meta: meta,
-            auth_info: extra.auth_info,
             request_id: id.clone(),
             request_info: extra.request_info,
             task_requested_ttl: task.as_ref().and_then(|t| t.get("ttl")).cloned(),
-            close_sse_stream: extra.close_sse_stream,
-            close_standalone_sse_stream: extra.close_standalone_sse_stream,
-            protocol: Some(this.clone()),
+            protocol: this.clone(),
         };
         let capabilities = self.capabilities.clone();
         spawn(async move {
@@ -483,16 +426,6 @@ impl Protocol {
     pub(crate) fn send_request(&self, request: Request, schema: Schema, options: RequestOptions) -> Promise<Result<Value>> {
         let failed = |e: Error| Promise::resolved(Err(e));
         let Some(transport) = self.transport() else { return failed(Error::new("Not connected")) };
-        if self.options.enforce_strict_capabilities {
-            let checked = self.capabilities.assert_capability_for_method(&request.method);
-            let checked = checked.and_then(|()| match options.task {
-                Some(_) => self.capabilities.assert_task_capability(&request.method),
-                None => Ok(()),
-            });
-            if let Err(e) = checked {
-                return failed(e);
-            }
-        }
         if let Some(reason) = options.signal.as_ref().and_then(AbortSignal::reason) {
             return failed(reason);
         }
@@ -503,11 +436,6 @@ impl Protocol {
         if let Some(f) = &options.onprogress {
             self.progress_handlers.borrow_mut().insert(id, f.clone());
             set_meta(&mut params, "progressToken", id.into());
-        }
-        if let Some(task) = &options.task {
-            edit(&mut params, |p| {
-                p.insert("task".into(), task.clone());
-            });
         }
         if let Some(related) = &options.related_task {
             set_meta(&mut params, RELATED_TASK_META_KEY, related.clone());
@@ -520,9 +448,7 @@ impl Protocol {
         let answer = Deferred::new();
         let sending = TransportSendOptions {
             related_request_id: options.related_request_id.clone(),
-            resumption_token: options.resumption_token.clone(),
             onresumptiontoken: options.onresumptiontoken.clone(),
-            auth_info: None,
         };
         let cancel: Rc<dyn Fn(Error)> = {
             let (this, sending, answer) = (self.this.clone(), sending.clone(), answer.clone());
@@ -590,35 +516,12 @@ impl Protocol {
         if related_task_id(options.related_task.as_ref()).is_some() {
             return Err(no_task_queue());
         }
-        let related = options.related_request_id.as_ref().filter(|id| **id != 0.into() && **id != "".into());
-        let simple = notification.params.is_none() && related.is_none() && options.related_task.is_none();
         let sending = TransportSendOptions { related_request_id: options.related_request_id, ..TransportSendOptions::default() };
-        let method = notification.method.clone();
         let mut message = Some(json::to_value(&notification));
         edit(&mut message, |m| {
             m.insert("jsonrpc".into(), JSONRPC_VERSION.into());
         });
-        let message = message.unwrap_or_default();
-        if !simple || !self.options.debounced_notification_methods.contains(&method) {
-            return transport.send(message, sending).await;
-        }
-        if !self.debounced.borrow_mut().insert(method.clone()) {
-            return Ok(());
-        }
-        let this = self.this.clone();
-        spawn(async move {
-            after_microtasks(1).await;
-            let Some(p) = this.upgrade() else { return };
-            p.debounced.borrow_mut().remove(&method);
-            // Closed since, or connected elsewhere.
-            if let Some(t) = p.transport()
-                && let Err(e) = t.send(message, sending).await
-            {
-                p.error(e);
-            }
-        })
-        .detach();
-        Ok(())
+        transport.send(message.unwrap_or_default(), sending).await
     }
 
     /// Answers the requests `request_schema` reads, in place of whoever did. The result is any object that serialises. An error
@@ -637,9 +540,6 @@ impl Protocol {
     }
     pub(crate) fn insert_request_handler(&self, method: &str, handler: RequestHandler) {
         self.request_handlers.borrow_mut().insert(method.into(), handler);
-    }
-    pub fn remove_request_handler(&self, method: &str) {
-        self.request_handlers.borrow_mut().remove(method);
     }
     /// Fails when there is one already.
     pub fn assert_can_set_request_handler(&self, method: &str) -> Result<()> {
@@ -662,9 +562,6 @@ impl Protocol {
             Box::pin(async move { handler(json::from_value(schema.safe_parse(&notification)?)?).await })
         });
         self.notification_handlers.borrow_mut().insert(method.into(), entry);
-    }
-    pub fn remove_notification_handler(&self, method: &str) {
-        self.notification_handlers.borrow_mut().remove(method);
     }
 }
 
