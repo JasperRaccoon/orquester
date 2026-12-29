@@ -7,9 +7,8 @@
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
 import * as path from "node:path";
-import test, { after } from "node:test";
+import test from "node:test";
 
 import { agentChatDir, agentChatThreadStatePath } from "@orquester/config";
 import type { AttachmentRef, DomainEvent } from "@orquester/api/agent-chat";
@@ -21,69 +20,12 @@ import {
   serializeFoldState
 } from "@orquester/api/agent-chat";
 
-import type { AppendableDomainEvent, Clock, IdGen, ThreadStore } from "../services.ts";
+import type { AppendableDomainEvent, ThreadStore } from "../services.ts";
 import { createThreadStore } from "./index.ts";
+import { countingIds, created, fixedClock, hoursFromNow, say, tempRoot, threadDir } from "./testing.ts";
 
-const threadDirOf = (root: string, id: string): string => path.join(root, "threads", id);
 const statePathOf = (root: string, id: string): string =>
-  path.join(threadDirOf(root, id), "state.json");
-
-const roots: string[] = [];
-after(async () => { await Promise.all(roots.map((root) => fs.rm(root, { recursive: true, force: true }))); });
-async function tempRoot(): Promise<string> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "orq-agent-store-snap-"));
-  roots.push(root);
-  return root;
-}
-
-function fixedClock(iso = "2026-01-01T00:00:00.000Z"): Clock {
-  return { now: () => new Date(iso), nowIso: () => iso };
-}
-
-function countingIds(): IdGen {
-  let n = 0;
-  return {
-    eventId: () => `e${++n}`,
-    messageId: (prefix) => `${prefix}:${++n}`,
-    uuid: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`
-  };
-}
-
-function created(threadId = "t1"): AppendableDomainEvent {
-  return {
-    eventId: "e-created",
-    threadId,
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "claude",
-      refId: "claude",
-      accountId: "acc-1",
-      home: "account",
-      modelSelection: { model: "sonnet" },
-      runtimeMode: "approval-required"
-    },
-    occurredAt: "2026-01-01T00:00:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {}
-  } as AppendableDomainEvent;
-}
-
-function say(threadId: string, id: string, text: string): AppendableDomainEvent {
-  return {
-    eventId: `e-${id}`,
-    threadId,
-    type: "thread.message-sent",
-    payload: { messageId: id, role: "user", text, streaming: false, turnId: null },
-    occurredAt: "2026-01-01T00:00:01.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {}
-  } as AppendableDomainEvent;
-}
+  path.join(threadDir(root, id), "state.json");
 
 /** A thread with a log, and the fold of exactly that log. */
 async function seeded(store: ThreadStore, threadId = "t1") {
@@ -279,7 +221,7 @@ test("a snapshot save queued behind a delete does not bring the thread back", as
   await Promise.all([deleting, saving]);
   await store.drain();
 
-  await assert.rejects(fs.stat(threadDirOf(rootDir, "t1")), { code: "ENOENT" });
+  await assert.rejects(fs.stat(threadDir(rootDir, "t1")), { code: "ENOENT" });
   assert.deepEqual(await store.listThreads(), []);
 });
 
@@ -332,11 +274,6 @@ test("two saves land in call order: the later one wins", async (t) => {
 });
 
 // --- the attachment sweep reads references off the snapshot ------------------------
-
-/** The sweep compares REAL file mtimes, so its clock moves relative to now. */
-function hoursFromNow(hours: number): Date {
-  return new Date(Date.now() + hours * 60 * 60 * 1000);
-}
 
 async function writeSource(dir: string, name: string): Promise<string> {
   await fs.mkdir(dir, { recursive: true });

@@ -12,72 +12,11 @@
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
 import * as path from "node:path";
-import test, { after } from "node:test";
+import test from "node:test";
 
-import type { AppendableDomainEvent, Clock, IdGen } from "../services.ts";
 import { createThreadStore } from "./index.ts";
-
-const eventsPathOf = (root: string, id: string): string =>
-  path.join(root, "threads", id, "events.ndjson");
-
-const roots: string[] = [];
-after(async () => { await Promise.all(roots.map((root) => fs.rm(root, { recursive: true, force: true }))); });
-async function tempRoot(): Promise<string> {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "orq-agent-store-pos-"));
-  roots.push(root);
-  return root;
-}
-
-function fixedClock(iso = "2026-01-01T00:00:00.000Z"): Clock {
-  return { now: () => new Date(iso), nowIso: () => iso };
-}
-
-function countingIds(): IdGen {
-  let n = 0;
-  return {
-    eventId: () => `e${++n}`,
-    messageId: (prefix) => `${prefix}:${++n}`,
-    uuid: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`
-  };
-}
-
-function created(threadId = "t1"): AppendableDomainEvent {
-  return {
-    eventId: "e-created",
-    threadId,
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "claude",
-      refId: "claude",
-      accountId: "acc-1",
-      home: "account",
-      modelSelection: { model: "sonnet" },
-      runtimeMode: "approval-required"
-    },
-    occurredAt: "2026-01-01T00:00:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {}
-  } as AppendableDomainEvent;
-}
-
-function say(threadId: string, id: string, text: string): AppendableDomainEvent {
-  return {
-    eventId: `e-${id}`,
-    threadId,
-    type: "thread.message-sent",
-    payload: { messageId: id, role: "user", text, streaming: false, turnId: null },
-    occurredAt: "2026-01-01T00:00:01.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {}
-  } as AppendableDomainEvent;
-}
+import { countingIds, created, eventsPathOf, fixedClock, say, tempRoot } from "./testing.ts";
 
 interface DiskLine {
   seq: number;

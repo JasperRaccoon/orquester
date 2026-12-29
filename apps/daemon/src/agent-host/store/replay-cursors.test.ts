@@ -8,67 +8,14 @@ import assert from "node:assert/strict";
 import fsNative from "node:fs";
 import * as fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import * as os from "node:os";
-import * as path from "node:path";
-import test, { after, type TestContext } from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { AGENT_CHAT_REPLAY_PAYLOAD_BUDGET_BYTES } from "@orquester/api/agent-chat";
 import { createTestHost } from "../orchestration/testing/index.ts";
-import type { AppendableDomainEvent, Clock, IdGen } from "../services.ts";
 import { createThreadStore } from "./index.ts";
+import { countingIds, created, eventsPathOf, fixedClock, say as sayIn, tempRoot } from "./testing.ts";
 
-const eventsPathOf = (root: string, id: string): string => path.join(root, "threads", id, "events.ndjson");
-const roots: string[] = [];
-after(async () => { await Promise.all(roots.map((root) => fs.rm(root, { recursive: true, force: true }))); });
-
-function fixedClock(iso = "2026-01-01T00:00:00.000Z"): Clock {
-  return { now: () => new Date(iso), nowIso: () => iso };
-}
-
-function countingIds(): IdGen {
-  let n = 0;
-  return {
-    eventId: () => `e${++n}`,
-    messageId: (prefix) => `${prefix}:${++n}`,
-    uuid: () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`
-  };
-}
-
-function created(threadId = "t1"): AppendableDomainEvent {
-  return {
-    eventId: "e-created",
-    threadId,
-    type: "thread.created",
-    payload: {
-      projectPath: "/w/p",
-      cwd: "/w/p",
-      title: "New thread",
-      adapter: "claude",
-      refId: "claude",
-      accountId: "acc-1",
-      home: "account",
-      modelSelection: { model: "sonnet" },
-      runtimeMode: "approval-required"
-    },
-    occurredAt: "2026-01-01T00:00:00.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {}
-  } as AppendableDomainEvent;
-}
-
-function say(id: string, text = `message ${id} ñandú 🎉`): AppendableDomainEvent {
-  return {
-    eventId: `e-${id}`,
-    threadId: "t1",
-    type: "thread.message-sent",
-    payload: { messageId: id, role: "user", text, streaming: false, turnId: null },
-    occurredAt: "2026-01-01T00:00:01.000Z",
-    commandId: null,
-    causationEventId: null,
-    metadata: {}
-  } as AppendableDomainEvent;
-}
+const say = (id: string, text = `message ${id} ñandú 🎉`) => sayIn("t1", id, text);
 
 const ids = (events: ReadonlyArray<{ seq: number; type: string; payload: unknown }>): string[] =>
   events.map((event) => (event.type === "thread.message-sent" ? (event.payload as { messageId: string }).messageId : event.type));
@@ -108,8 +55,7 @@ function observeReads(t: TestContext, rootDir: string) {
 
 /** A thread of `count` messages after its creation, appended in batches like a live turn's. */
 async function seeded(t: TestContext, count: number) {
-  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "orq-agent-replay-"));
-  roots.push(rootDir);
+  const rootDir = await tempRoot();
   const reads = observeReads(t, rootDir);
   const store = createThreadStore({ rootDir, clock: fixedClock(), idGen: countingIds() });
   await store.append({ threadId: "t1", events: [created()] });
@@ -122,8 +68,7 @@ async function seeded(t: TestContext, count: number) {
 }
 
 test("a thread idle for the drop interval loses its cursors; reconnects then read the whole log, and its next append starts over", async (t) => {
-  const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "orq-agent-replay-idle-"));
-  roots.push(rootDir);
+  const rootDir = await tempRoot();
   let nowMs = Date.parse("2026-01-01T00:00:00.000Z");
   const reads = observeReads(t, rootDir);
   const store = createThreadStore({

@@ -5,7 +5,6 @@
 
 import assert from "node:assert/strict";
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
 
@@ -20,6 +19,7 @@ import { createIngestion } from "../ingestion/index.ts";
 import { FakeClock, RecordingLiveness, counterIdGen, runtimeEvent } from "../ingestion/test-harness.ts";
 import type { AppendableDomainEvent } from "../services.ts";
 import { createThreadStore } from "./index.ts";
+import { created, tempRoot } from "./testing.ts";
 import { createToolOutputCache } from "./tool-output-cache.ts";
 import { ToolOutputJoin, joinToolOutput, toolOutputWindow } from "./tool-output.ts";
 
@@ -98,21 +98,8 @@ test("toolOutputWindow windows a whole join: the default size, the end, and the 
 
 // --- the real pipeline -------------------------------------------------------------------------------------------
 
-async function tempRoot(): Promise<string> {
-  return fs.mkdtemp(path.join(os.tmpdir(), "orq-tool-output-"));
-}
-
-function created(threadId: string): AppendableDomainEvent {
-  return {
-    eventId: "e-created", threadId, type: "thread.created",
-    payload: { projectPath: "/w/p", cwd: "/w/p", title: "New thread", adapter: "claude", refId: "claude", accountId: "acc-1", home: "account", modelSelection: { model: "sonnet" }, runtimeMode: "approval-required" },
-    occurredAt: "2026-09-23T10:00:00.000Z", commandId: null, causationEventId: null, metadata: {}
-  } as AppendableDomainEvent;
-}
-
 test("a background shell's output, as ingestion writes it, is joined back whole by the store — its completion holds none", async (t) => {
   const rootDir = await tempRoot();
-  t.after(() => fs.rm(rootDir, { recursive: true, force: true }));
   const store = createThreadStore({ rootDir });
   t.after(() => store.close());
   await store.append({ threadId: "t1", events: [created("t1")] });
@@ -289,7 +276,6 @@ test("deleteThread drops the thread's cache: a thread recreated under the same i
 
 test("a torn fragment on disk (a crash mid-append) is cut before the first window, and never appears in one", async (t) => {
   const rootDir = await tempRoot();
-  t.after(() => fs.rm(rootDir, { recursive: true, force: true }));
   const writer = createThreadStore({ rootDir });
   await writer.append({ threadId: "t1", events: [created("t1"), appendable("t1", "start", "tool.started", SHELL, { itemType: "command_execution" }), streamed("t1", "o1", SHELL, "whole\n")] });
   writer.close();
@@ -391,7 +377,6 @@ test("an item line that no longer checks out under its cursor is read from the w
 
 test("a line that does not decode ends the join for good, as it ends readLog: nothing past it is ever joined or re-read", async (t) => {
   const rootDir = await tempRoot();
-  t.after(() => fs.rm(rootDir, { recursive: true, force: true }));
   const writer = createThreadStore({ rootDir });
   await writer.append({ threadId: "t1", events: [created("t1"), appendable("t1", "start", "tool.started", SHELL, { itemType: "command_execution" }), streamed("t1", "o1", SHELL, "before\n")] });
   writer.close();
@@ -433,7 +418,6 @@ function fileCache(file: string): ReturnType<typeof createToolOutputCache> {
 
 test("a log that does not continue an entry's cursor — rewritten, or shorter — is read again from its start", async (t) => {
   const rootDir = await tempRoot();
-  t.after(() => fs.rm(rootDir, { recursive: true, force: true }));
   const file = path.join(rootDir, "events.ndjson");
   const write = (events: DomainEvent[]) => writeLog(file, events);
   const cache = fileCache(file);
@@ -490,7 +474,6 @@ test("a thread deleted while its output is read returns only the recreated threa
 
 test("a line whose seq does not climb ends a cold build's join for good, as it ends readLog", async (t) => {
   const rootDir = await tempRoot();
-  t.after(() => fs.rm(rootDir, { recursive: true, force: true }));
   const eventsPath = path.join(rootDir, "threads", "t1", "events.ndjson");
   await fs.mkdir(path.dirname(eventsPath), { recursive: true });
   seq = 0;
