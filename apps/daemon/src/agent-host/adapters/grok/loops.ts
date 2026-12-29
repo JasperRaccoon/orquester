@@ -59,21 +59,12 @@ function capitalized(text: string): string {
 }
 
 /**
- * `_x.ai/scheduled_task_created` / `_fired` / `_deleted` — the scheduler's
- * own reports of one scheduled prompt (`/loop`, `scheduler_create`), methods
- * of their own, keyed by its task id (fixture 29, observation 52). Before
- * they were mapped, each was a peer warning: one per fire of a week-long
- * loop. Created: the loop's row starts, typed `scheduled`, titled by its
- * schedule. Fired: the fire notes itself on that row, status-less and in
- * place — the fire itself is the background subagent the CLI spawns right
- * after, an agent row of its own. Deleted: the row ends, `stopped` for a
- * `scheduler_delete` (`reason: "deleted"`), `completed` for one that ran its
- * course (`expired`: loops expire after seven days, read off the docs, not
- * captured). A report naming a loop this process never saw created starts
- * its row first; a loop already ended ends nothing again — a fire after the
- * adapter's own end (a Stop that left the process up; whether a Stop's
- * `session/cancel` deletes a loop is not captured) notes itself on the
- * ended row, and only the CLI re-creating it opens a new run.
+ * The scheduler's reports of one loop, by task id (fixture 29, observation
+ * 52). Created starts its row, titled by its schedule; fired notes itself on
+ * it, status-less; deleted ends it: `completed` when `expired` (from the docs,
+ * not captured), else `stopped`. An unseen loop starts its row first. A fire
+ * after the adapter's own end notes itself on the ended row (whether a Stop
+ * deletes a loop is not captured); only the CLI re-creating it opens a new run.
  */
 export function scheduledTask(
   state: GrokNormalizerState,
