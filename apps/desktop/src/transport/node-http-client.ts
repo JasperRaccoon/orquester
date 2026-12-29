@@ -6,8 +6,9 @@ import type {
   HttpClientStreamHandle,
   HttpClientStreamHandlers
 } from "@orquester/ui";
+import { withRequestAbort } from "./request-abort";
 import { openBridgeStream } from "./stream-status";
-import { binaryBodyToArrayBuffer, withRequestAbort, type DesktopBridge } from "./unix-socket-transporter";
+import { binaryBodyToArrayBuffer, type DesktopBridge } from "./unix-socket-transporter";
 
 /**
  * HttpClient for the desktop runtime's remote (HTTP) transporter. The renderer
