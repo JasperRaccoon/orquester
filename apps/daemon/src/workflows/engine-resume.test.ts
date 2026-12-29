@@ -154,6 +154,30 @@ describe("engine: resume after a restart", () => {
     }
   });
 
+  test("a filtered secret stays redacted in a child that was running over the restart", async () => {
+    const env = restartable([
+      workflow("p", [T(), node("S", "workflow", { workflowId: "c", input: "{{ secrets.KEY | upper }}" })], [edge("T", "S")]),
+      workflow("c", [T(), node("A", "code")], [edge("T", "A")])
+    ]);
+    await env.shared.secrets.set("KEY", "s3cret-key", "p");
+    const first = env.boot();
+    const { runId } = await first.engine.run("p", {});
+    await flush();
+    await first.engine.stop();
+    env.shared.sandbox.vanish(env.shared.sandbox.last().handle.pid, {
+      code: 0,
+      signal: null,
+      timedOut: false,
+      stdoutBytes: 0,
+      stderrBytes: 0,
+      result: { ok: true, value: "given S3CRET-KEY" }
+    });
+    const second = env.boot();
+    await second.engine.resume();
+    await second.engine.waitForRun(runId!);
+    assert.equal((await blockOf(second, runId!, "S")).output, "given «secret:KEY | upper»");
+  });
+
   test("a child run is re-subscribed by its parent", async () => {
     const env = restartable([
       workflow("p", [T(), node("S", "workflow", { workflowId: "c" }), node("After", "code")], [edge("T", "S"), edge("S", "After")]),

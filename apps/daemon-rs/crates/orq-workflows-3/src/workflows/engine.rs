@@ -60,7 +60,7 @@ use orq_workflows_2::workflows::loops::state::{
     loop_namespace, node_loop_context, pending_interruptions, settle_interrupted_pass, storage_attempt,
 };
 use orq_workflows_2::workflows::run_context::{
-    ChildRunUnknownError, DEFAULT_ENGINE_LIMITS, EngineStoppedError, WaitNotSavedError, WorkflowEngineError, add_parent_secrets, block_timeout_ms, is_finished_block_status, json_text,
+    ChildRunUnknownError, DEFAULT_ENGINE_LIMITS, EngineStoppedError, WaitNotSavedError, WorkflowEngineError, add_parent_secrets, block_timeout_ms, filtered_secret_texts, is_finished_block_status, json_text,
     max_tries_of, output_preview, public_block, public_run, retry_delay_ms, sleep_until, to_run_summary,
 };
 // Gates, parked runs: their logic lives in gates/*; the hooks here are marked "gates:".
@@ -332,6 +332,14 @@ fn base_run(workflow: &Rc<Workflow>, run_id: &str, spec: &RunSpec, now: &str, re
         started_by: spec.started_by.clone(),
         ..PersistedRun::new(summary, workflow.clone(), Some(redact_payload(redactor, &spec.payload)))
     }
+}
+
+/// The filtered secret texts the block of `parent` that started `child` passed it: the run record holds none.
+fn secret_texts_from(parent: &ActiveRun, child: &PersistedRun) -> IndexMap<String, String> {
+    let Some(WorkflowTriggerPayload::Subworkflow(payload)) = &child.trigger_payload else { return IndexMap::new() };
+    let starter = parent.def.nodes.iter().find(|node| node.id == payload.parent_node_id);
+    let input = starter.and_then(|node| node.config_of::<SubWorkflowConfig>()?.input.as_deref());
+    input.map(|input| filtered_secret_texts(input, &parent.secrets)).unwrap_or_default()
 }
 
 /// `redactor.value(payload)`. Its `kind` tag is this build's own word, never a secret's to blank.
@@ -3593,10 +3601,13 @@ impl WorkflowRuntimeEngine {
         by_depth.sort_by_key(|a| a.run.borrow().depth);
         for a in by_depth {
             let Some(parent_run_id) = a.parent_run_id() else { continue };
+            let mut own = IndexMap::new();
             if let Some(parent) = self.active_run(&parent_run_id) {
                 parent.children.borrow_mut().insert(a.id());
+                own = secret_texts_from(&parent, &a.run.borrow());
             }
-            let secrets = Rc::new(self.chain_secrets(&a.secrets, Some(&parent_run_id)));
+            own.extend((*a.secrets).clone());
+            let secrets = Rc::new(self.chain_secrets(&own, Some(&parent_run_id)));
             a.redactor.replace(create_redactor(&secrets));
             a.redact_secrets.replace(secrets);
         }

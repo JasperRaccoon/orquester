@@ -99,6 +99,7 @@ import {
   addParentSecrets,
   blockTimeoutMs,
   DEFAULT_ENGINE_LIMITS,
+  filteredSecretTexts,
   isFinishedBlockStatus,
   jsonText,
   maxTriesOf,
@@ -2070,6 +2071,13 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     return union;
   };
 
+  /** The filtered secret texts the block of `parent` that started `child` passed it: the run record holds none. */
+  const secretTextsFrom = (parent: ActiveRun | undefined, child: PersistedRun): Record<string, string> => {
+    const payload = child.triggerPayload;
+    const starter = payload?.kind === "subworkflow" ? parent?.def.nodes.find((node) => node.id === payload.parentNodeId) : undefined;
+    return parent && starter?.type === "workflow" ? filteredSecretTexts(starter.config.input ?? "", parent.secrets) : {};
+  };
+
   const baseRun = (workflow: Workflow, runId: string, spec: RunSpec, now: string, redactor: SecretRedactor): PersistedRun => {
     const run: PersistedRun = {
       version: 1,
@@ -2681,8 +2689,9 @@ export function createWorkflowEngine(opts: WorkflowEngineOptions): WorkflowRunti
     const depthOf = (a: ActiveRun): number => (typeof a.run.depth === "number" ? a.run.depth : 0);
     for (const a of [...active.values()].sort((x, y) => depthOf(x) - depthOf(y))) {
       if (a.run.parentRunId === undefined) continue;
-      active.get(a.run.parentRunId)?.children.add(a.run.id);
-      a.redactSecrets = chainSecrets(a.secrets, a.run.parentRunId);
+      const parent = active.get(a.run.parentRunId);
+      parent?.children.add(a.run.id);
+      a.redactSecrets = chainSecrets({ ...secretTextsFrom(parent, a.run), ...a.secrets }, a.run.parentRunId);
       a.redactor = createRedactor(a.redactSecrets);
     }
     // (After the links: interrupting a block fails its run, which cancels the run's children.)

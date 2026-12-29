@@ -163,6 +163,27 @@ async fn a_process_gone_without_a_record_is_interrupted() {
     }
 }
 
+/// a filtered secret stays redacted in a child that was running over the restart
+#[rt::test]
+async fn a_filtered_secret_stays_redacted_in_a_child_that_was_running_over_the_restart() {
+    let sub = node("S", WorkflowNodeType::Workflow, json!({ "workflowId": "c", "input": "{{ secrets.KEY | upper }}" }));
+    let workflows = vec![
+        workflow("p", vec![t(), sub], vec![edge("T", "S")], None),
+        workflow("c", vec![t(), code_node("A")], vec![edge("T", "A")], None),
+    ];
+    let env = Env::new(workflows, "run");
+    let first = env.boot(execs![]);
+    first.secrets.set("KEY", "s3cret-key", Some("p")).await.unwrap();
+    let run_id = first.begin("p", json!({})).await;
+    flush().await;
+    first.engine.stop().await.unwrap();
+    first.sandbox.vanish(first.sandbox.last().handle.pid, Some(exit_with(SandboxResult::Ok { value: "given S3CRET-KEY".into() })));
+    let second = env.boot(execs![]);
+    second.engine.resume().await.unwrap();
+    second.ended(&run_id).await;
+    assert_eq!(block_of(&second, &run_id, "S").await["output"], "given «secret:KEY | upper»");
+}
+
 /// a child run is re-subscribed by its parent
 #[rt::test]
 async fn a_child_run_is_re_subscribed_by_its_parent() {
