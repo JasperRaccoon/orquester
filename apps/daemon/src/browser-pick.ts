@@ -17,11 +17,32 @@ const ATTR_ALLOW = new Set([
   "title", "placeholder", "for", "action", "method"
 ]);
 
-// The key may be quoted. After it: an Authorization's scheme word and value (`k=v` parameters included), a Cookie header's
-// every pair, or one value, quoted or a run. A run may follow a space, an auth scheme word or a quote; a space before a tag
-// ("Password: <input") has none.
-const SECRET_RE =
-  /(authorization)["']?\s*[=:]\s*[^\s&"'<]+[^\S\n]+(?:(?:[^\s,"'<=]*=)?"[^"<]*"|[^\s,"'<]+)(?:\s*,\s*[^\s,"'<=]+=(?:"[^"<]*"|[^\s,"'<]*))*|(cookie)["']?\s*:\s*[^\s;"'<=]+(?:=(?:"[^"<]*"|[^\s;"'<]*))?(?:(?:;[^\S\n]*)+[^\s;"'<=]+(?:=(?:"[^"<]*"|[^\s;"'<]*))?)*|(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)["']?\s*[=:](?:\s*(?:"(?=[^\s>"'<])(?:\\.|[^"\\<])*(?=")|'(?=[^\s>"'<])(?:\\.|[^'\\<])*(?='))|(?:\s*(?:bearer|basic|token)\s+|\s+(?=[^<]))?(?:["'](?=[^\s>"'<]))?[^&\s"']*)/gi;
+// The two spellings of a double quote: raw, or as outerHTML writes it inside an attribute.
+const QUOTE = String.raw`(?:"|&(?:quot|#34);)`;
+// A key's or value's quote, escaped any number of times.
+const QUOTE_MARK = String.raw`\\*(?:["']|&(?:quot|#34);)`;
+// What a cookie's value may hold besides plain characters: an escape; a string that opens after a separator (JSON, "x y"); a
+// quote inside a word. Any other quote encloses the header and ends it.
+const COOKIE_UNIT = String.raw`\\[^\n<]|(?<=[={\[,:(\s])(?:"[^"\n<]*(?:"|(?=[\n<]|$))|'[^'\n<]*(?:'|(?=[\n<]|$)))|(?<![={\[,:(\s])["'](?=[^\s>,)\]}])`;
+const COOKIE_PAIR = String.raw`(?=[^\s"'<=])(?:${COOKIE_UNIT}|(?<=[{\[,:])[^\S\n]+(?=[^\s<])|[^\s;\\"'<])+`;
+// After the key, which may be quoted: an Authorization's scheme word and value (`k=v` parameters included), a Cookie header's
+// every pair (up to the last `; name=` of its line, spaces or not), or one value, quoted or a run. A run may follow a space, an
+// auth scheme word or a quote; a space before a tag ("Password: <input") has none. A quoted value may be cut off by the text's end.
+const SECRET_RE = new RegExp(
+  [
+    String.raw`(authorization)["']?\s*[=:]\s*[^\s&"'<]+[^\S\n]+(?:(?:[^\s,"'<=]*=)?\\*"[^"<]*"|[^\s,"'<]+)(?:\s*,\s*[^\s,"'<=]+=(?:\\*"[^"<]*"|[^\s,"'<]*))*`,
+    String.raw`(cookie)["']?\s*:\s*(?=[^\s;"'<=])(?:(?:${COOKIE_UNIT}|[^\n\\"'<])*;[^\S\n]*(?=[^\s;"'<=]+=))?${COOKIE_PAIR}(?:(?:;[^\S\n]*)+${COOKIE_PAIR})*`,
+    String.raw`(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)(?:${QUOTE_MARK})?\s*[=:](?:\s*(?:` +
+      String.raw`"(?=[^\s>"'<])(?:\\.|[^"\\<])*(?="|$)|` +
+      String.raw`'(?=[^\s>"'<])(?:\\.|[^'\\<])*(?='|$)|` +
+      String.raw`&(?:quot|#34);(?=[^\s>"'<])(?:\\.|(?!${QUOTE})[^\\<])*(?=${QUOTE}|$)|` +
+      String.raw`\\${QUOTE}(?=[^\s>"'<\\])(?:\\\\(?:\\.|[^"\\<])|\\(?!${QUOTE})[^\\]|(?!${QUOTE})[^\\<])*(?=\\?${QUOTE}|$))` +
+      String.raw`|(?:\s*(?:bearer|basic|token)\s+|\s+(?=[^<]))?(?:${QUOTE_MARK}(?=[^\s>"'<]))?[^&\s"']*)`
+  ].join("|"),
+  "gi"
+);
+/** More than any field keeps, so that a hostile page's text cannot keep the pattern busy. */
+const REDACT_MAX = 4 * HTML_SNIPPET_MAX;
 
 const STYLE_PROPS = [
   "display", "position", "width", "height", "margin", "padding", "color",
@@ -40,7 +61,7 @@ function str(v: unknown, max: number): string {
   // secret straddling the cap boundary is still fully caught; strip control
   // chars at the same boundary so hostile page output can't inject into a PTY.
   return typeof v === "string"
-    ? v.replace(CONTROL_RE, "").replace(SECRET_RE, "$1$2$3=<redacted>").slice(0, max)
+    ? v.replace(CONTROL_RE, "").slice(0, REDACT_MAX).replace(SECRET_RE, "$1$2$3=<redacted>").slice(0, max)
     : "";
 }
 

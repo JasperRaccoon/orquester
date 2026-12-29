@@ -28,3 +28,24 @@ fn every_cookie_pair_any_scheme_and_a_quoted_key_are_redacted() {
     assert_eq!(snippet("{'Cookie': 'a=1; sid=SECRET', 'x': 1}"), "{'Cookie=<redacted>', 'x': 1}");
     assert_eq!(snippet("<input placeholder=\"Password:\"><p>Cookie: a=1; b=2</p>"), "<input placeholder=\"Password=<redacted>\"><p>Cookie=<redacted></p>");
 }
+
+/// a secret in JSON escaped as an attribute or as a string is redacted, also one cut off by the end
+#[test]
+fn a_secret_in_escaped_json_is_redacted() {
+    assert_eq!(snippet("<p data-p=\"{&quot;password&quot;:&quot;SEC RET&quot;,&quot;user&quot;:&quot;ann&quot;}\">"), "<p data-p=\"{&quot;password=<redacted>&quot;,&quot;user&quot;:&quot;ann&quot;}\">");
+    assert_eq!(snippet("{&#34;password&#34;:&#34;SEC\\&#34;RET&#34;}"), "{&#34;password=<redacted>&#34;}");
+    assert_eq!(snippet("{\\\"password\\\":\\\"SEC \\\\\\\"RET\\\",\\\"user\\\":\\\"ann\\\"}"), "{\\\"password=<redacted>\\\",\\\"user\\\":\\\"ann\\\"}");
+    assert_eq!(snippet("Authorization: Digest username=\\\"u\\\", response=\\\"SECRET\\\" next"), "Authorization=<redacted> next");
+    assert_eq!(snippet("{\"password\":\"SEC RET"), "{\"password=<redacted>");
+}
+
+/// a cookie's pairs after a value with quotes, spaces or JSON are redacted, up to the enclosing quote, tag or line end
+#[test]
+fn a_cookies_pairs_after_quotes_spaces_or_json_are_redacted() {
+    assert_eq!(snippet("Cookie: a=x y; sid=SECRET next"), "Cookie=<redacted> next");
+    assert_eq!(snippet("Cookie: p={\"a\":1}; sid=SECRET next"), "Cookie=<redacted> next");
+    assert_eq!(snippet("Cookie: a=1; p={\"k\": \"SEC RET\", \"l\":[\"x\"]} next"), "Cookie=<redacted> next");
+    assert_eq!(snippet("Cookie: a=it's; sid=SECRET\nHost: x; y=1"), "Cookie=<redacted>\nHost: x; y=1");
+    assert_eq!(snippet("\"Cookie: p={\\\"a\\\":\\\"b\\\"}; sid=SECRET\", \"x; y=1\""), "\"Cookie=<redacted>\", \"x; y=1\"");
+    assert_eq!(snippet("<a title=\"Cookie: a=1; sid=SECRET\" rel=\"x; y=1\">text; z=1</a>"), "<a title=\"Cookie=<redacted>\" rel=\"x; y=1\">text; z=1</a>");
+}

@@ -41,6 +41,33 @@ const STYLE_PROPS: &[&str] = &[
     "z-index",
 ];
 
+/// The two spellings of a double quote: raw, or as outerHTML writes it inside an attribute.
+const QUOTE: &str = r##"(?:"|&(?:quot|#34);)"##;
+/// A key's or value's quote, escaped any number of times.
+const QUOTE_MARK: &str = r##"\\*(?:["']|&(?:quot|#34);)"##;
+/// What a cookie's value may hold besides plain characters: an escape; a string that opens after a separator (JSON, "x y"); a quote
+/// inside a word. Any other quote encloses the header and ends it.
+const COOKIE_UNIT: &str = r##"\\[^\n<]|(?<=[={\[,:(\s])(?:"[^"\n<]*(?:"|(?=[\n<]|$))|'[^'\n<]*(?:'|(?=[\n<]|$)))|(?<![={\[,:(\s])["'](?=[^\s>,)\]}])"##;
+/// After the key, which may be quoted: an Authorization's scheme word and value (`k=v` parameters included), a Cookie header's every
+/// pair (up to the last `; name=` of its line, spaces or not), or one value, quoted or a run. A run may follow a space, an auth scheme
+/// word or a quote; a space before a tag ("Password: <input") has none. A quoted value may be cut off by the text's end.
+fn secret_pattern() -> String {
+    let pair = format!(r##"(?=[^\s"'<=])(?:{COOKIE_UNIT}|(?<=[{{\[,:])[^\S\n]+(?=[^\s<])|[^\s;\\"'<])+"##);
+    [
+        r##"(authorization)["']?\s*[=:]\s*[^\s&"'<]+[^\S\n]+(?:(?:[^\s,"'<=]*=)?\\*"[^"<]*"|[^\s,"'<]+)(?:\s*,\s*[^\s,"'<=]+=(?:\\*"[^"<]*"|[^\s,"'<]*))*|"##.to_owned(),
+        format!(r##"(cookie)["']?\s*:\s*(?=[^\s;"'<=])(?:(?:{COOKIE_UNIT}|[^\n\\"'<])*;[^\S\n]*(?=[^\s;"'<=]+=))?{pair}(?:(?:;[^\S\n]*)+{pair})*|"##),
+        format!(r##"(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)(?:{QUOTE_MARK})?\s*[=:](?:\s*(?:"##),
+        r##""(?=[^\s>"'<])(?:\\.|[^"\\<])*(?="|$)|"##.to_owned(),
+        r##"'(?=[^\s>"'<])(?:\\.|[^'\\<])*(?='|$)|"##.to_owned(),
+        format!(r##"&(?:quot|#34);(?=[^\s>"'<])(?:\\.|(?!{QUOTE})[^\\<])*(?={QUOTE}|$)|"##),
+        format!(r##"\\{QUOTE}(?=[^\s>"'<\\])(?:\\\\(?:\\.|[^"\\<])|\\(?!{QUOTE})[^\\]|(?!{QUOTE})[^\\<])*(?=\\?{QUOTE}|$))"##),
+        format!(r##"|(?:\s*(?:bearer|basic|token)\s+|\s+(?=[^<]))?(?:{QUOTE_MARK}(?=[^\s>"'<]))?[^&\s"']*)"##),
+    ]
+    .concat()
+}
+/// More than any field keeps, so that a hostile page's text cannot keep the pattern busy.
+const REDACT_MAX: i64 = 4 * HTML_SNIPPET_MAX;
+
 /// Without C0 and C1 control characters, `\t` and `\n` excepted: the picked payload is delivered into a PTY as a bracketed paste,
 /// and a raw ESC in page text (`\x1b[201~`) would end the paste and let the bytes after it run as typed keystrokes.
 fn strip_control(value: &str) -> String {
@@ -50,14 +77,9 @@ fn strip_control(value: &str) -> String {
 /// and a secret across the cut is still caught whole.
 fn text(value: Option<&Value>, max: i64) -> String {
     let Some(value) = value.and_then(Value::as_str) else { return String::new() };
-    // The key may be quoted. After it: an Authorization's scheme word and value (`k=v` parameters included), a Cookie header's
-    // every pair, or one value, quoted or a run. A run may follow a space, an auth scheme word or a quote; a space before a tag
-    // ("Password: <input") has none.
-    let secret = rt::re!(
-        r#"(authorization)["']?\s*[=:]\s*[^\s&"'<]+[^\S\n]+(?:(?:[^\s,"'<=]*=)?"[^"<]*"|[^\s,"'<]+)(?:\s*,\s*[^\s,"'<=]+=(?:"[^"<]*"|[^\s,"'<]*))*|(cookie)["']?\s*:\s*[^\s;"'<=]+(?:=(?:"[^"<]*"|[^\s;"'<]*))?(?:(?:;[^\S\n]*)+[^\s;"'<=]+(?:=(?:"[^"<]*"|[^\s;"'<]*))?)*|(access_token|api[_-]?key|authorization|cookie|csrf|password|secret|bearer|session[_-]?id)["']?\s*[=:](?:\s*(?:"(?=[^\s>"'<])(?:\\.|[^"\\<])*(?=")|'(?=[^\s>"'<])(?:\\.|[^'\\<])*(?='))|(?:\s*(?:bearer|basic|token)\s+|\s+(?=[^<]))?(?:["'](?=[^\s>"'<]))?[^&\s"']*)"#,
-        "gi"
-    );
-    str16::slice(&secret.replace(&strip_control(value), "$1$2$3=<redacted>"), 0, max).into_owned()
+    let secret = rt::re!(&secret_pattern(), "gi");
+    let read = strip_control(value);
+    str16::slice(&secret.replace(&str16::slice(&read, 0, REDACT_MAX), "$1$2$3=<redacted>"), 0, max).into_owned()
 }
 fn round(value: Option<&Value>) -> f64 {
     value.and_then(Value::as_f64).filter(|n| n.is_finite()).map_or(0.0, num::round)
