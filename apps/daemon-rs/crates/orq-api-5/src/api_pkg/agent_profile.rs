@@ -1191,7 +1191,8 @@ pub struct ProfilePluginPreviewResponse {
 
 /// `POST` (socket-only): would this MCP definition reach this daemon's `/mcp`? The values may hold a credential: the daemon
 /// compares them with its verifier and answers the reason only. `id`: the item's current values (read daemon-side) are
-/// checked too.
+/// checked too. `transportSwitched`: the item moves between stdio and remote, so of its current values only its environment
+/// references remain.
 pub const DAEMON_MCP_SERVERS_CHECK_ROUTE: &str = "/api/agent-profile/daemon-mcp-servers/check";
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -1205,6 +1206,8 @@ pub struct DaemonMcpCheckRequest {
     pub url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub values: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport_switched: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]

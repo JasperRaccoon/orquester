@@ -15,7 +15,7 @@
 //! the daemon sent. Chat callers may leave a value to the user (`{ask: true}`): it is typed in the card and goes from the card's answer
 //! to the write, never through the agent. Every result is bounded below the 60 000-byte cap and says what it cut.
 use super::agent_profile_preview::{
-    Agent, CLI_LABELS, McpChange, PROFILE_ACTIONS, ProfileAction, ProfileChange, ProfileClient, SecretInput, change_kind, edit_preview, profile_client, redact_url_credentials,
+    Agent, CLI_LABELS, McpChange, PROFILE_ACTIONS, ProfileAction, ProfileChange, ProfileClient, SecretInput, change_kind, dropped_update_fields, edit_preview, profile_client, redact_url_credentials,
     validate_changes, verify_pins,
 };
 use super::{set, set_text};
@@ -30,7 +30,7 @@ use orq_api_5::api_pkg::{
 use orq_mcp_1::mcp::errors::ToolError;
 use orq_mcp_1::mcp::result::{MAX_ECHO_CHARS, MAX_RESULT_BYTES, clip_text, fit_json_bytes, result_bytes};
 use orq_mcp_catalog_1::mcp::catalog::contract::{
-    AnyOrquesterTool, Audience, CallContext, DESTRUCTIVE, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolResultKind, ToolSpec,
+    AnyOrquesterTool, Audience, CallContext, DESTRUCTIVE, OrquesterTool, READ_ONLY, ScopeClaim, ScopeContext, ScopeReads, Tier, ToolAnnotations, ToolSpec,
     define_tool,
 };
 use rt::json::{self, Map, Value};
@@ -455,7 +455,6 @@ fn get_agent_profile() -> AnyOrquesterTool {
         toolset: ToolsetId::Reads,
         tier: Tier::Read.into(),
         annotations: READ_ONLY,
-        result_kind: ToolResultKind::Json,
     };
     let run = async |args: GetArgs, ctx: CallContext| {
         let client = profile_client(&*ctx.api);
@@ -677,6 +676,9 @@ fn merge_record(current: Option<&Map<String, Value>>, patch: Option<&Map<String,
 
 /// The whole draft an MCP update sends: the current definition with the patch applied (secrets by key only).
 fn mcp_update_draft(current: &McpServerView, patch: &McpChange, env: Option<&SecretPatch>, headers: Option<&SecretPatch>) -> Result<McpServerDraft> {
+    if let Some(dropped) = dropped_update_fields(patch, current.transport) {
+        return Err(invalid(dropped));
+    }
     let transport = patch.transport.unwrap_or(current.transport);
     let stdio = transport == McpTransport::Stdio;
     // What the server already holds, when it stays on the same side (stdio or remote).
@@ -1002,7 +1004,6 @@ fn edit_agent_profile() -> AnyOrquesterTool {
         tier: Tier::Admin.into(),
         // The most dangerous action deletes; a create (keep-both) is not idempotent.
         annotations: ToolAnnotations { idempotent_hint: Some(false), ..DESTRUCTIVE },
-        result_kind: ToolResultKind::Json,
     };
     let scope = async |args: EditArgs, ctx: ScopeContext| {
         // Batch validation before any card (and before anything is read).

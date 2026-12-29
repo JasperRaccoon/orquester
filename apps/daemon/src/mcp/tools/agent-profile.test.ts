@@ -1,8 +1,7 @@
 /**
- * The agent-profile family: the ported external tests (now `get_agent_profile`
- * / `edit_agent_profile`, run through the executor as an external caller: full
- * trust, no card) and the chat cases — batch validation before the card,
- * secret values only from the card, flagged values, daemon-pointing warnings,
+ * `get_agent_profile` / `edit_agent_profile` through the executor: external
+ * callers (full trust, no card), then chat callers: batch validation before the
+ * card, secret values only from the card, flagged values, daemon-pointing warnings,
  * preview completeness per item kind, pins and `PREVIEW_STALE`.
  */
 
@@ -41,7 +40,7 @@ function unwrap(result: Awaited<ReturnType<typeof executeToolCall>>): Record<str
   return structured;
 }
 
-/** An external caller: full trust, no card (the pre-catalog behaviour). */
+/** An external caller: full trust, no card. */
 async function call(api: FakeDaemonApi, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return unwrap(await executeToolCall({ approvals: null }, { name, arguments: args }, { caller: { kind: "external" }, api, signal: new AbortController().signal }));
 }
@@ -77,7 +76,7 @@ function noSecret(value: unknown, secret = SECRET) { assert.ok(!JSON.stringify(v
 const sectionsOf = (card: ApprovalRequest, kind: ApprovalPreviewSection["kind"]) => card.sections.filter((section) => section.kind === kind) as any[];
 
 // ---------------------------------------------------------------------------
-// get_agent_profile (ported reads)
+// get_agent_profile
 // ---------------------------------------------------------------------------
 
 test("get_agent_profile {}: every CLI's summary; mode arguments without agent are refused", async () => {
@@ -211,7 +210,7 @@ test("get_agent_profile {agent, instructions}: Unicode pages reassemble; {agent,
 });
 
 // ---------------------------------------------------------------------------
-// edit_agent_profile (ported writes, external callers)
+// edit_agent_profile (external callers)
 // ---------------------------------------------------------------------------
 
 test("edit_agent_profile: ambiguous, unsupported and malformed batches fail before any daemon request", async () => {
@@ -275,6 +274,23 @@ test("edit_agent_profile update: keep, replace, remove and add secrets without r
   await edit(api, "claude", { action: "update", id: "mcp:jira", mcp: { name: "jira-cloud", transport: "http", url: "https://jira.example/mcp", headers: { Authorization: SECRET } } });
   assert.deepEqual(request(api, "PUT", mcpPath).body, { revision: "item-r1", draft: { kind: "mcp", mcp: {
     name: "jira-cloud", transport: "http", url: "https://jira.example/mcp", headers: [{ key: "Authorization", value: SECRET }], advanced: { timeout: 60000 } } } });
+});
+
+test("edit_agent_profile update: fields the server's transport does not take are refused unless transport switches it", async () => {
+  const remote = { kind: "mcp", item: item("mcp", "jira"), mcp: { name: "jira", transport: "http", url: "https://jira.example/mcp" } };
+  for (const [detail, mcp] of [
+    [mcpDetail, { url: "https://jira.example/mcp", headers: { Authorization: "x" } }],
+    [remote, { command: "npx", args: ["jira"], env: { TOKEN: "x" } }]
+  ] as const) {
+    const api = new FakeDaemonApi().on("GET", base, reply(snapshot([item("mcp", "jira")]))).on("GET", mcpPath, reply(detail)).on("PUT", mcpPath, reply(mutation));
+    const change = { action: "update", id: "mcp:jira", mcp };
+    const refused = await rejects(edit(api, "claude", change), "INVALID_ARGUMENT");
+    assert.match(refused.message, /Pass mcp\.transport to switch the server/);
+    const port = new FakeApprovalPort();
+    await rejects(chat(api, port, { agent: "claude", changes: [change] }), "INVALID_ARGUMENT");
+    assert.equal(port.cards.length, 0);
+    assert.deepEqual(writes(api), []);
+  }
 });
 
 test("edit_agent_profile update: an external stale revision is sent as given; conflicts carry a fresh item, confirmed absence or the original refusal", async () => {
@@ -491,6 +507,32 @@ const skillFiles = {
     { path: "link", size: 4, sha256: "d".repeat(64), flag: "symlink", target: "/etc" }
   ]
 };
+
+test("chat: a server switched to the other transport is not checked with the URL it drops", async () => {
+  const remote = { kind: "mcp", item: item("mcp", "jira"), mcp: { name: "jira", transport: "http", url: "http://127.0.0.1:47831/mcp" } };
+  const api = new FakeDaemonApi().on("GET", base, reply(snapshot([item("mcp", "jira")]))).on("GET", mcpPath, reply(remote))
+    .on("POST", CHECK, reply({ reason: null })).on("PUT", mcpPath, reply(mutation));
+  await chat(api, new FakeApprovalPort(), { agent: "claude", changes: [{ action: "update", id: "mcp:jira", mcp: { transport: "stdio", command: "npx" } }] });
+  assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", values: ["npx"], transportSwitched: true });
+  await chat(api, new FakeApprovalPort(), { agent: "claude", changes: [{ action: "update", id: "mcp:jira", mcp: { transport: "sse" } }] });
+  assert.deepEqual(request(api, "POST", CHECK).body, { agent: "claude", id: "mcp:jira", name: "jira", url: "http://127.0.0.1:47831/mcp", values: [] });
+});
+
+test("chat: a hook update's card shows the timeout it changes and the matcher it removes", async () => {
+  const hookPath = `${base}/items/hook%3AStop`;
+  const api = new FakeDaemonApi().on("GET", base, reply(snapshot([item("hook", "Stop")])))
+    .on("GET", hookPath, reply({ kind: "hook", item: item("hook", "Stop"), hook: { event: "Stop", matcher: "Bash", command: "notify", timeoutSec: 5 } }))
+    .on("PUT", hookPath, reply(mutation));
+  const shown = async (hook: Record<string, unknown>) => {
+    const port = new FakeApprovalPort();
+    await chat(api, port, { agent: "claude", changes: [{ action: "update", id: "hook:Stop", hook }] });
+    const rows = sectionsOf(port.cards[0]!, "fields")[0].rows as { label: string; value: string }[];
+    return Object.fromEntries(rows.map((row) => [row.label, row.value]));
+  };
+  assert.deepEqual(await shown({ timeoutSec: 1 }), { Event: "Stop", Matcher: "Bash", Timeout: "1 s (was 5 s)" });
+  assert.deepEqual(await shown({ matcher: null, timeoutSec: null }), {
+    Event: "Stop", Matcher: "removed, so it runs on every such event (was Bash)", Timeout: "the default (was 5 s)" });
+});
 
 test("chat previews are complete per item kind: a copied skill as the target gets it, executables and binaries flagged with hashes", async () => {
   const copyPreview = `${base}/items/skill%3Ahandoff/copy-preview`;

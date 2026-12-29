@@ -2430,6 +2430,8 @@ An `update` change takes the object named after **the item's own kind** (`mcp`, 
 what changes**; everything you leave out keeps its current value:
 
 - a new `name` renames the item (`itemIds` has the new id, `previousId` the old);
+- fields of the other side (`url`, `headers` on a stdio server; `command`, `args`, `cwd`, `env` on an http/sse one)
+  are refused unless `transport` moves the server there;
 - **MCP `env` / `headers`: a key set to a string sets or replaces that value, a key set to `null`
   is removed, and every key you do not mention is kept as it is** (the tool sends it as
   `{key, keep: true}`, so its value never leaves the daemon). `args` replaces the whole list;

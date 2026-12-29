@@ -794,7 +794,8 @@ export interface ProfilePluginPreviewResponse {
 /**
  * `POST` (socket-only): would this MCP definition reach this daemon's `/mcp`? The values may hold
  * a credential: the daemon compares them with its verifier and answers the reason only.
- * `id`: the item's current values (read daemon-side) are checked too.
+ * `id`: the item's current values (read daemon-side) are checked too. `transportSwitched`: the item
+ * moves between stdio and remote, so of its current values only its environment references remain.
  */
 export const DAEMON_MCP_SERVERS_CHECK_ROUTE = "/api/agent-profile/daemon-mcp-servers/check";
 
@@ -804,6 +805,7 @@ export interface DaemonMcpCheckRequest {
   name: string;
   url?: string;
   values?: string[];
+  transportSwitched?: boolean;
 }
 
 export interface DaemonMcpCheckResponse {

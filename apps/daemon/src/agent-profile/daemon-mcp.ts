@@ -588,9 +588,11 @@ export function registerDaemonMcpServersRoutes(
       try {
         const current = await deps.current(body.agent, body.id);
         if (current) {
-          candidate.values.push(...current.values);
           candidate.envRefs.push(...current.envRefs);
-          if (candidate.url === undefined && current.url !== undefined) candidate.url = current.url;
+          if (body.transportSwitched !== true) {
+            candidate.values.push(...current.values);
+            if (candidate.url === undefined && current.url !== undefined) candidate.url = current.url;
+          }
         }
       } catch (error) {
         if (!(error instanceof AgentProfileError)) throw error;

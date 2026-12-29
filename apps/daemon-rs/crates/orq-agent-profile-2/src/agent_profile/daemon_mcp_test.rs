@@ -316,8 +316,12 @@ async fn routes_list_and_check() {
     write_json(&fx.homes.claude_json, json!({ "mcpServers": { "o": server } }));
     let detector = fx.detector(false, Vec::new(), None);
     let current: CurrentMcpCandidate = Rc::new(|_agent, id| {
-        let current = McpCandidate { name: "o".into(), values: vec![BEARER.into()], ..Default::default() };
-        Box::pin(async move { Ok((id == "mcp:o").then_some(current)) })
+        let current = match id.as_str() {
+            "mcp:o" => Some(McpCandidate { name: "o".into(), url: Some(LOOPBACK.into()), values: vec![BEARER.into()], ..Default::default() }),
+            "mcp:ref" => Some(McpCandidate { name: "ref".into(), env_refs: vec!["ORQ_TOKEN".into()], ..Default::default() }),
+            _ => None,
+        };
+        Box::pin(async move { Ok(current) })
     });
     let (local, remote) = (Fastify::new(FastifyOptions::default()), Fastify::new(FastifyOptions::default()));
     let deps = DaemonMcpServersRoutesDeps { detector: detector.clone(), mode: DaemonMcpRoutesMode::Local, current: Some(current) };
@@ -343,6 +347,9 @@ async fn routes_list_and_check() {
     for (payload, reason) in [
         (json!({ "agent": "claude", "name": "o", "values": ["nothing"] }), json!(null)),
         (json!({ "agent": "claude", "id": "mcp:o", "name": "o", "values": ["nothing"] }), json!("bearer")),
+        // Moved between stdio and remote: the current URL and values go, the environment references stay.
+        (json!({ "agent": "claude", "id": "mcp:o", "name": "o", "transportSwitched": true }), json!(null)),
+        (json!({ "agent": "claude", "id": "mcp:ref", "name": "ref", "transportSwitched": true }), json!("bearer")),
         (json!({ "agent": "claude", "name": "z", "url": LOOPBACK }), json!("url")),
     ] {
         assert_eq!(check(&local, payload).await.json().unwrap(), json!({ "reason": reason }));

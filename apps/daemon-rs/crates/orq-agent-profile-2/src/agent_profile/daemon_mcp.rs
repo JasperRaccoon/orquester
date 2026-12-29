@@ -682,9 +682,11 @@ async fn check_candidate(deps: &DaemonMcpServersRoutesDeps, request: &Request, r
     if let (Some(id), Some(current)) = (text("id").filter(|id| !id.is_empty()), &deps.current) {
         match current(agent, id.to_owned()).await {
             Ok(Some(current)) => {
-                candidate.values.extend(current.values);
                 candidate.env_refs.extend(current.env_refs);
-                candidate.url = candidate.url.or(current.url);
+                if body.get("transportSwitched") != Some(&Value::Bool(true)) {
+                    candidate.values.extend(current.values);
+                    candidate.url = candidate.url.or(current.url);
+                }
             }
             Ok(None) => {}
             // An item that cannot be read adds nothing.

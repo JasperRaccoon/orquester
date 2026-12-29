@@ -69,7 +69,7 @@ fn mutation() -> Value {
 fn unwrap(result: &CallToolResult) -> Result<Value, Value> {
     if is_error(result) { Err(body(result)) } else { Ok(body(result)) }
 }
-/// An external caller: full trust, no card (the pre-catalog behaviour).
+/// An external caller: full trust, no card.
 async fn call(api: &Api, name: &str, args: Value) -> Result<Value, Value> {
     unwrap(&execute(&approvals(None), api, EXTERNAL, name, args).await)
 }
@@ -438,6 +438,25 @@ async fn update_keeps_replaces_and_removes_secrets() {
     assert_eq!(sent(&api), json!({ "revision": "item-r1", "draft": { "kind": "mcp", "mcp": mcp } }));
 }
 
+/// edit_agent_profile update: fields the server's transport does not take are refused unless transport switches it
+#[rt::test]
+async fn update_refuses_the_other_transports_fields() {
+    let remote = remote_detail(item("mcp", "jira"), "https://jira.example/mcp");
+    for (detail, mcp) in [
+        (mcp_detail(), json!({ "url": "https://jira.example/mcp", "headers": { "Authorization": "x" } })),
+        (remote, json!({ "command": "npx", "args": ["jira"], "env": { "TOKEN": "x" } })),
+    ] {
+        let (api, port) = (fake(), FakeApprovalPort::new());
+        api.serve("GET", BASE, 200, snapshot([item("mcp", "jira")])).serve("GET", MCP_PATH, 200, detail).serve("PUT", MCP_PATH, 200, mutation());
+        let changes = json!([{ "action": "update", "id": "mcp:jira", "mcp": mcp }]);
+        let refused = rejects(edit(&api, "claude", changes.clone()).await, "INVALID_ARGUMENT");
+        assert_matches_re!(text_of(&refused, "message"), r"Pass mcp\.transport to switch the server");
+        rejects(chat(&api, &port, changes).await, "INVALID_ARGUMENT");
+        assert_eq!(card_count(&port), 0);
+        assert!(writes(&api).is_empty());
+    }
+}
+
 /// edit_agent_profile update: an external stale revision is sent as given; conflicts carry a fresh item, confirmed absence or the original refusal
 #[rt::test]
 async fn update_conflicts() {
@@ -715,6 +734,46 @@ async fn chat_an_updates_check_names_the_item() {
         "env": [{ "key": "TOKEN", "keep": true }, { "key": "EMAIL", "keep": true }, { "key": "REGION", "keep": true }], "advanced": { "timeout": 60000 },
     });
     assert_eq!(request(&api, "PUT", MCP_PATH)["body"], json!({ "revision": "item-r1", "draft": { "kind": "mcp", "mcp": mcp } }));
+}
+
+/// chat: a server switched to the other transport is not checked with the URL it drops
+#[rt::test]
+async fn chat_a_switched_server_is_not_checked_with_its_old_url() {
+    let api = fake();
+    let url = "http://127.0.0.1:47831/mcp";
+    api.serve("GET", BASE, 200, snapshot([item("mcp", "jira")]))
+        .serve("GET", MCP_PATH, 200, remote_detail(item("mcp", "jira"), url))
+        .serve("POST", CHECK, 200, json!({ "reason": null }))
+        .serve("PUT", MCP_PATH, 200, mutation());
+    let switched = json!([{ "action": "update", "id": "mcp:jira", "mcp": { "transport": "stdio", "command": "npx" } }]);
+    chat(&api, &FakeApprovalPort::new(), switched).await.unwrap();
+    let expected = json!({ "agent": "claude", "id": "mcp:jira", "name": "jira", "values": ["npx"], "transportSwitched": true });
+    assert_eq!(request(&api, "POST", CHECK)["body"], expected);
+    let same_side = json!([{ "action": "update", "id": "mcp:jira", "mcp": { "transport": "sse" } }]);
+    chat(&api, &FakeApprovalPort::new(), same_side).await.unwrap();
+    assert_eq!(request(&api, "POST", CHECK)["body"], json!({ "agent": "claude", "id": "mcp:jira", "name": "jira", "url": url, "values": [] }));
+}
+
+/// chat: a hook update's card shows the timeout it changes and the matcher it removes
+#[rt::test]
+async fn chat_a_hook_updates_card_shows_timeout_and_matcher() {
+    let api = fake();
+    let path = at("items/hook%3AStop");
+    let hook = json!({ "event": "Stop", "matcher": "Bash", "command": "notify", "timeoutSec": 5 });
+    api.serve("GET", BASE, 200, snapshot([item("hook", "Stop")]))
+        .serve("GET", &path, 200, json!({ "kind": "hook", "item": item("hook", "Stop"), "hook": hook }))
+        .serve("PUT", &path, 200, mutation());
+    for (hook, shown) in [
+        (json!({ "timeoutSec": 1 }), [("Event", "Stop"), ("Matcher", "Bash"), ("Timeout", "1 s (was 5 s)")]),
+        (
+            json!({ "matcher": null, "timeoutSec": null }),
+            [("Event", "Stop"), ("Matcher", "removed, so it runs on every such event (was Bash)"), ("Timeout", "the default (was 5 s)")],
+        ),
+    ] {
+        let port = FakeApprovalPort::new();
+        chat(&api, &port, json!([{ "action": "update", "id": "hook:Stop", "hook": hook }])).await.unwrap();
+        assert_eq!(rows(&port), shown.map(|(label, value)| json!({ "label": label, "value": value })));
+    }
 }
 
 /// chat previews are complete per item kind: a copied skill as the target gets it, executables and binaries flagged with hashes

@@ -4,12 +4,11 @@
 // slash commands and the global instruction file.
 //
 // - `get_agent_profile` (Read, `reads`): every CLI's summary; one CLI's items; one item; the
-//   instruction file (paged); a marketplace's plugins. Replaces `list_agent_profiles`,
-//   `get_agent_profile_item`, `get_agent_instructions`, `list_marketplace_plugins`.
+//   instruction file (paged); a marketplace's plugins.
 // - `edit_agent_profile` (Admin `agent-profile`, `agent-profile-editing`): a batch of ≤ 10 changes
 //   under ONE approval card for chat callers — every action, `import_scan` included (network egress
-//   to an arbitrary URL); never grantable; never for workflow-owned chats (the gate). Replaces the
-//   eight write tools. The card, its validation and its pins: `./agent-profile-preview.ts`.
+//   to an arbitrary URL); never grantable; never for workflow-owned chats (the gate). The card,
+//   its validation and its pins: `./agent-profile-preview.ts`.
 //
 // Every tool reaches the daemon's `agentProfileRoutes` through `DaemonApi` only. Secret values — an
 // MCP server's env and headers — are WRITE-ONLY: never returned, quoted or logged; a view names
@@ -45,10 +44,11 @@ import {
 
 import { defineTool, DESTRUCTIVE, READ_ONLY, type AnyOrquesterTool, type CallContext, type ScopeClaim } from "../catalog/contract.ts";
 import { ToolError } from "../errors.ts";
-import { clipText, fitJsonBytes, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
+import { clipText, fitJsonBytes, fitRows, MAX_ECHO_CHARS, MAX_RESULT_BYTES, resultBytes } from "../result.ts";
 import {
   CLI_LABELS,
   changeKind,
+  droppedUpdateFields,
   editPreview,
   isAsk,
   PROFILE_ACTIONS,
@@ -138,28 +138,6 @@ function mcpView(mcp: McpServerView): Record<string, unknown> {
   if (headers) view.headers = headers;
   if (mcp.advanced && Object.keys(mcp.advanced).length > 0) view.advanced = mcp.advanced;
   return view;
-}
-
-/** Keep the longest prefix of `rows` under the budget; names what it left out. */
-function fitRows(result: Record<string, unknown>, key: string, rows: unknown[], note: string, budget = PROFILE_RESULT_BUDGET): Record<string, unknown> {
-  result[key] = rows;
-  if (resultBytes(result) <= budget) return result;
-  const place = (n: number) => {
-    result[key] = rows.slice(0, n);
-    result.truncated = true;
-    result.omitted = rows.length - n;
-    result.note = note;
-  };
-  let lo = 0;
-  let hi = rows.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    place(mid);
-    if (resultBytes(result) <= budget) lo = mid;
-    else hi = mid - 1;
-  }
-  place(lo);
-  return result;
 }
 
 /**
@@ -321,7 +299,6 @@ const getAgentProfile = defineTool({
   tier: "read",
   scope: async () => GLOBAL_SCOPE(false),
   annotations: READ_ONLY,
-  resultKind: "json",
   async run(args, { api }) {
     const client = profileClient(api);
     const modes = (["itemId", "instructions", "marketplace"] as const).filter((key) => args[key] !== undefined && args[key] !== false);
@@ -472,6 +449,8 @@ function mergeRecord(current: Record<string, unknown> | undefined, patch: Record
 
 /** The whole draft an MCP update sends: the current definition with the patch applied (secrets by key only). */
 function mcpUpdateDraft(current: McpServerView, patch: McpChange, env: Record<string, string | null> | undefined, headers: Record<string, string | null> | undefined): McpServerDraft {
+  const dropped = droppedUpdateFields(patch, current.transport);
+  if (dropped !== null) throw new ToolError("INVALID_ARGUMENT", dropped);
   const transport = patch.transport ?? current.transport;
   const family = (t: McpTransport) => (t === "stdio" ? "stdio" : "remote");
   const carry = family(transport) === family(current.transport);
@@ -678,7 +657,6 @@ const editAgentProfile = defineTool({
   approval: async (args, ctx) => editPreview(args.agent, args.changes as ProfileChange[], ctx),
   // The most dangerous action deletes; a create (keep-both) is not idempotent.
   annotations: { ...DESTRUCTIVE, idempotentHint: false },
-  resultKind: "json",
   async run(args, ctx) {
     const changes = args.changes as ProfileChange[];
     validateChanges(args.agent, changes, ctx.caller);
