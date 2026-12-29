@@ -34,7 +34,7 @@ use orq_adapter_opencode_1::agent_host::adapters::opencode::session_tools::{
 };
 use orq_adapter_opencode_2::agent_host::adapters::opencode::semver::{meets_minimum_open_code_version, parse_semver};
 use orq_adapter_opencode_2::agent_host::adapters::opencode::snapshot::{
-    BuildSnapshotInput, OPENCODE_CAPABILITIES, OpenCodeInventory, UnusableSnapshotInput, build_snapshot, keep_non_empty, load_open_code_catalog,
+    BuildSnapshotInput, OPENCODE_CAPABILITIES, OpenCodeInventory, UnusableSnapshotInput, build_snapshot, load_open_code_catalog,
     load_open_code_inventory, model_context_limits, retain_workspace_snapshots, unusable_snapshot,
 };
 use orq_adapter_opencode_3::agent_host::adapters::opencode::box_launch::{
@@ -60,6 +60,7 @@ use orq_agent_host_session_tools_2::agent_host::session_tools::{SessionToolsLaun
 use orq_agent_host_support_1::agent_host::host_protocol::{HostThreadBox, HostThreadProfile};
 use orq_agent_host_support_1::agent_host::support::stderr::{ClassifyOptions, StderrCapture, StderrLineClass};
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
+use orq_agent_host_support_2::agent_host::support::workspace_snapshots::keep_non_empty;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AdapterCapabilities, AgentAdapterId, ApprovalDecision, ProviderSession, ProviderSnapshot,
     ProviderSnapshotStatus, RuntimeEvent, ThreadSnapshot, WorkspaceSnapshot,
@@ -576,8 +577,8 @@ impl OpenCodeAdapter {
             ..BuildSnapshotInput::new(&server.version, &checked_at, &inventory)
         });
         // A list this probe has none of keeps the previous snapshot's.
-        let slash_commands = keep_non_empty(&snapshot.slash_commands, previous.as_ref().map(|previous| &*previous.slash_commands));
-        let skills = keep_non_empty(&snapshot.skills, previous.as_ref().map(|previous| &*previous.skills));
+        let slash_commands = keep_non_empty(snapshot.slash_commands, previous.as_ref().map(|previous| &*previous.slash_commands));
+        let skills = keep_non_empty(snapshot.skills, previous.as_ref().map(|previous| &*previous.skills));
         let workspace =
             WorkspaceSnapshot { cwd: cwd.clone(), checked_at, slash_commands: slash_commands.clone(), skills: skills.clone(), origin: rt::Origin::new() };
         let mut overlays = self.workspace_snapshots.borrow_mut();
@@ -601,8 +602,8 @@ impl OpenCodeAdapter {
                 let snapshot = build_snapshot(BuildSnapshotInput { workspace_snapshots: overlays, ..input });
                 // The CLI has no `command.list` equivalent, so a machine-level probe keeps whatever commands the last server-backed probe found.
                 return ProviderSnapshot {
-                    slash_commands: keep_non_empty(&snapshot.slash_commands, previous.as_ref().map(|previous| &*previous.slash_commands)),
-                    skills: keep_non_empty(&snapshot.skills, previous.as_ref().map(|previous| &*previous.skills)),
+                    slash_commands: keep_non_empty(snapshot.slash_commands, previous.as_ref().map(|previous| &*previous.slash_commands)),
+                    skills: keep_non_empty(snapshot.skills, previous.as_ref().map(|previous| &*previous.skills)),
                     ..snapshot
                 };
             }

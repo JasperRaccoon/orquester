@@ -85,6 +85,7 @@ import { boxGrokPluginNames, grokBoxMcpServers, launchGrokInBox, type GrokBoxLau
 import { ACCOUNT_HOME_ENV_VAR } from "../../support/env.ts";
 import { McpAppSnapshotStore } from "../mcp-app-capture.ts";
 import { recordLeftoverWork, sweepLeftoverWork } from "../../support/leftover-work.ts";
+import { MAX_WORKSPACE_SNAPSHOTS } from "../../support/workspace-snapshots.ts";
 
 /** The registry ids this adapter serves. */
 const GROK_REF_IDS = ["grok"] as const;
@@ -157,9 +158,6 @@ export function pendingGrokSnapshot(checkedAt: string): ProviderSnapshot {
     capabilities: GROK_CAPABILITIES
   };
 }
-
-/** At most this many per-cwd overlays are retained. */
-const MAX_WORKSPACE_SNAPSHOTS = 16;
 
 /**
  * The home a probe uses before any session has named one. An EMPTY path is

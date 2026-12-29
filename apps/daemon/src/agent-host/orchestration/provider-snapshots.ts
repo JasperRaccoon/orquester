@@ -36,6 +36,7 @@ import type {
 import type { AdapterLogger } from "../adapter.ts";
 import type { ProviderSnapshotRegistry } from "../services.ts";
 import { AGENT_HOST_DEADLINES, withDeadline } from "../support/deadline.ts";
+import { MAX_WORKSPACE_SNAPSHOTS, keepNonEmpty } from "../support/workspace-snapshots.ts";
 import { ADAPTER_IDS, ADAPTER_PENDING_SNAPSHOTS, isAgentAdapterId } from "../adapters/index.ts";
 import { isPendingSnapshot } from "../adapters/pending.ts";
 import { AGENT_HOST_PROTOCOL_VERSION } from "../host-protocol.ts";
@@ -56,9 +57,6 @@ const PROVIDER_SNAPSHOT_REFRESH_INTERVAL_MS = 5 * 60_000;
  * able to turn every poll into filesystem traffic.
  */
 const PROVIDER_BIN_CHECK_INTERVAL_MS = 5_000;
-
-/** At most this many per-cwd overlays are retained per provider. */
-const MAX_WORKSPACE_SNAPSHOTS = 16;
 
 interface ProbeInput {
   cwd?: string;
@@ -562,18 +560,6 @@ export function createProviderSnapshotRegistry(
     const changed = store(merged);
     return { snapshot: merged, changed };
   };
-
-  /**
-   * "a probe that comes back empty never blanks a non-empty cached
-   * list". Per array and independently — a transient `EACCES` on a skills dir
-   * or a `skills/list` timeout recovers to `[]` while the command list is
-   * still good, so a combined `commands.length === 0 && skills.length === 0`
-   * guard lets exactly that case through.
-   */
-  const keepNonEmpty = <T>(next: readonly T[], previous: readonly T[] | undefined): T[] =>
-    next.length === 0 && previous !== undefined && previous.length > 0
-      ? [...previous]
-      : [...next];
 
   /** A per-cwd probe refreshes just that overlay, never the machine catalog. */
   const mergeWorkspaceOverlay = (

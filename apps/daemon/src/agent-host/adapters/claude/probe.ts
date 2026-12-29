@@ -26,6 +26,7 @@ import type {
 } from "@orquester/api/agent-chat";
 
 import { AGENT_HOST_DEADLINES, withDeadline } from "../../support/deadline.ts";
+import { MAX_WORKSPACE_SNAPSHOTS, keepNonEmpty } from "../../support/workspace-snapshots.ts";
 import type { ClaudeAdapterDeps } from "./deps.ts";
 import { pendingStatusMessage } from "../pending.ts";
 import { buildClaudeProbeOptions } from "./launch.ts";
@@ -432,13 +433,6 @@ export async function buildClaudeWorkspaceSnapshot(input: {
     slashCommands: [...(input.slashCommands ?? [])],
     skills
   };
-}
-
-/** At most 16 cwds are retained per provider, oldest evicted. */
-export const MAX_WORKSPACE_SNAPSHOTS = 16;
-
-function keepNonEmpty<T>(next: readonly T[], previous: readonly T[]): T[] {
-  return next.length === 0 && previous.length > 0 ? [...previous] : [...next];
 }
 
 export function mergeWorkspaceSnapshot(

@@ -23,6 +23,7 @@ use orq_adapter_opencode_1::agent_host::adapters::opencode::routes::{
 use orq_adapters_1::agent_host::adapters::pending::pending_status_message;
 use orq_agent_host_boxes_1::agent_host::adapter::SessionCatalog;
 use orq_agent_host_support_2::agent_host::support::deadline::AGENT_HOST_DEADLINES;
+use orq_agent_host_support_2::agent_host::support::workspace_snapshots::MAX_WORKSPACE_SNAPSHOTS;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AdapterCapabilities, AgentAdapterId, ModelCapabilities, ProviderAuth, ProviderAuthStatus, ProviderCompaction, ProviderModel,
     ProviderModelAutoCompact, ProviderOptionChoice, ProviderOptionDescriptor, ProviderSnapshot, ProviderSnapshotStatus,
@@ -440,18 +441,6 @@ pub fn build_snapshot(input: BuildSnapshotInput<'_>) -> ProviderSnapshot {
         origin: rt::Origin::new(),
     }
 }
-
-/// A probe that comes back **empty never blanks** a non-empty cached list. Applied to both arrays, for the machine snapshot and
-/// every workspace overlay.
-pub fn keep_non_empty<T: Clone>(next: &[T], previous: Option<&[T]>) -> Vec<T> {
-    match previous {
-        Some(previous) if next.is_empty() => previous.to_vec(),
-        _ => next.to_vec(),
-    }
-}
-
-/// At most 16 cwds are retained per provider, oldest evicted.
-pub const MAX_WORKSPACE_SNAPSHOTS: usize = 16;
 
 /// The newest [`MAX_WORKSPACE_SNAPSHOTS`] overlays, oldest first; the others leave `snapshots`. The map's order is the age, so a caller
 /// that refreshes a cwd removes its entry with `shift_remove` before it inserts the new one.

@@ -58,6 +58,7 @@ use orq_agent_host_support_2::agent_host::support::env::account_home_env_var;
 use orq_agent_host_support_2::agent_host::support::leftover_work::{
     LeftoverLaunch, SweepLeftoverWorkOptions, record_leftover_work, sweep_leftover_work,
 };
+use orq_agent_host_support_2::agent_host::support::workspace_snapshots::MAX_WORKSPACE_SNAPSHOTS;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AdapterCapabilities, AdapterGoalCommand, AdapterGoalSupport, AgentAdapterId, ApprovalDecision, GoalAction,
     MAX_TURN_INPUT_CHARS, McpAppCallToolResult, ProviderAuth, ProviderAuthStatus, ProviderCompaction, ProviderSession, ProviderSnapshot,
@@ -138,9 +139,6 @@ pub fn pending_grok_snapshot(checked_at: &str) -> ProviderSnapshot {
         origin: rt::Origin::new(),
     }
 }
-
-/// At most this many per-cwd overlays are retained.
-const MAX_WORKSPACE_SNAPSHOTS: usize = 16;
 
 /// The home a probe uses before any session has named one. An EMPTY path is deliberate: `support/env.rs` only sets `GROK_HOME` for a non-empty
 /// path, so this means "the CLI's own identity" rather than "an empty directory that looks logged out".

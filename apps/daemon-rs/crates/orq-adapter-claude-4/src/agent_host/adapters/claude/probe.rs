@@ -22,6 +22,7 @@ use orq_adapter_claude_2::agent_host::adapters::claude::models::{
 use orq_adapters_1::agent_host::adapters::pending::pending_status_message;
 use orq_agent_host_session_tools_1::agent_host::support::spawn::{ChildExitReason, SpawnProviderChildOptions};
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
+use orq_agent_host_support_2::agent_host::support::workspace_snapshots::{MAX_WORKSPACE_SNAPSHOTS, keep_non_empty};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AdapterCapabilities, AdapterGoalCommand, AdapterGoalSupport, AgentAdapterId, GoalAction, ProviderAuth, ProviderAuthStatus, ProviderCompaction,
     ProviderSnapshot, ProviderSnapshotStatus, SessionModelSwitch, SlashCommand, SlashCommandInput, WorkspaceSnapshot,
@@ -395,13 +396,6 @@ pub async fn build_claude_workspace_snapshot(input: BuildClaudeWorkspaceSnapshot
     WorkspaceSnapshot { cwd: input.cwd, checked_at: input.checked_at, slash_commands: input.slash_commands.unwrap_or_default(), skills, origin: rt::Origin::new() }
 }
 
-/// At most 16 cwds are retained per provider, oldest evicted.
-pub const MAX_WORKSPACE_SNAPSHOTS: usize = 16;
-
-fn keep_non_empty<T: Clone>(next: Vec<T>, previous: &[T]) -> Vec<T> {
-    if next.is_empty() { previous.to_vec() } else { next }
-}
-
 /// `existing` with `next` last in place of its cwd's row, the oldest past [`MAX_WORKSPACE_SNAPSHOTS`] evicted. A probe that comes back empty
 /// never blanks a non-empty cached list, `slash_commands` and `skills` each on their own, so a transient failure on one
 /// cannot discard the other.
@@ -409,8 +403,8 @@ pub fn merge_workspace_snapshot(existing: &[WorkspaceSnapshot], next: WorkspaceS
     let merged = match existing.iter().find(|entry| entry.cwd == next.cwd) {
         None => next,
         Some(previous) => WorkspaceSnapshot {
-            slash_commands: keep_non_empty(next.slash_commands, &previous.slash_commands),
-            skills: keep_non_empty(next.skills, &previous.skills),
+            slash_commands: keep_non_empty(next.slash_commands, Some(&previous.slash_commands)),
+            skills: keep_non_empty(next.skills, Some(&previous.skills)),
             cwd: next.cwd,
             checked_at: next.checked_at,
             origin: next.origin,

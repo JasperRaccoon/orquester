@@ -19,6 +19,7 @@ use orq_agent_host_boxes_1::agent_host::adapter::AdapterLogger;
 use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::{Clock, SerialQueue, create_serial_queue, system_clock};
 use orq_agent_host_support_1::agent_host::host_protocol::AGENT_HOST_PROTOCOL_VERSION;
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
+use orq_agent_host_support_2::agent_host::support::workspace_snapshots::{MAX_WORKSPACE_SNAPSHOTS, keep_non_empty};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AdapterCapabilities, AgentAdapterId, ProviderAuth, ProviderAuthStatus, ProviderSnapshot, ProviderSnapshotStatus, ProviderUsageLimits,
     ProviderUsageWindow, RuntimeEvent, WorkspaceSnapshot,
@@ -43,9 +44,6 @@ const PROVIDER_SNAPSHOT_REFRESH_INTERVAL_MS: i64 = 5 * 60_000;
 /// binary self-healing without a watcher, a timer or a client that knows to ask. It is still rate-limited per adapter: a client polling provider status
 /// must not be able to turn every poll into filesystem traffic.
 const PROVIDER_BIN_CHECK_INTERVAL_MS: i64 = 5_000;
-
-/// At most this many per-cwd overlays are retained per provider.
-const MAX_WORKSPACE_SNAPSHOTS: usize = 16;
 
 /// The current on-disk cache format. v1 carried no identity and is discarded.
 const PROVIDER_SNAPSHOT_CACHE_VERSION: i64 = 2;
@@ -289,15 +287,6 @@ fn snapshots_equal(left: &ProviderSnapshot, right: &ProviderSnapshot) -> bool {
     strip(left) == strip(right)
 }
 
-/// "a probe that comes back empty never blanks a non-empty cached list". Per array and independently: a transient `EACCES` on a skills dir or a
-/// `skills/list` timeout recovers to `[]` while the command list is still good, so a combined "both are empty" guard lets exactly that case through.
-fn keep_non_empty<T: Clone>(next: Vec<T>, previous: Option<&Vec<T>>) -> Vec<T> {
-    match previous {
-        Some(previous) if next.is_empty() => previous.clone(),
-        _ => next,
-    }
-}
-
 /// A per-cwd probe refreshes just that overlay, never the machine catalog.
 fn merge_workspace_overlay(previous: Option<&ProviderSnapshot>, fresh: ProviderSnapshot, cwd: Option<&str>) -> ProviderSnapshot {
     let Some(cwd) = cwd else {
@@ -305,8 +294,8 @@ fn merge_workspace_overlay(previous: Option<&ProviderSnapshot>, fresh: ProviderS
         // we already hold unless it brought its own.
         let kept = previous.filter(|_| fresh.workspace_snapshots.is_none()).and_then(|previous| previous.workspace_snapshots.clone());
         return ProviderSnapshot {
-            slash_commands: keep_non_empty(fresh.slash_commands, previous.map(|previous| &previous.slash_commands)),
-            skills: keep_non_empty(fresh.skills, previous.map(|previous| &previous.skills)),
+            slash_commands: keep_non_empty(fresh.slash_commands, previous.map(|previous| &*previous.slash_commands)),
+            skills: keep_non_empty(fresh.skills, previous.map(|previous| &*previous.skills)),
             origin: if kept.is_some() { fresh.origin.then("workspaceSnapshots") } else { fresh.origin },
             workspace_snapshots: fresh.workspace_snapshots.or(kept),
             ..fresh
@@ -324,8 +313,8 @@ fn merge_workspace_overlay(previous: Option<&ProviderSnapshot>, fresh: ProviderS
     let kept = base.workspace_snapshots.iter().flatten().filter(|entry| entry.cwd != cwd).cloned();
     let previous_overlay = previous.and_then(|previous| previous.workspace_snapshots.iter().flatten().find(|entry| entry.cwd == cwd));
     let effective = WorkspaceSnapshot {
-        slash_commands: keep_non_empty(overlay.slash_commands, previous_overlay.map(|entry| &entry.slash_commands)),
-        skills: keep_non_empty(overlay.skills, previous_overlay.map(|entry| &entry.skills)),
+        slash_commands: keep_non_empty(overlay.slash_commands, previous_overlay.map(|entry| &*entry.slash_commands)),
+        skills: keep_non_empty(overlay.skills, previous_overlay.map(|entry| &*entry.skills)),
         ..overlay
     };
     let origin = if base.workspace_snapshots.is_some() { base.origin.clone() } else { base.origin.then("workspaceSnapshots") };

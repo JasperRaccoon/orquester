@@ -51,6 +51,7 @@ use orq_agent_host_session_tools_1::agent_host::support::spawn::{SpawnProviderCh
 use orq_agent_host_session_tools_2::agent_host::session_tools::{SessionToolsLaunch, issue_session_tools_grant, launch_home_key};
 use orq_agent_host_support_1::agent_host::host_protocol::HostThreadProfile;
 use orq_agent_host_support_2::agent_host::support::deadline::{AGENT_HOST_DEADLINES, DeadlineOptions, with_deadline};
+use orq_agent_host_support_2::agent_host::support::workspace_snapshots::{MAX_WORKSPACE_SNAPSHOTS, keep_non_empty};
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
     AccountHome, AccountHomeKind, AdapterCapabilities, AgentAdapterId, ApprovalDecision, McpAppCallToolResult, ProviderSession, ProviderSnapshot,
     ProviderSnapshotStatus, RuntimeEvent, ThreadSnapshot, WorkspaceSnapshot,
@@ -68,8 +69,6 @@ const CODEX_REF_ID: &str = "codex";
 const SNAPSHOT_TTL_MS: i64 = 5 * 60_000;
 /// The apps whose model context one thread keeps for its next turn.
 const MAX_APP_CONTEXTS_PER_THREAD: usize = 16;
-/// At most this many cwds per provider, oldest evicted. *T3: `apps/server/src/provider/Layers/ProviderRegistry.ts:80-100`.*
-const MAX_WORKSPACE_SNAPSHOTS: usize = 16;
 
 /// The handlers of a short-lived `codex app-server`, a probe's or a fork's: they answer no server request and ignore everything else.
 struct ThrowawayPeerHandlers {
@@ -817,25 +816,15 @@ fn merge_snapshot(previous: Option<&ProviderSnapshot>, mut next: ProviderSnapsho
         if probe_failed(&next) {
             next.version = previous.version.clone();
         }
-        if next.models.is_empty() {
-            next.models = previous.models.clone();
-        }
-        if next.slash_commands.is_empty() {
-            next.slash_commands = previous.slash_commands.clone();
-        }
-        if next.skills.is_empty() {
-            next.skills = previous.skills.clone();
-        }
+        next.models = keep_non_empty(next.models, Some(&previous.models));
+        next.slash_commands = keep_non_empty(next.slash_commands, Some(&previous.slash_commands));
+        next.skills = keep_non_empty(next.skills, Some(&previous.skills));
         overlays.extend(previous.workspace_snapshots.iter().flatten().map(|entry| (entry.cwd.clone(), entry.clone())));
     }
     for mut entry in next.workspace_snapshots.iter().flatten().cloned() {
         if let Some(existing) = overlays.get(&entry.cwd) {
-            if entry.skills.is_empty() {
-                entry.skills = existing.skills.clone();
-            }
-            if entry.slash_commands.is_empty() {
-                entry.slash_commands = existing.slash_commands.clone();
-            }
+            entry.skills = keep_non_empty(entry.skills, Some(&existing.skills));
+            entry.slash_commands = keep_non_empty(entry.slash_commands, Some(&existing.slash_commands));
         }
         probed_cwds.retain(|cwd| *cwd != entry.cwd);
         probed_cwds.push(entry.cwd.clone());
