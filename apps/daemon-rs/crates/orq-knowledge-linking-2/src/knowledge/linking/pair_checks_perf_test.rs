@@ -92,6 +92,7 @@ async fn candidates_at_3000_entries_are_bounded_and_yield() {
     // Entry vectors are computed once by the index, before the measurement.
     let rows: Vec<Rc<[f32]>> = ids.iter().map(|id| index.entry_vector(id).unwrap()).collect();
     let view = View { index, concepts };
+    // TS allows 20 scans; an unoptimized build spends more on a slice's name comparisons against a scan's arithmetic. A search that never yields takes hundreds.
     let slice_budget = cpu_floor(|| {
         let mut sum = 0.0;
         for row in &rows {
@@ -100,7 +101,7 @@ async fn candidates_at_3000_entries_are_bounded_and_yield() {
             }
         }
         sum
-    }) * 20.0;
+    }) * 40.0;
     let baseline = heap_used();
     let clock = work_clock(1_024);
     let seen = Rc::new(Turns { running: Cell::new(true), turns: Cell::new(0), last: Cell::new(cpu()), max_gap: Cell::new(0.0), peak: Cell::new(baseline) });
@@ -137,7 +138,7 @@ async fn candidates_at_3000_entries_are_bounded_and_yield() {
     assert!(candidates.iter().all(|c| c.reason == PairCandidateReason::Negation), "close pairs whose claims turn each other around come first");
     assert!(seen.turns.get() > 20, "the event loop turned {} times", seen.turns.get());
     let max_gap = seen.max_gap.get();
-    assert!(max_gap < slice_budget, "longest slice {max_gap:.1} CPU ms exceeds {slice_budget:.1} CPU ms (20 vector scans)");
+    assert!(max_gap < slice_budget, "longest slice {max_gap:.1} CPU ms exceeds {slice_budget:.1} CPU ms (40 vector scans)");
     // Every pair both ways (the old neighbour lists) would be 9 million objects, several hundred MB.
     let grown = (peak - baseline) as f64 / 2f64.powi(20);
     assert!(grown < 150.0, "the heap grew by {grown:.0} MB");
