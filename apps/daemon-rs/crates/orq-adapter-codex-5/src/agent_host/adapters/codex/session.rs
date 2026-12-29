@@ -205,10 +205,8 @@ pub struct CodexSession {
     profile_skills_config: RefCell<CodexThreadConfig>,
     /// A profile thread's skills as its last start listed them, minus the switched-off ones.
     profile_skills: RefCell<Option<Vec<Skill>>>,
-    /// The excerpt must be redacted before it leaves the host: home paths collapsed to `~` as well as token masking. The redaction
-    /// only collapses the dirs it is handed, so the account home and the daemon HOME are both passed, or every Codex warning leaks
+    /// The account home and the daemon HOME, collapsed to `~` in what leaves the host: without both every Codex warning leaks
     /// `/var/lib/orquester/daemon/agent-accounts/codex/<accountId>/home/...` (which also discloses the account id) into `events.ndjson`.
-    /// The account home and the daemon HOME, collapsed to `~` in what leaves the host.
     home_dirs: Vec<String>,
     stderr: StderrCapture,
     pending_approvals: RefCell<IndexMap<String, ParkedRequest<ApprovalDecision>>>,
