@@ -15,9 +15,15 @@ fn daemon_json_gives_the_loopback_endpoint_and_config_file() {
     assert_eq!(parse_daemon_info("{"), None);
 }
 
-/// agent-device: a stop during a start stops the daemon once that start ended
-#[rt::test]
-async fn a_stop_during_a_start_stops_the_daemon_once_that_start_ended() {
+/// A daemon whose start command goes on until `answer`.
+struct Starting {
+    daemon: Rc<AgentDeviceDaemon>,
+    calls: Rc<RefCell<Vec<String>>>,
+    start: Promise<rt::Result<()>>,
+    answer: Deferred<()>,
+    _dir: rt::testing::TempDir,
+}
+async fn starting_daemon() -> Starting {
     let dir = rt::testing::temp_dir("orq-agent-device-");
     let calls: Rc<RefCell<Vec<String>>> = Rc::default();
     let (asked, answer) = (Deferred::<()>::new(), Deferred::<()>::new());
@@ -44,11 +50,28 @@ async fn a_stop_during_a_start_stops_the_daemon_once_that_start_ended() {
         executor: None,
         endpoint: None,
     });
-    let starting = daemon.ensure(None);
+    let start = daemon.ensure(None);
     asked.promise().await;
+    Starting { daemon, calls, start, answer, _dir: dir }
+}
+
+/// agent-device: a stop during a start stops the daemon once that start ended
+#[rt::test]
+async fn a_stop_during_a_start_stops_the_daemon_once_that_start_ended() {
+    let Starting { daemon, calls, start, answer, _dir } = starting_daemon().await;
     let stopping = rt::spawn(async move { daemon.stop().await });
     answer.resolve(());
-    assert!(starting.await.unwrap_err().message().contains("did not start"));
+    assert!(start.await.unwrap_err().message().contains("did not start"));
     stopping.await.unwrap();
     assert_eq!(*calls.borrow(), ["devices", "started", "daemon"]);
+}
+
+/// agent-device: a shutdown during a start does not wait for it
+#[rt::test]
+async fn a_shutdown_during_a_start_does_not_wait_for_it() {
+    let Starting { daemon, calls, start, answer, _dir } = starting_daemon().await;
+    daemon.close().await.unwrap();
+    assert_eq!(*calls.borrow(), ["devices"]);
+    answer.resolve(());
+    assert!(start.await.is_err());
 }

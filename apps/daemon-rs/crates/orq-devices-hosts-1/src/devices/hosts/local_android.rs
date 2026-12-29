@@ -460,7 +460,7 @@ impl LocalAndroidHost {
         if let Some(starting) = starting {
             let _ = starting.await;
         }
-        self.stop_services().await;
+        self.stop_services(self.agent_device.stop()).await;
         self.close_state().await;
         Ok(())
     }
@@ -505,10 +505,10 @@ impl LocalAndroidHost {
             timer.clear();
         }
     }
-    /// The hub, the agent-device daemon and the adb server.
-    async fn stop_services(&self) {
+    /// The hub, the agent-device daemon (by `stop_agent_device`) and the adb server.
+    async fn stop_services(&self, stop_agent_device: impl Future<Output = rt::Result<()>>) {
         let _ = self.hub.stop().await;
-        let _ = self.agent_device.stop().await;
+        let _ = stop_agent_device.await;
         let _ = self.run_adb(&["kill-server"], 10_000).await;
     }
     async fn close_state(&self) {
@@ -1345,7 +1345,7 @@ impl DeviceHost for LocalAndroidHost {
         self.clear_timers();
         if self.emulators.borrow().is_empty() {
             // Nothing to reattach to: leave nothing running.
-            self.stop_services().await;
+            self.stop_services(self.agent_device.close()).await;
         } else {
             self.hub.detach();
         }

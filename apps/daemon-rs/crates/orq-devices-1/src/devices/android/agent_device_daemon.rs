@@ -146,6 +146,11 @@ impl AgentDeviceDaemon {
         fs::rm(&self.deps.config_path, RmOptions::FORCE).await
     }
 
+    /// Orquester shuts down: [`Self::stop`], but a start in flight is not waited for. The next run finds the daemon it starts.
+    pub async fn close(&self) -> rt::Result<()> {
+        if self.starting.borrow().is_some() { Ok(()) } else { self.stop().await }
+    }
+
     fn failed(&self, message: String) -> Error {
         self.last_error.replace(Some(message.clone()));
         Error::new(message)

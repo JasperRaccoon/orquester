@@ -250,7 +250,7 @@ export class LocalAndroidHost implements DeviceHost {
     if (this.emulators.size === 0) {
       // Nothing to reattach to: leave nothing running.
       await this.hub.stop().catch(() => undefined);
-      await this.agentDevice.stop().catch(() => undefined);
+      await this.agentDevice.close().catch(() => undefined);
       await this.exec(adbPath(this.layout.sdk), ["kill-server"], { env: this.env, timeoutMs: 10_000 }).catch(() => undefined);
     } else {
       this.hub.detach();

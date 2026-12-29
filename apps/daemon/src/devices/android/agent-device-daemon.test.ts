@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { AgentDeviceDaemon, agentDeviceConfig, parseDaemonInfo } from "./agent-device-daemon.ts";
 
@@ -15,7 +15,8 @@ test("agent-device: daemon.json → loopback endpoint; the --config file holds t
   assert.equal(parseDaemonInfo("{"), null);
 });
 
-test("agent-device: a stop during a start stops the daemon once that start ended", async (t) => {
+/** A daemon whose start command, once `asked`, goes on until `answer`. */
+async function startingDaemon(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "orq-agent-device-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const calls: string[] = [];
@@ -42,8 +43,21 @@ test("agent-device: a stop during a start stops the daemon once that start ended
   });
   const starting = assert.rejects(daemon.ensure(), /did not start/);
   await asked;
+  return { daemon, calls, starting, answer };
+}
+
+test("agent-device: a stop during a start stops the daemon once that start ended", async (t) => {
+  const { daemon, calls, starting, answer } = await startingDaemon(t);
   const stopping = daemon.stop();
   answer();
   await Promise.all([starting, stopping]);
   assert.deepEqual(calls, ["devices", "started", "daemon"]);
+});
+
+test("agent-device: a shutdown during a start does not wait for it", async (t) => {
+  const { daemon, calls, starting, answer } = await startingDaemon(t);
+  await daemon.close();
+  assert.deepEqual(calls, ["devices"]);
+  answer();
+  await starting;
 });

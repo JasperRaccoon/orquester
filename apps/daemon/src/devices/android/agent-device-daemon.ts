@@ -114,6 +114,11 @@ export class AgentDeviceDaemon {
     await rm(this.deps.configPath, { force: true });
   }
 
+  /** Orquester shuts down: {@link stop}, but a start in flight is not waited for. The next run finds the daemon it starts. */
+  async close(): Promise<void> {
+    if (!this.starting) await this.stop();
+  }
+
   private async doEnsure(signal?: AbortSignal): Promise<void> {
     const existing = await this.readInfo();
     if (existing && (await this.healthy(existing))) {
