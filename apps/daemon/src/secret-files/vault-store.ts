@@ -53,8 +53,8 @@ export type VaultCloneRecord = SecretVaultCloneRecordConfig;
 
 /**
  * One vault. `retired`: files no longer managed, their history kept for manual recovery (it counts as blob
- * references and is capped like a managed file's);
- * `excluded`: candidate paths the user turned off; `clones`: keyed by project directory (as `ProjectSummary.path`).
+ * references and is capped like a managed file's). `excluded`: candidate paths the user turned off.
+ * `clones`: keyed by project directory (as `ProjectSummary.path`).
  */
 export type VaultRecord = SecretVaultRecordConfig;
 
