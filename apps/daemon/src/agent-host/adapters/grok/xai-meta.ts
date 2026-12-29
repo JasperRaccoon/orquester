@@ -9,12 +9,7 @@
  */
 
 import type { XaiToolMeta } from "./acp/_generated/xai.ts";
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
+import { asRecord as record } from "./normalizer-state.ts";
 
 function finiteNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
