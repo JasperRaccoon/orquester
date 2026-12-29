@@ -13,7 +13,7 @@
  * captions (each keeps its accessible name).
  */
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   Check,
   CloudOff,
@@ -30,13 +30,11 @@ import {
   X
 } from "lucide-react";
 
-import { WORKFLOW_LIMITS } from "@orquester/api";
-
 import { cn } from "../../../lib/cn";
 import type { EditorSaveState } from "../../../lib/workflows/editor-store";
 import { ActivityPulse } from "../../ui/activity-pulse";
 import { Glide } from "../../ui/glide";
-import { SwitchTrack } from "../EditorToolbar";
+import { SwitchTrack, useWorkflowNameField } from "../EditorToolbar";
 import { ActionSheet } from "./WorkflowSheet";
 
 export type PhoneEditorView = "steps" | "canvas" | "runs";
@@ -89,17 +87,8 @@ const SaveLine: React.FC<{ state: EditorSaveState; onRetry: () => void }> = ({ s
 };
 
 export const PhoneTopBar: React.FC<PhoneTopBarProps> = (props) => {
-  const [text, setText] = useState(props.name);
-  const focused = useRef(false);
+  const { inputProps } = useWorkflowNameField(props.name, props.onRename);
   const [menu, setMenu] = useState(false);
-  useEffect(() => {
-    if (!focused.current) setText(props.name);
-  }, [props.name]);
-  const commit = (): void => {
-    const next = text.trim();
-    if (next.length === 0) setText(props.name);
-    else if (next !== props.name) props.onRename(next.slice(0, WORKFLOW_LIMITS.maxNameLength));
-  };
   const blocked = !props.enabled && props.enableRefusal !== null;
   return (
     <div className="flex h-14 min-w-0 shrink-0 items-center gap-1 border-b border-neutral-800 bg-neutral-950 px-1 short:h-12">
@@ -120,25 +109,10 @@ export const PhoneTopBar: React.FC<PhoneTopBarProps> = (props) => {
       )}
       <div className="min-w-0 flex-1" title={props.name}>
         <input
-          value={text}
+          {...inputProps}
           readOnly={props.readOnly}
           aria-label="Workflow name"
-          maxLength={WORKFLOW_LIMITS.maxNameLength}
           enterKeyHint="done"
-          onFocus={() => {
-            focused.current = true;
-          }}
-          onChange={(event) => setText(event.target.value)}
-          onBlur={() => {
-            focused.current = false;
-            commit();
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              (event.target as HTMLInputElement).blur();
-            }
-          }}
           className="peer block h-7 w-full min-w-0 truncate rounded-md border border-transparent bg-transparent px-1 text-base font-semibold text-neutral-50 transition-colors focus:border-accent focus:bg-neutral-900 focus:text-clip focus:outline-none"
         />
         {/* The name keeps its touch height, so this line tucks under it, and gives way to its frame while it is edited. */}
