@@ -50,6 +50,7 @@ import {
   type UpdateSessionProfileRequest
 } from "@orquester/api";
 import { AgentProfileError } from "../agent-profile/errors.ts";
+import { NAME_MAX, isRecord, objectBody, optionalString, stringField } from "../agent-profile/request-fields.ts";
 import {
   acceptRawBody,
   declaredLengthExceedsCap,
@@ -104,7 +105,6 @@ export interface SessionProfileRouteDeps {
 /** A JSON body carrying a skill, a command or the instructions: room for large markdown. */
 const BODY_LIMIT = 4 * 1024 * 1024;
 const TEXT_MAX = BODY_LIMIT;
-const NAME_MAX = 256;
 const ID_MAX = 128;
 const URL_MAX = 4096;
 const LIST_MAX = 500;
@@ -466,41 +466,6 @@ function sendError(request: FastifyRequest, reply: FastifyReply, error: unknown)
 // ---------------------------------------------------------------------------
 
 const invalid = sessionProfileErrors.invalid;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function objectBody(body: unknown): Record<string, unknown> {
-  if (!isRecord(body)) throw invalid("The request body must be a JSON object.");
-  return body;
-}
-
-function hasControlChars(value: string): boolean {
-  // eslint-disable-next-line no-control-regex
-  return /[\u0000-\u001f\u007f]/.test(value);
-}
-
-function stringField(
-  value: unknown,
-  field: string,
-  options: { allowEmpty?: boolean; max?: number; multiline?: boolean } = {}
-): string {
-  if (typeof value !== "string") throw invalid(`${field} must be a string.`);
-  if (!options.allowEmpty && value.trim() === "") throw invalid(`${field} is required.`);
-  const max = options.max ?? NAME_MAX;
-  if (value.length > max) throw invalid(`${field} is longer than ${max} characters.`);
-  if (!options.multiline && hasControlChars(value)) throw invalid(`${field} must not contain control characters.`);
-  return value;
-}
-
-function optionalString(
-  value: unknown,
-  field: string,
-  options: { allowEmpty?: boolean; max?: number; multiline?: boolean } = {}
-): string | undefined {
-  return value === undefined ? undefined : stringField(value, field, options);
-}
 
 function profileParam(params: { profileId: string }): string {
   return stringField(params.profileId, "profile id", { max: ID_MAX });

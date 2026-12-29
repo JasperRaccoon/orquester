@@ -14,6 +14,9 @@
 use fastify::{Fastify, Payload, Reply, Request, RouteOptions};
 use indexmap::{IndexMap, IndexSet};
 use orq_agent_profile_infra_1::agent_profile::errors::AgentProfileError;
+use orq_agent_profile_infra_1::agent_profile::request_fields::{
+    NAME_MAX, Record, StringRule, check_string, object_body, optional_string, owned_string, record, string_field,
+};
 use orq_api_5::api_pkg::{
     AddSessionProfilePluginRequest, CopySessionProfileItemsRequest, CreateSessionProfileRequest, DeleteSessionProfileResponse, HookDraft, ImportSessionProfileFromGlobalRequest,
     MAX_UPLOAD_BYTES, MarkdownDocumentDraft, McpServerDraft, McpTransport, SESSION_PROFILE_AGENTS, SESSION_PROFILE_ITEM_KINDS,
@@ -52,7 +55,6 @@ pub struct SessionProfileRouteDeps {
 /// A JSON body carrying a skill, a command or the instructions: room for large markdown.
 const BODY_LIMIT: i64 = 4 * 1024 * 1024;
 const TEXT_MAX: usize = BODY_LIMIT as usize;
-const NAME_MAX: usize = 256;
 const ID_MAX: usize = 128;
 const URL_MAX: usize = 4096;
 const LIST_MAX: usize = 500;
@@ -158,7 +160,7 @@ fn register_scope(scope: &Fastify, deps: &SessionProfileRouteDeps) {
         run!(201, |service, request| {
             let body = match request.body_value() {
                 None | Some(Value::Null) => Record::new(),
-                Some(_) => object_body(&request)?,
+                Some(_) => object_body(request.body_value())?,
             };
             let profile_id = profile_param(&request)?;
             let name = optional_string(body.get("name"), "name", StringRule::max(NAME_MAX))?;
@@ -171,7 +173,7 @@ fn register_scope(scope: &Fastify, deps: &SessionProfileRouteDeps) {
         large(),
         run!(201, |service, request| {
             let profile_id = profile_param(&request)?;
-            let body = object_body(&request)?;
+            let body = object_body(request.body_value())?;
             let revision = revision_field(body.get("revision"), "revision")?;
             let draft = parse_draft(body.get("draft"), "draft")?;
             if draft.kind() == SessionProfileItemKind::Plugin {
@@ -195,7 +197,7 @@ fn register_scope(scope: &Fastify, deps: &SessionProfileRouteDeps) {
         &item,
         large(),
         run!(|service, request| {
-            let body = object_body(&request)?;
+            let body = object_body(request.body_value())?;
             let profile_id = profile_param(&request)?;
             let item_id = item_param(&request)?;
             let revision = revision_field(body.get("revision"), "revision")?;
@@ -216,7 +218,7 @@ fn register_scope(scope: &Fastify, deps: &SessionProfileRouteDeps) {
     scope.post(
         &pattern(routes::item_enabled("PID", "IID")),
         run!(|service, request| {
-            let body = object_body(&request)?;
+            let body = object_body(request.body_value())?;
             let revision = revision_field(body.get("revision"), "revision")?;
             let Some(enabled) = body.get("enabled").and_then(Value::as_bool) else { return Err(invalid("enabled must be true or false.")) };
             let profile_id = profile_param(&request)?;
@@ -231,7 +233,7 @@ fn register_scope(scope: &Fastify, deps: &SessionProfileRouteDeps) {
         &instructions,
         large(),
         run!(|service, request| {
-            let body = object_body(&request)?;
+            let body = object_body(request.body_value())?;
             let revision = revision_field(body.get("revision"), "revision")?;
             let text = string_field(body.get("text"), "text", StringRule::max(TEXT_MAX).or_empty().multiline())?;
             service.write_instructions(profile_param(&request)?, revision, text).await
@@ -262,7 +264,7 @@ fn register_scope(scope: &Fastify, deps: &SessionProfileRouteDeps) {
     scope.post(
         &pattern(routes::import_git("PID")),
         run!(|service, request| {
-            let body = object_body(&request)?;
+            let body = object_body(request.body_value())?;
             let profile_id = profile_param(&request)?;
             service.scan_git(profile_id, string_field(body.get("url"), "url", StringRule::max(URL_MAX))?).await
         }),
@@ -457,76 +459,12 @@ fn send_error(request: &Request, reply: &Reply, error: &rt::Error) -> rt::Result
 // --- Parsing ---
 // A value is an `Option<&Value>`: `None` is TS's `undefined`.
 
-type Record = Map<String, Value>;
-
 fn invalid(message: impl Into<String>) -> rt::Error {
     session_profile_errors::invalid(message).into()
 }
 
 fn join<T: ToString>(names: &[T]) -> String {
     names.iter().map(T::to_string).collect::<Vec<_>>().join(", ")
-}
-
-fn record<'v>(value: Option<&'v Value>, field: &str) -> rt::Result<&'v Record> {
-    value.and_then(Value::as_object).ok_or_else(|| invalid(format!("{field} must be an object.")))
-}
-
-fn object_body(request: &Request) -> rt::Result<Record> {
-    match request.body_value() {
-        Some(Value::Object(body)) => Ok(body),
-        _ => Err(invalid("The request body must be a JSON object.")),
-    }
-}
-
-/// `stringField`'s options.
-#[derive(Clone, Copy)]
-struct StringRule {
-    allow_empty: bool,
-    max: usize,
-    multiline: bool,
-}
-impl Default for StringRule {
-    fn default() -> Self {
-        Self::max(NAME_MAX)
-    }
-}
-impl StringRule {
-    const fn max(max: usize) -> Self {
-        Self { allow_empty: false, max, multiline: false }
-    }
-    const fn or_empty(self) -> Self {
-        Self { allow_empty: true, ..self }
-    }
-    const fn multiline(self) -> Self {
-        Self { multiline: true, ..self }
-    }
-}
-
-fn check_string(value: &str, field: &str, rule: StringRule) -> rt::Result<()> {
-    if !rule.allow_empty && str16::trim(value).is_empty() {
-        return Err(invalid(format!("{field} is required.")));
-    }
-    if str16::len(value) > rule.max {
-        return Err(invalid(format!("{field} is longer than {} characters.", rule.max)));
-    }
-    if !rule.multiline && value.contains(|c: char| c.is_ascii_control()) {
-        return Err(invalid(format!("{field} must not contain control characters.")));
-    }
-    Ok(())
-}
-
-fn string_field<'v>(value: Option<&'v Value>, field: &str, rule: StringRule) -> rt::Result<&'v str> {
-    let value = value.and_then(Value::as_str).ok_or_else(|| invalid(format!("{field} must be a string.")))?;
-    check_string(value, field, rule)?;
-    Ok(value)
-}
-
-fn owned_string(value: Option<&Value>, field: &str, rule: StringRule) -> rt::Result<String> {
-    string_field(value, field, rule).map(str::to_owned)
-}
-
-fn optional_string(value: Option<&Value>, field: &str, rule: StringRule) -> rt::Result<Option<String>> {
-    value.map(|value| owned_string(Some(value), field, rule)).transpose()
 }
 
 fn param<'r>(request: &'r Request, name: &str, field: &str) -> rt::Result<&'r str> {
@@ -621,7 +559,7 @@ fn settings_field(body: &Record) -> rt::Result<Option<SessionProfileSettingsDraf
 }
 
 fn parse_create_profile(request: &Request) -> rt::Result<CreateSessionProfileRequest> {
-    let body = object_body(request)?;
+    let body = object_body(request.body_value())?;
     Ok(CreateSessionProfileRequest {
         name: owned_string(body.get("name"), "name", StringRule::max(NAME_MAX))?,
         icon: icon_field(&body)?,
@@ -631,7 +569,7 @@ fn parse_create_profile(request: &Request) -> rt::Result<CreateSessionProfileReq
 }
 
 fn parse_update_profile(request: &Request) -> rt::Result<UpdateSessionProfileRequest> {
-    let body = object_body(request)?;
+    let body = object_body(request.body_value())?;
     Ok(UpdateSessionProfileRequest {
         revision: body_revision(&body)?,
         name: optional_string(body.get("name"), "name", StringRule::max(NAME_MAX))?,
@@ -681,7 +619,7 @@ fn item_ids_field(body: &Record, allow_empty: bool) -> rt::Result<Vec<String>> {
 }
 
 fn parse_global_import(request: &Request) -> rt::Result<ImportSessionProfileFromGlobalRequest> {
-    let body = object_body(request)?;
+    let body = object_body(request.body_value())?;
     let instructions = instructions_field(&body)?;
     Ok(ImportSessionProfileFromGlobalRequest {
         revision: body_revision(&body)?,
@@ -694,7 +632,7 @@ fn parse_global_import(request: &Request) -> rt::Result<ImportSessionProfileFrom
 }
 
 fn parse_take_scan(request: &Request) -> rt::Result<TakeSessionProfileImportRequest> {
-    let body = object_body(request)?;
+    let body = object_body(request.body_value())?;
     Ok(TakeSessionProfileImportRequest {
         revision: body_revision(&body)?,
         picks: string_list(body.get("picks"), "picks", false, LIST_ENTRY)?,
@@ -704,7 +642,7 @@ fn parse_take_scan(request: &Request) -> rt::Result<TakeSessionProfileImportRequ
 }
 
 fn parse_copy_from(request: &Request) -> rt::Result<CopySessionProfileItemsRequest> {
-    let body = object_body(request)?;
+    let body = object_body(request.body_value())?;
     let instructions = instructions_field(&body)?;
     Ok(CopySessionProfileItemsRequest {
         revision: body_revision(&body)?,
@@ -716,7 +654,7 @@ fn parse_copy_from(request: &Request) -> rt::Result<CopySessionProfileItemsReque
 }
 
 fn parse_add_plugin(request: &Request) -> rt::Result<AddSessionProfilePluginRequest> {
-    let body = object_body(request)?;
+    let body = object_body(request.body_value())?;
     let from = record(body.get("source"), "source")?;
     let source = match from.get("type").and_then(Value::as_str) {
         Some("marketplace") => SessionProfilePluginSourceRequest::Marketplace {

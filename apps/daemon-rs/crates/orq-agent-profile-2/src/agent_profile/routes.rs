@@ -16,6 +16,9 @@ use super::service::{AgentProfileService, ImportDetailOrder};
 use async_trait::async_trait;
 use fastify::{Fastify, Payload, Reply, Request, RouteOptions};
 use orq_agent_profile_infra_1::agent_profile::errors::{AgentProfileError, profile_errors};
+use orq_agent_profile_infra_1::agent_profile::request_fields::{
+    NAME_MAX, Record, StringRule, check_string, object_body, optional_string, owned_string, record, string_field,
+};
 use orq_api_5::api_pkg::{
     AGENT_PROFILE_AGENTS, AgentProfileAgentId, AgentProfileErrorBody, AgentProfileErrorCode, AgentProfileErrorDetail, AgentProfileOverviewResponse,
     AgentProfileSnapshot, HookDraft, MAX_UPLOAD_BYTES, MarkdownDocumentDraft, MarketplaceDraft, MarketplacePluginEntry, MarketplacePluginsResponse,
@@ -37,20 +40,15 @@ use std::rc::Rc;
 /// TS `Pick<AgentProfileService, …>`: what the routes call. Each method is the [`AgentProfileService`] one of its name; tests put a fake here.
 #[async_trait(?Send)]
 pub trait AgentProfileRouteService {
-    /// See [`AgentProfileService::overview`].
     async fn overview(&self) -> rt::Result<AgentProfileOverviewResponse>;
-    /// See [`AgentProfileService::snapshot`].
     async fn snapshot(&self, agent: AgentProfileAgentId) -> rt::Result<AgentProfileSnapshot>;
-    /// See [`AgentProfileService::read_item`].
     async fn read_item(&self, agent: AgentProfileAgentId, id: &str) -> rt::Result<ProfileItemDetail>;
-    /// See [`AgentProfileService::create`].
     async fn create(
         &self,
         agent: AgentProfileAgentId,
         draft: ProfileItemDraft,
         on_conflict: ProfileConflictPolicy,
     ) -> rt::Result<ProfileMutationResponse>;
-    /// See [`AgentProfileService::create_from_import`].
     async fn create_from_import(
         &self,
         agent: AgentProfileAgentId,
@@ -58,15 +56,10 @@ pub trait AgentProfileRouteService {
         picks: &[String],
         on_conflict: ProfileConflictPolicy,
     ) -> rt::Result<ProfileMutationResponse>;
-    /// See [`AgentProfileService::update`].
     async fn update(&self, agent: AgentProfileAgentId, id: &str, revision: &str, draft: ProfileItemDraft) -> rt::Result<ProfileMutationResponse>;
-    /// See [`AgentProfileService::set_enabled`].
     async fn set_enabled(&self, agent: AgentProfileAgentId, id: &str, revision: &str, enabled: bool) -> rt::Result<ProfileMutationResponse>;
-    /// See [`AgentProfileService::remove`].
     async fn remove(&self, agent: AgentProfileAgentId, id: &str, revision: &str) -> rt::Result<ProfileMutationResponse>;
-    /// See [`AgentProfileService::trust`].
     async fn trust(&self, agent: AgentProfileAgentId, id: &str, revision: &str) -> rt::Result<ProfileMutationResponse>;
-    /// See [`AgentProfileService::copy`].
     async fn copy(
         &self,
         from_agent: AgentProfileAgentId,
@@ -74,28 +67,19 @@ pub trait AgentProfileRouteService {
         to_agent: AgentProfileAgentId,
         on_conflict: ProfileConflictPolicy,
     ) -> rt::Result<ProfileMutationResponse>;
-    /// See [`AgentProfileService::read_instructions`].
     async fn read_instructions(&self, agent: AgentProfileAgentId) -> rt::Result<ProfileInstructionsResponse>;
-    /// See [`AgentProfileService::write_instructions`].
     async fn write_instructions(&self, agent: AgentProfileAgentId, text: &str, revision: &str) -> rt::Result<ProfileMutationResponse>;
-    /// See [`AgentProfileService::migrate_legacy_instructions`].
     async fn migrate_legacy_instructions(&self, agent: AgentProfileAgentId, revision: &str) -> rt::Result<ProfileMutationResponse>;
-    /// See [`AgentProfileService::scan_git`].
     async fn scan_git(&self, agent: AgentProfileAgentId, url: &str) -> rt::Result<ProfileImportScanResponse>;
-    /// See [`AgentProfileService::scan_upload`].
     async fn scan_upload(&self, agent: AgentProfileAgentId, name: &str, file_path: &str) -> rt::Result<ProfileImportScanResponse>;
-    /// See [`AgentProfileService::assert_can_scan_upload`].
     fn assert_can_scan_upload(&self, agent: AgentProfileAgentId) -> rt::Result<()>;
-    /// See [`AgentProfileService::list_marketplace_plugins`].
     async fn list_marketplace_plugins(&self, agent: AgentProfileAgentId, marketplace: &str) -> rt::Result<Vec<MarketplacePluginEntry>>;
 }
 
-/// TS's `Partial<Pick<AgentProfileService, …>>`: the approval-card reads.
+/// The rest of that `Pick`: the approval-card reads. Each method is the [`AgentProfileService`] one of its name; tests put a fake here.
 #[async_trait(?Send)]
 pub trait AgentProfilePreviewReads {
-    /// See [`AgentProfileService::item_files`].
     async fn item_files(&self, agent: AgentProfileAgentId, id: &str) -> rt::Result<ProfileItemFilesResponse>;
-    /// See [`AgentProfileService::import_detail`].
     async fn import_detail(
         &self,
         agent: AgentProfileAgentId,
@@ -103,9 +87,7 @@ pub trait AgentProfilePreviewReads {
         on_conflict: ProfileConflictPolicy,
         order: ImportDetailOrder,
     ) -> rt::Result<ProfileImportDetailResponse>;
-    /// See [`AgentProfileService::plugin_preview`].
     async fn plugin_preview(&self, agent: AgentProfileAgentId, marketplace: &str, plugin: &str) -> rt::Result<ProfilePluginPreviewResponse>;
-    /// See [`AgentProfileService::keep_both_name`].
     async fn keep_both_name(
         &self,
         agent: AgentProfileAgentId,
@@ -113,7 +95,6 @@ pub trait AgentProfilePreviewReads {
         name: &str,
         also_taken: Option<&ProfileTakenNames>,
     ) -> rt::Result<String>;
-    /// See [`AgentProfileService::copy_preview`].
     async fn copy_preview(
         &self,
         from_agent: AgentProfileAgentId,
@@ -128,15 +109,15 @@ pub trait AgentProfilePreviewReads {
 #[derive(Clone)]
 pub struct AgentProfileRouteDeps {
     pub service: Rc<dyn AgentProfileRouteService>,
-    /// The approval-card reads (in TS, optional methods of `service`); their routes answer 503 without them.
-    pub previews: Option<Rc<dyn AgentProfilePreviewReads>>,
+    /// The approval-card reads (in TS, methods of `service`).
+    pub previews: Rc<dyn AgentProfilePreviewReads>,
     /// `agent_profile_imports_dir(appdir)`: where an upload is streamed before its scan.
     pub imports_dir: String,
 }
 impl AgentProfileRouteDeps {
     /// The daemon's own: `service` answers everything.
     pub fn new(service: Rc<AgentProfileService>, imports_dir: impl Into<String>) -> Self {
-        Self { service: service.clone(), previews: Some(service), imports_dir: imports_dir.into() }
+        Self { service: service.clone(), previews: service, imports_dir: imports_dir.into() }
     }
 }
 
@@ -144,7 +125,6 @@ impl AgentProfileRouteDeps {
 const AGENT_PROFILE_BODY_LIMIT: i64 = 4 * 1024 * 1024;
 
 const TEXT_MAX: usize = AGENT_PROFILE_BODY_LIMIT as usize;
-const NAME_MAX: usize = 256;
 const ID_MAX: usize = 1024;
 const URL_MAX: usize = 4096;
 const LIST_MAX: usize = 500;
@@ -212,7 +192,7 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
         large(),
         run!(service, 201, |service, request| {
             let agent = agent_param(&request)?;
-            match parse_create_body(&object_body(&request)?)? {
+            match parse_create_body(&object_body(request.body_value())?)? {
                 CreateBody::Draft { draft, on_conflict } => service.create(agent, draft, on_conflict).await,
                 CreateBody::Import { import, on_conflict } => service.create_from_import(agent, &import.import_id, &import.picks, on_conflict).await,
             }
@@ -225,7 +205,7 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
         run!(service, |service, request| {
             let agent = agent_param(&request)?;
             let id = id_param(&request)?;
-            let body = object_body(&request)?;
+            let body = object_body(request.body_value())?;
             let revision = revision_field(body.get("revision"), "revision")?;
             let draft = parse_draft(body.get("draft"), "draft")?;
             service.update(agent, id, revision, draft).await
@@ -248,7 +228,7 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
         run!(service, |service, request| {
             let agent = agent_param(&request)?;
             let id = id_param(&request)?;
-            let body = object_body(&request)?;
+            let body = object_body(request.body_value())?;
             let revision = revision_field(body.get("revision"), "revision")?;
             let Some(enabled) = body.get("enabled").and_then(Value::as_bool) else { return Err(invalid("enabled must be true or false.")) };
             service.set_enabled(agent, id, revision, enabled).await
@@ -260,7 +240,7 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
         run!(service, |service, request| {
             let agent = agent_param(&request)?;
             let id = id_param(&request)?;
-            let body = object_body(&request)?;
+            let body = object_body(request.body_value())?;
             service.trust(agent, id, revision_field(body.get("revision"), "revision")?).await
         }),
     );
@@ -270,7 +250,7 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
         run!(service, |service, request| {
             let agent = agent_param(&request)?;
             let id = id_param(&request)?;
-            let body = object_body(&request)?;
+            let body = object_body(request.body_value())?;
             let Some(to_agent) = agent_id(body.get("toAgent")) else {
                 return Err(invalid(format!("toAgent must be one of {}.", join(AGENT_PROFILE_AGENTS))));
             };
@@ -285,10 +265,10 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
         large(),
         run!(service, |service, request| {
             let agent = agent_param(&request)?;
-            let body = object_body(&request)?;
-            let text = string_field(body.get("text"), "text", StringRule { allow_empty: true, multiline: true, ..StringRule::max(TEXT_MAX) })?;
+            let body = object_body(request.body_value())?;
+            let text = string_field(body.get("text"), "text", StringRule::max(TEXT_MAX).or_empty().multiline())?;
             // `""` is a real value here: "the file must not exist yet".
-            let revision = string_field(body.get("revision"), "revision", StringRule { allow_empty: true, ..StringRule::max(ID_MAX) })?;
+            let revision = string_field(body.get("revision"), "revision", StringRule::max(ID_MAX).or_empty())?;
             service.write_instructions(agent, text, revision).await
         }),
     );
@@ -297,8 +277,8 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
         &pattern(routes::instructions_migrate_legacy(Claude)),
         run!(service, |service, request| {
             let agent = agent_param(&request)?;
-            let body = object_body(&request)?;
-            let revision = string_field(body.get("revision"), "revision", StringRule { allow_empty: true, ..StringRule::max(ID_MAX) })?;
+            let body = object_body(request.body_value())?;
+            let revision = string_field(body.get("revision"), "revision", StringRule::max(ID_MAX).or_empty())?;
             service.migrate_legacy_instructions(agent, revision).await
         }),
     );
@@ -307,7 +287,7 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
         &pattern(routes::import_git(Claude)),
         run!(service, |service, request| {
             let agent = agent_param(&request)?;
-            let body = object_body(&request)?;
+            let body = object_body(request.body_value())?;
             // The URL may carry a token: validated for shape only and never quoted back.
             let url = body.get("url").and_then(Value::as_str).filter(|url| !str16::trim(url).is_empty()).ok_or_else(|| invalid("url is required."))?;
             if str16::len(url) > URL_MAX {
@@ -328,11 +308,9 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
 
     // The approval-card reads: whole files with hashes.
     let previews = &deps.previews;
-    let unavailable = || AgentProfileError::new(503, AgentProfileErrorCode::AgentProfileError, "This read is not available.");
     scope.get(
         &pattern(preview::item_files(Claude, "ID")),
         run!(previews, |previews, request| {
-            let previews = previews.ok_or_else(unavailable)?;
             let agent = agent_param(&request)?;
             previews.item_files(agent, id_param(&request)?).await
         }),
@@ -341,7 +319,6 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
     scope.get(
         &pattern(preview::import_detail(Claude, "IMPORT")),
         run!(previews, |previews, request| {
-            let previews = previews.ok_or_else(unavailable)?;
             let query = request.query().to_value();
             let import_id = param(&request, "importId", "importId", ID_MAX)?;
             let on_conflict = conflict_policy(query.get("onConflict"))?;
@@ -355,7 +332,6 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
     scope.get(
         &pattern(preview::keep_both_name(Claude)),
         run!(previews, |previews, request| {
-            let previews = previews.ok_or_else(unavailable)?;
             let query = request.query().to_value();
             let kind = query.get("kind").and_then(Value::as_str).and_then(ProfileCopyableKind::from_name);
             let kind = kind.ok_or_else(|| invalid("kind must be mcp, skill or command."))?;
@@ -369,7 +345,6 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
     scope.get(
         &pattern(preview::copy_preview(Claude, "ID")),
         run!(previews, |previews, request| {
-            let previews = previews.ok_or_else(unavailable)?;
             let query = request.query().to_value();
             let to_agent = agent_id(query.get("toAgent")).ok_or_else(|| invalid("toAgent must be an agent."))?;
             let on_conflict = conflict_policy(query.get("onConflict"))?;
@@ -382,7 +357,6 @@ fn register_scope(scope: &Fastify, deps: &AgentProfileRouteDeps) {
     scope.get(
         &pattern(preview::plugin_preview(Claude, "NAME", "PLUGIN")),
         run!(previews, |previews, request| {
-            let previews = previews.ok_or_else(unavailable)?;
             let name = param(&request, "name", "marketplace name", NAME_MAX)?;
             let plugin = param(&request, "plugin", "plugin name", NAME_MAX)?;
             previews.plugin_preview(agent_param(&request)?, name, plugin).await
@@ -477,25 +451,12 @@ fn refuse_unread(request: &Request, reply: &Reply, error: &rt::Error) -> rt::Res
 // --- Parsing ---
 // A value is an `Option<&Value>`: `None` is TS's `undefined`.
 
-type Record = Map<String, Value>;
-
 fn invalid(message: impl Into<String>) -> rt::Error {
     profile_errors::invalid(message).into()
 }
 
 fn join<T: ToString>(names: &[T]) -> String {
     names.iter().map(T::to_string).collect::<Vec<_>>().join(", ")
-}
-
-fn record<'v>(value: Option<&'v Value>, field: &str) -> rt::Result<&'v Record> {
-    value.and_then(Value::as_object).ok_or_else(|| invalid(format!("{field} must be an object.")))
-}
-
-fn object_body(request: &Request) -> rt::Result<Record> {
-    match request.body_value() {
-        Some(Value::Object(body)) => Ok(body),
-        _ => Err(invalid("The request body must be a JSON object.")),
-    }
 }
 
 fn agent_id(value: Option<&Value>) -> Option<AgentProfileAgentId> {
@@ -519,51 +480,6 @@ fn param<'r>(request: &'r Request, name: &str, field: &str, max: usize) -> rt::R
     let value = request.param(name);
     check_string(value, field, StringRule::max(max))?;
     Ok(value)
-}
-
-/// `stringField`'s options.
-#[derive(Clone, Copy)]
-struct StringRule {
-    allow_empty: bool,
-    max: usize,
-    multiline: bool,
-}
-impl Default for StringRule {
-    fn default() -> Self {
-        Self::max(NAME_MAX)
-    }
-}
-impl StringRule {
-    const fn max(max: usize) -> Self {
-        Self { allow_empty: false, max, multiline: false }
-    }
-}
-
-fn check_string(value: &str, field: &str, rule: StringRule) -> rt::Result<()> {
-    if !rule.allow_empty && str16::trim(value).is_empty() {
-        return Err(invalid(format!("{field} is required.")));
-    }
-    if str16::len(value) > rule.max {
-        return Err(invalid(format!("{field} is longer than {} characters.", rule.max)));
-    }
-    if !rule.multiline && value.contains(|c: char| c.is_ascii_control()) {
-        return Err(invalid(format!("{field} must not contain control characters.")));
-    }
-    Ok(())
-}
-
-fn string_field<'v>(value: Option<&'v Value>, field: &str, rule: StringRule) -> rt::Result<&'v str> {
-    let value = value.and_then(Value::as_str).ok_or_else(|| invalid(format!("{field} must be a string.")))?;
-    check_string(value, field, rule)?;
-    Ok(value)
-}
-
-fn owned_string(value: Option<&Value>, field: &str, rule: StringRule) -> rt::Result<String> {
-    string_field(value, field, rule).map(str::to_owned)
-}
-
-fn optional_string(value: Option<&Value>, field: &str, rule: StringRule) -> rt::Result<Option<String>> {
-    value.map(|value| owned_string(Some(value), field, rule)).transpose()
 }
 
 /// An item revision: required and non-empty (every listed item has one).
@@ -686,7 +602,7 @@ fn parse_mcp_draft(raw: Option<&Value>, field: &str) -> rt::Result<McpServerDraf
         only_for(&["url", "headers"], "http and sse")?;
         draft.command = Some(owned_string(raw.get("command"), &format!("{field}.command"), StringRule::max(URL_MAX))?);
         if let Some(args) = raw.get("args") {
-            let rule = StringRule { allow_empty: true, multiline: true, ..StringRule::max(URL_MAX) };
+            let rule = StringRule::max(URL_MAX).or_empty().multiline();
             draft.args = Some(string_list(Some(args), &format!("{field}.args"), rule)?);
         }
         draft.cwd = optional_string(raw.get("cwd"), &format!("{field}.cwd"), StringRule::max(URL_MAX))?;
@@ -743,16 +659,16 @@ fn parse_document_draft(raw: Option<&Value>, field: &str) -> rt::Result<Markdown
         None => Record::new(),
         frontmatter => record(frontmatter, &format!("{field}.frontmatter"))?.clone(),
     };
-    let rule = StringRule { allow_empty: true, multiline: true, ..StringRule::max(TEXT_MAX) };
+    let rule = StringRule::max(TEXT_MAX).or_empty().multiline();
     Ok(MarkdownDocumentDraft { name, frontmatter, body: owned_string(raw.get("body"), &format!("{field}.body"), rule)? })
 }
 
 fn parse_hook_draft(raw: Option<&Value>, field: &str) -> rt::Result<HookDraft> {
     let raw = record(raw, field)?;
     let event = owned_string(raw.get("event"), &format!("{field}.event"), StringRule::default())?;
-    let rule = StringRule { multiline: true, ..StringRule::max(TEXT_MAX) };
+    let rule = StringRule::max(TEXT_MAX).multiline();
     let command = owned_string(raw.get("command"), &format!("{field}.command"), rule)?;
-    let rule = StringRule { allow_empty: true, ..StringRule::max(URL_MAX) };
+    let rule = StringRule::max(URL_MAX).or_empty();
     let matcher = optional_string(raw.get("matcher"), &format!("{field}.matcher"), rule)?;
     let timeout_sec = match raw.get("timeoutSec") {
         None => None,

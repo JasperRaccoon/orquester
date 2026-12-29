@@ -93,7 +93,18 @@ async function harness(options: { scanUploadError?: unknown } = {}): Promise<Har
         throw error;
       }
     },
-    listMarketplacePlugins: record("listMarketplacePlugins", () => [{ name: "p", installed: true }])
+    listMarketplacePlugins: record("listMarketplacePlugins", () => [{ name: "p", installed: true }]),
+    itemFiles: record("itemFiles", () => ({ itemId: "x", revision: "r", files: [], complete: true })),
+    importDetail: record("importDetail", () => ({ importId: "i", source: { type: "upload", name: "x.zip" }, candidates: [] })),
+    pluginPreview: record("pluginPreview", () => ({
+      marketplace: "m",
+      plugin: "p",
+      commit: null,
+      source: { type: "unavailable", reason: "r" },
+      provides: { skills: [], commands: [], agents: [], hooks: [], mcpServers: [] }
+    })),
+    keepBothName: record("keepBothName", () => "x-2"),
+    copyPreview: record("copyPreview", () => ({ itemId: "x", revision: "r", kind: "skill", name: "x", notes: [] }))
   };
   const app = Fastify({ logger: false });
   const importsAtSend: string[][] = [];

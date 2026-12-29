@@ -1,6 +1,9 @@
 //! Port of apps/daemon/src/agent-profile/routes.test.ts
 use super::*;
+use crate::agent_profile::service::{AgentInstallInfo, AgentProfileServiceOptions};
 use fastify::{FastifyOptions, Inject, InjectPayload, InjectResponse};
+use indexmap::IndexMap;
+use orq_agent_profile_1::agent_profile::convert::ProfileConverter;
 use orq_agent_profile_infra_1::agent_profile::testing::fake_item;
 use orq_api_5::api_pkg::{AgentProfileAgentId::Claude, HookView, agent_profile_routes as routes};
 use rt::testing::{TempDir, temp_dir};
@@ -138,7 +141,10 @@ impl Harness {
                 Ok(())
             }
         });
-        let deps = AgentProfileRouteDeps { service: service.clone(), previews: None, imports_dir: imports_dir.clone() };
+        let installed = Rc::new(|_| AgentInstallInfo { installed: true, version: None });
+        let converter: ProfileConverter = Rc::new(|_, _, _| unreachable!("nothing is converted"));
+        let previews = AgentProfileService::new(AgentProfileServiceOptions::new(IndexMap::new(), installed, converter));
+        let deps = AgentProfileRouteDeps { service: service.clone(), previews, imports_dir: imports_dir.clone() };
         register_agent_profile_routes(&app, deps);
         app.ready().await.unwrap();
         Self { app, service, imports_dir, imports_at_send, _root: root }

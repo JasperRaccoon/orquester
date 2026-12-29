@@ -267,8 +267,8 @@ fn register_profiles(ctx: &Rc<ServerContext>) {
     let (app, services) = (&ctx.app, &ctx.services);
     let imports_dir = agent_profile_imports_dir(&ctx.resolved.base_dir);
     if let Some(profiles) = services.agent_profile.clone() {
-        let previews = profiles.clone().previews();
-        register_agent_profile_routes(app, AgentProfileRouteDeps { service: profiles, previews, imports_dir: imports_dir.clone() });
+        let deps = AgentProfileRouteDeps { service: profiles.clone(), previews: profiles, imports_dir: imports_dir.clone() };
+        register_agent_profile_routes(app, deps);
     }
     // A delete's `expectWorkflowUses` (the delete guard) is checked against the workflow store's reference index in the delete's own step.
     if let Some(service) = services.session_profiles.clone() {
