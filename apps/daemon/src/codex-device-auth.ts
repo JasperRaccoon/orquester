@@ -32,7 +32,8 @@ export interface CodexDeviceTokens {
   refresh_token: string;
 }
 
-async function post(
+/** POSTs `body`; `error` when no answer came (the network, or no reply in time). A body that is no JSON reads as `{}`. */
+export async function post(
   url: string,
   body: string,
   contentType: string
