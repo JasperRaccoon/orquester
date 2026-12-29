@@ -14,8 +14,9 @@
  * every spawn (`agent-host/adapters/grok/profile-launch.ts`). Pure: no I/O.
  */
 
-import { isAbsolute, join, relative } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { GROK_AUTH_PATH_ENV, GROK_PROFILE_ENV } from "../../agent-isolation/grok.ts";
+import { isInside } from "../../path-probes.ts";
 import type { ProfileLaunchContribution } from "../launch.ts";
 
 /** The part of the launch context (`../launch.ts` `ProfileLaunchContext`) Grok reads; registered in `profileLaunchContributors`. */
@@ -31,8 +32,7 @@ export function grokProfileLaunchContribution(ctx: GrokLaunchContributionContext
   if (accountHome === null || accountHome.length === 0 || !isAbsolute(accountHome)) {
     throw new Error("The Grok account's home is not known, so its sign-in cannot be used.");
   }
-  const inside = relative(home, accountHome);
-  if (inside === "" || (!inside.startsWith("..") && !isAbsolute(inside))) {
+  if (isInside(home, accountHome)) {
     throw new Error("The Grok account's home cannot be inside the prepared profile.");
   }
   return {
