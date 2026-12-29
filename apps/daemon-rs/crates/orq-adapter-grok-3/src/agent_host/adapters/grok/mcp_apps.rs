@@ -19,10 +19,11 @@
 //!   changes.
 use orq_agent_host_boxes_1::agent_host::adapter::AdapterMcpTool;
 use orq_api_agent_chat_13::api_pkg::agent_chat::{
-    McpAppCallToolResult, McpAppReference, RuntimeEvent, RuntimeEventBody, SESSION_TOOLS_SERVER_NAME, read_mcp_app_resource_uri,
+    McpAppCallToolResult, McpAppReference, RuntimeEvent, RuntimeEventBody, SESSION_TOOLS_SERVER_NAME, normalize_mcp_app_tool_result,
+    read_mcp_app_resource_uri,
 };
 use rt::{json, str16};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::rc::Rc;
 
 pub const GROK_MCP_LIST_METHOD: &str = "_x.ai/mcp/list";
@@ -37,9 +38,8 @@ fn as_name(value: Option<&Value>) -> Option<&str> {
 }
 
 /// The CLI wraps an extension request's answer in `{result: …}`; an unwrapped one reads the same.
-fn unwrap(response: &Value) -> Option<&Map<String, Value>> {
-    let record = response.as_object()?;
-    json::record(record.get("result")).or(Some(record))
+fn unwrap(response: &Value) -> &Value {
+    response.get("result").filter(|result| result.is_object()).unwrap_or(response)
 }
 
 /// The completed MCP call a `session/update` reports whose tool names a `ui://` resource.
@@ -99,24 +99,17 @@ pub fn with_grok_mcp_app(tool_call_id: &str, mcp_app: McpAppReference) -> Rc<dyn
 
 /// `_x.ai/mcp/read_resource`'s contents.
 pub fn grok_resource_contents(response: &Value) -> Vec<Value> {
-    unwrap(response).and_then(|result| result.get("contents")?.as_array().cloned()).unwrap_or_default()
+    json::get_array(unwrap(response), &["contents"]).cloned().unwrap_or_default()
 }
 
 /// `_x.ai/mcp/call`'s answer as a `CallToolResult`.
 pub fn grok_call_tool_result(response: &Value) -> McpAppCallToolResult {
-    let result = unwrap(response);
-    let field = |key: &str| result.and_then(|result| result.get(key));
-    McpAppCallToolResult {
-        content: field("content").and_then(Value::as_array).cloned().unwrap_or_default(),
-        structured_content: field("structuredContent").filter(|value| value.is_object()).cloned(),
-        is_error: (field("isError") == Some(&Value::Bool(true))).then_some(true),
-        meta: field("_meta").filter(|value| value.is_object()).cloned(),
-    }
+    normalize_mcp_app_tool_result(unwrap(response))
 }
 
 /// One server's tools in `_x.ai/mcp/list`'s answer; an unknown server has none.
 pub fn grok_mcp_tools(response: &Value, server: &str) -> Vec<AdapterMcpTool> {
-    let servers = unwrap(response).and_then(|result| result.get("servers")?.as_array());
+    let servers = json::get_array(unwrap(response), &["servers"]);
     let entry = servers.into_iter().flatten().find(|entry| json::get_str(entry, &["name"]) == Some(server));
     let tools = entry.and_then(|entry| json::get_array(entry, &["session", "tools"]));
     let read = |value: &Value| {

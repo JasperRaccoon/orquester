@@ -30,6 +30,7 @@
 
 import {
   SESSION_TOOLS_SERVER_NAME,
+  normalizeMcpAppToolResult,
   readMcpAppResourceUri,
   type McpAppCallToolResult,
   type McpAppReference,
@@ -127,13 +128,7 @@ export function grokResourceContents(response: unknown): unknown[] {
 
 /** `_x.ai/mcp/call`'s answer as a `CallToolResult`. */
 export function grokCallToolResult(response: unknown): McpAppCallToolResult {
-  const result = unwrap(response);
-  return {
-    content: Array.isArray(result.content) ? result.content : [],
-    ...(asRecord(result.structuredContent) !== undefined ? { structuredContent: result.structuredContent } : {}),
-    ...(result.isError === true ? { isError: true } : {}),
-    ...(asRecord(result._meta) !== undefined ? { _meta: result._meta } : {})
-  };
+  return normalizeMcpAppToolResult(unwrap(response));
 }
 
 /** One server's tools in `_x.ai/mcp/list`'s answer; an unknown server has none. */
