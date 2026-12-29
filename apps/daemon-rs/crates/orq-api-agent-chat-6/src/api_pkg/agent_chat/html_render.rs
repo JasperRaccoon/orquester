@@ -69,8 +69,8 @@ pub fn clamp_html_render_height(height: f64) -> i64 {
     rt::num::min(max, rt::num::max(min, rt::num::round(height))) as i64
 }
 
-/// Whether an attachment id is a published page's (`…-html`). TS takes `unknown`: for a loosely read value,
-/// `value.as_str().is_some_and(is_html_render_attachment_id)`.
+/// Whether an attachment id is a stored HTML document's (`…-html`): a published page or an MCP App. TS takes `unknown`:
+/// for a loosely read value, `value.as_str().is_some_and(is_html_render_attachment_id)`.
 pub fn is_html_render_attachment_id(value: &str) -> bool {
     // `<thread segment>-<uuid>-html`: the attachment store's id shape, html only.
     rt::str16::len(value) <= 256

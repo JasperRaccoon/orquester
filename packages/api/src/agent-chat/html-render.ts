@@ -76,7 +76,7 @@ export function clampHtmlRenderHeight(height: number): number {
   return Math.min(HTML_RENDER_MAX_HEIGHT, Math.max(HTML_RENDER_MIN_HEIGHT, Math.round(height)));
 }
 
-/** Whether an attachment id is a published page's (`…-html`). */
+/** Whether an attachment id is a stored HTML document's (`…-html`): a published page or an MCP App. */
 export function isHtmlRenderAttachmentId(value: unknown): value is string {
   return typeof value === "string" && value.length <= 256 && HTML_ATTACHMENT_ID.test(value);
 }

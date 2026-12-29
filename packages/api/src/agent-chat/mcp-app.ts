@@ -19,7 +19,7 @@
  */
 
 import { recordOrUndefined as asRecord } from "@orquester/config/json";
-import { HTML_RENDER_KEY_DOWN_METHOD, HTML_RENDER_SHORTCUTS_METHOD } from "./html-render.ts";
+import { HTML_RENDER_KEY_DOWN_METHOD, HTML_RENDER_SHORTCUTS_METHOD, isHtmlRenderAttachmentId } from "./html-render.ts";
 import { isSessionToolsServerName, sessionToolNameOfData } from "./session-tools.ts";
 
 export const MCP_APP_PROTOCOL_VERSION = "2026-01-26";
@@ -45,9 +45,6 @@ const MAX_DOMAIN_LENGTH = 256;
 const MAX_NAME_LENGTH = 256;
 // A `ui://` URI can carry a path and query; the reference stays bounded.
 const MAX_RESOURCE_URI_LENGTH = 4096;
-/** `<thread segment>-<uuid>-html`: the attachment store's id shape, html only. */
-const HTML_ATTACHMENT_ID =
-  /^[a-z0-9_]+(?:-[a-z0-9_]+)*-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-html$/i;
 
 /** `_meta.ui.csp` on a UI resource: origins the app needs, by kind. */
 export interface McpAppCsp {
@@ -200,11 +197,6 @@ export function readMcpAppPermissions(value: unknown): McpAppPermissions | undef
   return Object.keys(permissions).length === 0 ? undefined : permissions;
 }
 
-/** Whether an attachment id is a stored HTML document's (`…-html`). */
-export function isMcpAppAttachmentId(value: unknown): value is string {
-  return typeof value === "string" && value.length <= 256 && HTML_ATTACHMENT_ID.test(value);
-}
-
 /** A validated reference, or undefined when `value` is not one. */
 export function readMcpAppReference(value: unknown): McpAppReference | undefined {
   const record = asRecord(value);
@@ -217,7 +209,7 @@ export function readMcpAppReference(value: unknown): McpAppReference | undefined
       ? record.resourceUri
       : undefined;
   if (
-    !isMcpAppAttachmentId(attachmentId) ||
+    !isHtmlRenderAttachmentId(attachmentId) ||
     server === undefined ||
     tool === undefined ||
     resourceUri === undefined ||

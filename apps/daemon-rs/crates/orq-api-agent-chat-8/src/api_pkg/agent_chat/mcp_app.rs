@@ -13,7 +13,9 @@
 //! Where TS takes an `unknown`, `undefined` is `Value::Null` here: the same answer.
 
 use orq_api_1::api_pkg::agent_chat::session_tools::{is_session_tools_server_name, session_tool_name_of_data};
-use orq_api_agent_chat_6::api_pkg::agent_chat::html_render::{HTML_RENDER_KEY_DOWN_METHOD, HTML_RENDER_SHORTCUTS_METHOD};
+use orq_api_agent_chat_6::api_pkg::agent_chat::html_render::{
+    HTML_RENDER_KEY_DOWN_METHOD, HTML_RENDER_SHORTCUTS_METHOD, is_html_render_attachment_id,
+};
 use rt::serde_ext::{lenient, present};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -170,14 +172,6 @@ pub fn read_mcp_app_permissions(value: &Value) -> Option<McpAppPermissions> {
     (permissions != McpAppPermissions::default()).then_some(permissions)
 }
 
-/// Whether an attachment id is a stored HTML document's (`…-html`). TS takes `unknown`: for a loosely read value,
-/// `value.as_str().is_some_and(is_mcp_app_attachment_id)`.
-pub fn is_mcp_app_attachment_id(value: &str) -> bool {
-    // `<thread segment>-<uuid>-html`: the attachment store's id shape, html only.
-    rt::str16::len(value) <= 256
-        && rt::re!(r"^[a-z0-9_]+(?:-[a-z0-9_]+)*-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-html$", "i").test(value)
-}
-
 /// Whether a string is a `ui://` URI of a bounded length.
 fn is_resource_uri(uri: &str) -> bool {
     uri.starts_with(MCP_APP_RESOURCE_SCHEME) && rt::str16::len(uri) <= MAX_RESOURCE_URI_LENGTH
@@ -194,7 +188,7 @@ pub fn read_mcp_app_reference(value: &Value) -> Option<McpAppReference> {
         return None;
     }
     Some(McpAppReference {
-        attachment_id: text("attachmentId").filter(|id| is_mcp_app_attachment_id(id))?.to_owned(),
+        attachment_id: text("attachmentId").filter(|id| is_html_render_attachment_id(id))?.to_owned(),
         server: as_name(record.get("server"))?.to_owned(),
         tool: as_name(record.get("tool"))?.to_owned(),
         resource_uri: text("resourceUri").filter(|uri| is_resource_uri(uri))?.to_owned(),
