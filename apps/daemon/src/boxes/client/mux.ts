@@ -458,7 +458,7 @@ export class BoxMux {
         channel.handleOpened(message.info ?? {});
         return;
       case "open-failed":
-        channel.handleOpenFailed(message.error);
+        channel.handleOpenFailed(message.error ?? { code: "INTERNAL", message: "The channel could not be opened" });
         return;
       case "eof":
         channel.onEof?.(message.stream);
@@ -487,7 +487,8 @@ export class BoxMux {
       start = null;
     }
     if (!start) {
-      this.sendControl({ t: "open-failed", ch: id, error: { code: "UNKNOWN_CHANNEL", message: `No handler for ${spec.kind} channels` } });
+      // The peer may have sent no spec at all.
+      this.sendControl({ t: "open-failed", ch: id, error: { code: "UNKNOWN_CHANNEL", message: `No handler for ${spec?.kind} channels` } });
       return;
     }
     const channel = new MuxChannel(this, id, true);

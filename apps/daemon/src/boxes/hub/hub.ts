@@ -425,6 +425,8 @@ export function createBoxHub(deps: BoxHubDeps): BoxHubServer {
       }
       return;
     }
+    // Closed meanwhile: its `close` event may be over, so nothing would ever drop the link.
+    if (socket.readyState !== socket.OPEN) return;
     limitMessageBytes(socket, BOX_LINK_MAX_MESSAGE_BYTES);
     const previous = links.get(boxId);
     if (previous) {

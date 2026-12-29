@@ -2,15 +2,17 @@
 use super::test_helpers::{FakeBox, HubServer, MemoryRecords, start_hub_server};
 use super::{BOX_HUB_PUBLIC_ROUTES, BoxAgentBuild, BoxAgentBuilds, BoxHubDeps, BoxHubServer, BoxRecordStore, create_box_hub};
 use async_trait::async_trait;
-use orq_api_5::api_pkg::{BOX_NICS_EVENT, BoxAuth, BoxControlMessage, BoxForwardSpec, BoxHello, BoxNic, box_methods, box_routes};
+use orq_api_5::api_pkg::{BOX_NICS_EVENT, BoxAuth, BoxControlMessage, BoxForwardSpec, BoxHello, BoxNic, BoxPathMap, box_methods, box_routes};
 use orq_boxes_1::boxes::contracts::{
     BoxConnection, BoxConnectionExt, BoxForwardOutcome, BoxHub, BoxHubExt, BoxProcessExt, BoxRequestOptions, BoxSetForwardsOptions, BoxWaitConnectedOptions,
     GithubOidcExpectation, VerifyGithubOidc,
 };
+use orq_boxes_client_1::boxes::client::connection::{LinkInfo, LinkedBoxConnection, LinkedBoxConnectionOptions};
 use orq_boxes_client_1::boxes::client::relay_codec::{RELAY_PROTOCOL_VERSION, RelayFrame, RelayFrameDecoder, encode_relay_text, parse_relay_json};
 use orq_boxes_client_1::boxes::client::{ConnectBoxRelayOptions, connect_box_relay};
-use orq_boxes_client_1::boxes::testing::BoxSysInfoOverrides;
+use orq_boxes_client_1::boxes::testing::{BoxSysInfoOverrides, local_sys_info};
 use orq_boxes_service_1::boxes::hub::auth::hash_secret;
+use orq_boxes_service_1::boxes::hub::relay::BoxRelayServer;
 use orq_boxes_temporary_1::boxes::bootstrap::bootstrap::bootstrap_second_stage;
 use orq_config_3::config_pkg::{StoredBox, box_socket_path};
 use rt::events::Emitter;
@@ -86,6 +88,13 @@ async fn pass(gate: &Gate) {
     }
 }
 
+/// The `gh` login of a connecting box waits on the gate, after it told that it was asked.
+#[derive(Clone, Default)]
+struct GhGate {
+    gate: Gate,
+    asked: Emitter<()>,
+}
+
 /// TS `gateOidc()`: OIDC verdicts wait (a slow GitHub) until the release.
 struct OidcGate {
     gate: Gate,
@@ -127,6 +136,8 @@ struct Hub {
     oidc_gate: Gate,
     /// When set, the version handshake waits for it (the box has its welcome; its link is not attached yet).
     builds_gate: Gate,
+    /// When set, a connecting box's `gh` login waits for it.
+    gh: GhGate,
 }
 impl Hub {
     /// Without a relay, at [`now`], with a GitHub that vouches for `org/control`.
@@ -146,14 +157,24 @@ impl Hub {
             })
         });
         let urls = Rc::new(|| vec!["https://orq.example:8443/t4".to_owned(), "http://100.64.0.1:47831".to_owned()]);
+        let gh = GhGate::default();
+        let asked_gh = gh.clone();
         let hub = create_box_hub(BoxHubDeps {
+            gh_login: Some(Rc::new(move |_| {
+                asked_gh.asked.emit(&());
+                let gate = asked_gh.gate.clone();
+                Box::pin(async move {
+                    pass(&gate).await;
+                    Ok(None)
+                })
+            })),
             builds: Some(Rc::new(Builds(builds_gate.clone()))),
             now: Some(Rc::new(now)),
             relay: Some(false),
             ..BoxHubDeps::new(appdir.path(), records.clone(), verify, urls)
         });
         let server = start_hub_server(hub.clone()).await.unwrap();
-        Self { hub, server, records, appdir, oidc_calls, oidc_called, oidc_gate, builds_gate }
+        Self { hub, server, records, appdir, oidc_calls, oidc_called, oidc_gate, builds_gate, gh }
     }
     /// With the per-box relay sockets.
     async fn with_relay() -> Self {
@@ -171,6 +192,7 @@ impl Hub {
             oidc_called: Emitter::default(),
             oidc_gate: Gate::default(),
             builds_gate: Gate::default(),
+            gh: GhGate::default(),
         }
     }
     async fn close(self) {
@@ -473,6 +495,8 @@ async fn box_requests_reach_their_handlers() {
     assert_eq!(unknown["error"]["code"], "UNKNOWN_METHOD");
     fake.send(&json!({ "t": "open", "ch": 1, "spec": { "kind": "ssh-agent" } }));
     assert_eq!(next!(fake, "open-failed")["error"]["code"], "UNKNOWN_CHANNEL");
+    fake.send(&json!({ "t": "open", "ch": 3 }));
+    assert_eq!(next!(fake, "open-failed")["error"]["code"], "UNKNOWN_CHANNEL", "a frame without a spec is refused");
     fake.close();
     fake.closed.clone().await;
     hub.close().await;
@@ -626,6 +650,40 @@ async fn a_box_revoked_during_its_oidc_check_is_refused() {
     hub.close().await;
 }
 
+/// box hub authentication › a box whose socket closes while its gh login is resolved is never linked
+#[rt::test]
+async fn a_box_gone_during_its_gh_login_is_never_linked() {
+    let hub = Hub::new().await;
+    hub.records.add("box-gh-gone01", plain);
+    hub.records.add("box-gh-next01", plain);
+    let (held, asked) = (Deferred::new(), Deferred::new());
+    hub.gh.gate.replace(Some(held.promise()));
+    let reached = asked.clone();
+    let _asked = hub.gh.asked.on(move |()| _ = reached.resolve(()));
+    let connected: Rc<RefCell<Vec<String>>> = Rc::default();
+    let seen = connected.clone();
+    let _changes = hub.hub.on_connection_change(Rc::new(move |id, up| {
+        if up {
+            seen.borrow_mut().push(id.to_owned());
+        }
+    }));
+    let gone = hub.connect().await;
+    hello(&gone, bootstrap(&hub.token("box-gh-gone01").await));
+    asked.promise().await;
+    gone.close();
+    gone.closed.clone().await;
+    hub.gh.gate.replace(None);
+    held.resolve(());
+
+    // The next box links after the first one's turn.
+    let (next, _) = hub.link("box-gh-next01", None).await;
+    assert_eq!(*connected.borrow(), ["box-gh-next01"]);
+    assert_eq!(hub.connected("box-gh-gone01"), None);
+    next.close();
+    next.closed.clone().await;
+    hub.close().await;
+}
+
 /// box hub authentication › before its hello is authenticated a box can send only small frames, and only a little
 #[rt::test]
 async fn before_authentication_a_box_can_send_only_a_little() {
@@ -740,6 +798,29 @@ impl RawFrames {
         arrivals.off();
         frame
     }
+}
+
+/// box hub relay across a dropped link › a relay closed while it is still starting leaves no socket
+#[rt::test]
+async fn a_relay_closed_while_starting_leaves_no_socket() {
+    let appdir = temp_dir("orq-hub-relay-");
+    let path = box_socket_path(appdir.path(), "box-relay-0003");
+    let info = LinkInfo {
+        sys: Rc::new(local_sys_info(BoxSysInfoOverrides::default())),
+        paths: BoxPathMap::Identity,
+        agent_version: "test".into(),
+        procs: Vec::new(),
+        capabilities: None,
+        ssh_host_key: None,
+        nics: None,
+    };
+    let connection = LinkedBoxConnection::new("box-relay-0003", info, LinkedBoxConnectionOptions::default());
+    let relay = BoxRelayServer::new("box-relay-0003", connection, &path, None);
+    let starting = relay.clone();
+    let started = rt::spawn(async move { starting.start().await });
+    relay.close().await;
+    started.await.unwrap();
+    assert_eq!(rt::fs::lstat(&path).await.unwrap_err().code(), Some("ENOENT"));
 }
 
 /// box hub relay across a dropped link › an open relayed while the box is away waits for the link instead of failing

@@ -17,7 +17,7 @@ import { chmod, lstat, mkdir, unlink } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { dirname } from "node:path";
 
-import { parseControlMessage, type BoxControlMessage, type BoxStream } from "@orquester/api";
+import { decodeDataFrame, parseControlMessage, type BoxControlMessage, type BoxStream } from "@orquester/api";
 
 import { CHANNEL_OPEN_TIMEOUT_MS, type LinkedBoxConnection } from "../client/connection.ts";
 import { BOX_DISCONNECTED, type BoxMux } from "../client/mux.ts";
@@ -34,14 +34,6 @@ import type { BoxHubLogger } from "./hub.ts";
 
 /** Relayed requests wait at most this long for the box (the client times out on its own). */
 const RELAY_REQUEST_TIMEOUT_MS = 10 * 60_000;
-
-function decodeData(frame: Uint8Array): { channel: number; stream: BoxStream; payload: Uint8Array } | null {
-  if (frame.byteLength < 5) return null;
-  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
-  const stream = view.getUint8(4);
-  if (stream > 2) return null;
-  return { channel: view.getUint32(0, false), stream: stream as BoxStream, payload: frame.subarray(5) };
-}
 
 function encodeData(channel: number, stream: BoxStream, payload: Uint8Array): Buffer {
   const frame = Buffer.allocUnsafe(5 + payload.byteLength);
@@ -159,8 +151,12 @@ class RelayClientSession {
   }
 
   private onData(frame: Uint8Array): void {
-    const decoded = decodeData(frame);
-    if (!decoded) return;
+    let decoded: ReturnType<typeof decodeDataFrame>;
+    try {
+      decoded = decodeDataFrame(frame);
+    } catch {
+      return;
+    }
     const pending = this.pendingOpens.get(decoded.channel);
     if (pending) {
       pending.queued.push({ data: frame });
@@ -264,6 +260,7 @@ export class BoxRelayServer {
   private readonly socketPath: string;
   private readonly logger: BoxHubLogger | undefined;
   private server: Server | null = null;
+  private starting: Promise<void> | null = null;
   private readonly sessions = new Set<RelayClientSession>();
   private readonly unsubscribe: (() => void)[] = [];
 
@@ -285,7 +282,12 @@ export class BoxRelayServer {
     };
   }
 
-  async start(): Promise<void> {
+  start(): Promise<void> {
+    this.starting = this.listen();
+    return this.starting;
+  }
+
+  private async listen(): Promise<void> {
     const dir = dirname(this.socketPath);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await chmod(dir, 0o700);
@@ -327,6 +329,8 @@ export class BoxRelayServer {
   }
 
   async close(): Promise<void> {
+    // A start in progress goes on to listen: what it opens is closed below.
+    await this.starting?.catch(() => undefined);
     for (const off of this.unsubscribe.splice(0)) off();
     for (const session of [...this.sessions]) session.destroy();
     const server = this.server;

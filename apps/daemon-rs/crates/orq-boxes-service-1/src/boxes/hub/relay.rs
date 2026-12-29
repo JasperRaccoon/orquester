@@ -26,7 +26,7 @@ use rt::fs::MkdirOptions;
 use rt::net::{Server, ServerOptions, Socket, create_server};
 use rt::stream::Bytes;
 use rt::time::now_ms;
-use rt::{Error, Result, json};
+use rt::{Deferred, Error, Promise, Result, json};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -358,6 +358,8 @@ pub struct BoxRelayServer {
     socket_path: String,
     logger: Option<Rc<dyn BoxHubLogger>>,
     server: RefCell<Option<Server>>,
+    /// Settles once [`Self::start`] is over, however it ended.
+    starting: RefCell<Option<Promise<()>>>,
     sessions: RefCell<Vec<Rc<RelayClientSession>>>,
     unsubscribe: RefCell<Vec<Subscription>>,
 }
@@ -370,6 +372,7 @@ impl BoxRelayServer {
             socket_path: socket_path.to_owned(),
             logger,
             server: RefCell::default(),
+            starting: RefCell::default(),
             sessions: RefCell::default(),
             unsubscribe: RefCell::default(),
         })
@@ -389,6 +392,14 @@ impl BoxRelayServer {
 
     /// Listen on the socket (mode 0600 in a 0700 directory), replacing a stale one.
     pub async fn start(self: &Rc<Self>) -> Result<()> {
+        let started = Deferred::new();
+        self.starting.replace(Some(started.promise()));
+        let result = self.listen().await;
+        started.resolve(());
+        result
+    }
+
+    async fn listen(self: &Rc<Self>) -> Result<()> {
         let path = &self.socket_path;
         let dir = rt::path::dirname(path);
         rt::fs::mkdir(&dir, MkdirOptions::RECURSIVE.mode(0o700)).await?;
@@ -443,6 +454,11 @@ impl BoxRelayServer {
 
     /// Drop every client, stop listening and remove the socket.
     pub async fn close(&self) {
+        // A start in progress goes on to listen: what it opens is closed below.
+        let starting = self.starting.borrow().clone();
+        if let Some(starting) = starting {
+            starting.await;
+        }
         for subscription in self.unsubscribe.take() {
             subscription.off();
         }

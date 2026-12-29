@@ -610,6 +610,10 @@ impl BoxMux {
         let Some(channel) = self.channel(ch) else { return };
         match message {
             BoxControlMessage::Opened { info, .. } => channel.handle_opened(info.unwrap_or_default()),
+            // An absent `error` reads as the default.
+            BoxControlMessage::OpenFailed { error, .. } if error == BoxRpcError::default() => {
+                channel.handle_open_failed(BoxRpcError { code: "INTERNAL".into(), message: "The channel could not be opened".into() });
+            }
             BoxControlMessage::OpenFailed { error, .. } => channel.handle_open_failed(error),
             BoxControlMessage::Eof { stream, .. } => {
                 let on_eof = channel.on_eof.borrow().clone();

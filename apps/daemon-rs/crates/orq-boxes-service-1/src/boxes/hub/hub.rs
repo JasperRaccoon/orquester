@@ -515,6 +515,10 @@ impl Hub {
             }
             return Ok(());
         }
+        // Closed meanwhile: its `close` event may be over, so nothing would ever drop the link.
+        if !socket.is_open() {
+            return Ok(());
+        }
         socket.set_max_payload(BOX_LINK_MAX_MESSAGE_BYTES);
         if let Some(previous) = self.link(box_id) {
             // A new connection for the same box replaces the old one.
