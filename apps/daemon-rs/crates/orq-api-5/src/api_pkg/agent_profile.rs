@@ -1,8 +1,7 @@
 //! Port of packages/api/src/agent-profile.ts
 //!
-//! Agent profile: the right rail's manager for each agent CLI's own global configuration: MCP servers, skills, plugins, plugin
-//! marketplaces, hooks, slash commands and the global
-//! instruction file.
+//! Agent profile (Settings > Agent config): the manager for each agent CLI's own global configuration: MCP servers, skills,
+//! plugins, plugin marketplaces, hooks, slash commands and the global instruction file.
 //!
 //! The CLIs' own files are the only source of truth: the daemon reads them for every snapshot and writes them through each vendor's own
 //! path. Nothing here is persisted by Orquester except the stash of items that have no native "off".
@@ -657,13 +656,6 @@ pub struct CopyProfileItemRequest {
     pub on_conflict: Option<ProfileConflictPolicy>,
 }
 
-/// `DELETE /api/agent-profile/:agent/items/:id?revision=`
-#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct DeleteProfileItemQuery {
-    pub revision: String,
-}
-
 /// Every mutation answers the agent's fresh snapshot (for a copy: the TARGET agent's), the ids it created or changed, and
 /// notes worth telling the owner ("Dropped frontmatter keys the target does not know: …", "OpenCode servers restart when
 /// idle").
@@ -789,11 +781,6 @@ pub mod agent_profile_routes {
 
 /// The `/events` channel every profile change is broadcast on.
 pub const AGENT_PROFILE_CHANNEL: &str = "agent-profile";
-
-rt::string_enum! {
-    pub enum AgentProfileEventType { AgentProfileChanged = "agentProfile.changed" }
-}
-default_is!(AgentProfileEventType::AgentProfileChanged);
 
 /// `agentProfile.changed`: refetch the agent when `revision` differs from the one held.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]

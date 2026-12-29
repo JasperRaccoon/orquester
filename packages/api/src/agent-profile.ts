@@ -1,8 +1,7 @@
 /**
- * Agent profile — the right rail's manager for each agent CLI's own global
- * configuration: MCP servers, skills, plugins, plugin marketplaces, hooks,
- * slash commands and the global
- * instruction file.
+ * Agent profile (Settings > Agent config): the manager for each agent CLI's
+ * own global configuration: MCP servers, skills, plugins, plugin marketplaces,
+ * hooks, slash commands and the global instruction file.
  *
  * The CLIs' own files are the only source of truth: the daemon reads them for
  * every snapshot and writes them through each vendor's own path. Nothing here
@@ -344,11 +343,6 @@ export interface CopyProfileItemRequest {
   onConflict?: ProfileConflictPolicy;
 }
 
-/** `DELETE /api/agent-profile/:agent/items/:id?revision=` */
-export interface DeleteProfileItemQuery {
-  revision: string;
-}
-
 /**
  * Every mutation answers the agent's fresh snapshot (for a copy: the TARGET
  * agent's), the ids it created or changed, and notes worth telling the owner
@@ -441,7 +435,6 @@ export const agentProfileRoutes = {
 
 /** The `/events` channel every profile change is broadcast on. */
 export const AGENT_PROFILE_CHANNEL = "agent-profile";
-export type AgentProfileEventType = "agentProfile.changed";
 
 /** `agentProfile.changed`: refetch the agent when `revision` differs from the one held. */
 export interface AgentProfileChangedPayload {
