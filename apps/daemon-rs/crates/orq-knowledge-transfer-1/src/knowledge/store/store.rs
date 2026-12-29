@@ -707,16 +707,26 @@ impl KnowledgeStore {
                 Rc::make_mut(&mut extra).shift_remove(KNOWLEDGE_ENTRY_LINK_CONTEXT_KEY);
             }
         }
-        write_file_atomic(&self.entry_path(id), serialize_entry_file(&meta, &extra, &body)?).await?;
+        // The mirror first: when either write fails the entry is as it was, and the same edit can be sent again.
+        if edited {
+            self.write_mirror(&meta, &body).await?;
+        }
+        let written = match serialize_entry_file(&meta, &extra, &body) {
+            Ok(text) => write_file_atomic(&self.entry_path(id), text).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = written {
+            if edited {
+                let _ = self.write_mirror(before, &current_body).await;
+            }
+            return Err(error);
+        }
         let signature = if body_changed { Rc::new(knowledge_text_signature(&knowledge_shingles(&body))) } else { stored.signature.clone() };
         let url_key = meta.url.as_deref().and_then(normalize_knowledge_url);
         let meta = Rc::new(meta);
         self.unindex(id, &before.content_hash, stored.url_key.as_deref());
         self.set_stored(StoredEntry { meta: meta.clone(), extra, signature, url_key: url_key.clone() });
         self.index(id, &meta.content_hash, url_key.as_deref());
-        if edited {
-            self.write_mirror(&meta, &body).await?;
-        }
         let kind = if edited { KnowledgeEntryChangeKind::Edited } else { KnowledgeEntryChangeKind::Relabelled };
         self.listeners.emit(&KnowledgeEntryChange { kind, entry_ids: vec![id.to_owned()] });
         Ok(KnowledgeEntry { meta: (*meta).clone(), body })
@@ -954,14 +964,10 @@ impl KnowledgeStore {
     }
 
     async fn reconcile_mirror(&self, meta: &KnowledgeEntryMeta, body: &str) -> Result<()> {
-        let content = render_mykg_input(meta, body);
-        let digest = crypto::sha256_hex(&content);
-        let path = self.mirror_path(&meta.id);
-        if read_text_or_null(&path).await?.as_ref() != Some(&content) {
-            write_file_atomic_mode(&path, &content, 0o644).await?;
+        if let Some(existing) = read_text_or_null(&self.mirror_path(&meta.id)).await? {
+            self.mirror_digest.borrow_mut().insert(meta.id.clone(), crypto::sha256_hex(&existing));
         }
-        self.mirror_digest.borrow_mut().insert(meta.id.clone(), digest);
-        Ok(())
+        self.write_mirror(meta, body).await
     }
 
     async fn load_collections(&self) -> Result<()> {
@@ -1042,13 +1048,9 @@ impl KnowledgeStorePort for KnowledgeStore {
         if !self.entries.borrow().contains_key(id) {
             return Ok(None);
         }
-        let Some(text) = read_text_or_null(&self.entry_path(id)).await? else { return Ok(None) };
-        let entry = parse_entry_file(&text, id).and_then(|parsed| {
-            // Memory is the truth for metadata (it changes only after a write landed).
-            let meta = self.get_meta(id).ok_or_else(|| Error::type_error("Cannot read properties of undefined (reading 'meta')"))?;
-            Ok(KnowledgeEntry { meta: (*meta).clone(), body: parsed.body })
-        });
-        Ok(entry.map_err(|error| self.logger.warn(&format!("knowledge: entry {id} became unreadable ({})", error.message()))).ok())
+        let body = self.read_body(id).await?;
+        // Memory is the truth for metadata (it changes only after a write landed).
+        Ok(body.zip(self.get_meta(id)).map(|(body, meta)| KnowledgeEntry { meta: (*meta).clone(), body }))
     }
     async fn set_link_state(&self, ids: &[String], state: KnowledgeLinkState) -> Result<()> {
         let ids: IndexSet<String> = ids.iter().cloned().collect();

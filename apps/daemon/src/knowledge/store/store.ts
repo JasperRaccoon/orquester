@@ -24,7 +24,6 @@ import {
 import {
   type KnowledgeCollectionsFile,
   isKnowledgeColorKey,
-  isKnowledgeEntryId,
   knowledgeCollectionsPath,
   knowledgeEntriesDir,
   knowledgeMykgInputDir,
@@ -115,11 +114,6 @@ function frozenMeta(meta: KnowledgeEntryMeta): KnowledgeEntryMeta {
   return Object.freeze({ ...meta, savedFrom: Object.freeze({ ...meta.savedFrom }), collections: Object.freeze([...meta.collections]) as string[] });
 }
 
-/** A copy without `key` (`fromEntries`: a key such as `__proto__` stays an own key). */
-function withoutKey(record: Record<string, unknown>, key: string): Record<string, unknown> {
-  return Object.prototype.hasOwnProperty.call(record, key) ? Object.fromEntries(Object.entries(record).filter(([k]) => k !== key)) : record;
-}
-
 function sha(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
@@ -190,18 +184,11 @@ export class KnowledgeStore implements KnowledgeStorePort {
   }
 
   async getEntry(id: string): Promise<KnowledgeEntry | null> {
-    const stored = this.entries.get(id);
-    if (!stored) return null;
-    const text = await readTextOrNull(this.entryPath(id));
-    if (text === null) return null;
-    try {
-      const parsed = parseEntryFile(text, id);
-      // Memory is the truth for metadata (it changes only after a write landed).
-      return { ...this.entries.get(id)!.meta, body: parsed.body };
-    } catch (error) {
-      this.logger.warn(`knowledge: entry ${id} became unreadable (${(error as Error).message})`);
-      return null;
-    }
+    if (!this.entries.has(id)) return null;
+    const body = await this.readBody(id);
+    // Memory is the truth for metadata (it changes only after a write landed).
+    const meta = this.getMeta(id);
+    return body !== null && meta ? { ...meta, body } : null;
   }
 
   async setLinkState(ids: readonly string[], state: KnowledgeLinkState): Promise<void> {
@@ -637,15 +624,22 @@ export class KnowledgeStore implements KnowledgeStorePort {
     });
     // An edit is linked again: the linking-context version it was linked with no longer holds (the
     // run that links it records its own, `setLinkContext`).
-    const extra = edited ? withoutKey(stored.extra, KNOWLEDGE_ENTRY_LINK_CONTEXT_KEY) : stored.extra;
-    await writeFileAtomic(this.entryPath(id), serializeEntryFile(meta, extra, body));
+    const { [KNOWLEDGE_ENTRY_LINK_CONTEXT_KEY]: _linkContext, ...unlinked } = stored.extra;
+    const extra = edited ? unlinked : stored.extra;
+    // The mirror first: when either write fails the entry is as it was, and the same edit can be sent again.
+    if (edited) await this.writeMirror(meta, body);
+    try {
+      await writeFileAtomic(this.entryPath(id), serializeEntryFile(meta, extra, body));
+    } catch (error) {
+      if (edited) await this.writeMirror(before, currentBody).catch(() => undefined);
+      throw error;
+    }
     const shingles = body === currentBody ? null : knowledgeShingles(body);
     const urlKey = meta.url ? normalizeKnowledgeUrl(meta.url) : null;
     this.unindex(id, before.contentHash, stored.urlKey);
     this.entries.set(id, { meta, extra, signature: shingles ? knowledgeTextSignature(shingles) : stored.signature, urlKey });
     this.index(id, meta.contentHash, urlKey);
     this.metaCache = null;
-    if (edited) await this.writeMirror(meta, body);
     this.emit({ kind: edited ? "edited" : "relabelled", entryIds: [id] });
     return { ...meta, body };
   }
@@ -888,7 +882,6 @@ export class KnowledgeStore implements KnowledgeStorePort {
       const match = MIRROR_FILE.exec(name);
       if (!match) continue;
       const id = match[1]!;
-      if (!isKnowledgeEntryId(id)) continue;
       let text: string;
       try {
         text = await readFile(join(this.entriesDir, name), "utf8");
@@ -927,15 +920,9 @@ export class KnowledgeStore implements KnowledgeStorePort {
   }
 
   private async reconcileMirror(meta: KnowledgeEntryMeta, body: string): Promise<void> {
-    const content = renderMykgInput(meta, body);
-    const digest = sha(content);
     const existing = await readTextOrNull(this.mirrorPath(meta.id));
-    if (existing === content) {
-      this.mirrorDigest.set(meta.id, digest);
-      return;
-    }
-    await writeFileAtomic(this.mirrorPath(meta.id), content, 0o644);
-    this.mirrorDigest.set(meta.id, digest);
+    if (existing !== null) this.mirrorDigest.set(meta.id, sha(existing));
+    await this.writeMirror(meta, body);
   }
 
   private async loadCollections(): Promise<void> {

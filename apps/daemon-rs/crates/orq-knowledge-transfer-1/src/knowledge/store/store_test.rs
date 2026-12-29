@@ -367,6 +367,35 @@ async fn text_edits_are_edited_and_rewrite_the_mirror_collection_only_edits_are_
     refused(store.update_entry("ke_aaaaaaaaaaaa", titled("x")).await, KnowledgeErrorCode::NotFound);
 }
 
+/// an edit whose mirror file cannot be written changes nothing, and the same edit sent again is taken
+#[rt::test]
+async fn an_edit_whose_mirror_file_cannot_be_written_changes_nothing() {
+    let env = setup();
+    let (store, changes) = env.open().await;
+    store.create_collection(named("SEO")).await.unwrap();
+    let results = store.save(save(vec![item(POST, &["SEO"]), item("Something else entirely.", &["SEO"])])).await.unwrap().results;
+    let (id, other) = (&results[0].entry_id, &results[1].entry_id);
+    let mirror = env.mirror_of(id);
+    let (file, entry) = (read(env.entry(id)).await, store.get_entry(id).await.unwrap());
+    changes.borrow_mut().clear();
+
+    // A directory stands in for any I/O error.
+    rm(&mirror, RmOptions::default()).await.unwrap();
+    mkdir(&mirror, MkdirOptions::default()).await.unwrap();
+    store.update_entry(id, with_body("New text.")).await.unwrap_err();
+    let request = KnowledgeMergeRequest { keep: Some(id.clone()), body: Some("New text.".to_owned()), ..merge(&[id, other]) };
+    store.merge_entries(request).await.unwrap_err();
+    assert_eq!(read(env.entry(id)).await, file);
+    assert_eq!(store.get_entry(id).await.unwrap(), entry);
+    assert!(store.get_meta(other).is_some(), "a merge deleted nothing");
+    assert!(changes.borrow().is_empty());
+
+    rm(&mirror, RmOptions::RECURSIVE_FORCE).await.unwrap();
+    store.update_entry(id, with_body("New text.")).await.unwrap();
+    assert_eq!(*changes.borrow(), [change(Edited, &[id])]);
+    assert!(read(&mirror).await.contains("New text."));
+}
+
 #[rt::test]
 async fn deleting_a_collection_relabels_its_entries_deleting_an_entry_removes_its_mirror() {
     let env = setup();

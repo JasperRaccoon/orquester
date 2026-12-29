@@ -294,6 +294,32 @@ test("edits: text edits are `edited` and rewrite the mirror; collection-only edi
   await rejects(store.updateEntry("ke_aaaaaaaaaaaa", { title: "x" }), "KNOWLEDGE_NOT_FOUND");
 });
 
+test("an edit whose mirror file cannot be written changes nothing, and the same edit sent again is taken", async (t) => {
+  const { appdir, open } = await setup(t);
+  const { store, changes } = await open();
+  await store.createCollection({ name: "SEO" });
+  const { results } = await store.save({ entries: [{ body: POST, collections: ["SEO"] }, { body: "Something else entirely.", collections: ["SEO"] }] });
+  const [id, other] = results.map((r) => r.entryId) as [string, string];
+  const [entryPath, mirrorPath] = [join(knowledgeEntriesDir(appdir), `${id}.md`), join(knowledgeMykgInputDir(appdir), `${id}.md`)];
+  const before = { file: await readFile(entryPath, "utf8"), mirror: await readFile(mirrorPath, "utf8"), entry: await store.getEntry(id) };
+  changes.length = 0;
+
+  // A directory stands in for any I/O error.
+  await rm(mirrorPath);
+  await mkdir(mirrorPath);
+  await assert.rejects(store.updateEntry(id, { body: "New text." }));
+  await assert.rejects(store.mergeEntries({ ids: [id, other], keep: id, body: "New text." }));
+  assert.equal(await readFile(entryPath, "utf8"), before.file);
+  assert.deepEqual(await store.getEntry(id), before.entry);
+  assert.ok(store.getMeta(other), "a merge deleted nothing");
+  assert.deepEqual(changes, []);
+
+  await rm(mirrorPath, { recursive: true });
+  await store.updateEntry(id, { body: "New text." });
+  assert.deepEqual(changes, [{ kind: "edited", entryIds: [id] }]);
+  assert.ok((await readFile(mirrorPath, "utf8")).includes("New text."));
+});
+
 test("deleting a collection relabels its entries; deleting an entry removes its mirror", async (t) => {
   const { appdir, open } = await setup(t);
   const { store, changes } = await open();
