@@ -18,30 +18,9 @@ import { countingIds, fixedClock } from "../adapters/claude/fixtures.ts";
 import { ClaudeNormalizer } from "../adapters/claude/normalize.ts";
 import { transcriptEntries } from "../../mcp/transcript.ts";
 import { leftoverWorkClosings } from "../orchestration/leftover-work.ts";
-import { createIngestion } from "./index.ts";
-import {
-  FakeClock,
-  RecordingLiveness,
-  RecordingSink,
-  counterIdGen,
-  foldAppended,
-  ingested,
-  runtimeEvent
-} from "./test-harness.ts";
+import { foldAppended, ingested, runtimeEvent } from "./test-harness.ts";
 
 const THREAD_ID = "t1";
-
-function harness() {
-  const clock = new FakeClock();
-  const sink = new RecordingSink();
-  const ingestion = createIngestion({
-    sink: sink.sink,
-    liveness: new RecordingLiveness(),
-    clock,
-    idGen: counterIdGen(),
-  });
-  return { ingestion, sink };
-}
 
 /**
  * An `agentMessage` phase exactly as Codex's live normaliser reports it: in
@@ -66,21 +45,15 @@ async function folded(events: readonly RuntimeEvent[]) {
 
 describe("ingestion output folded by the real fold", () => {
   it("the turn settles from session status, and the head tracks the session", async () => {
-    const { ingestion, sink } = harness();
-    await ingestion.ingest(runtimeEvent("thread.started", { providerThreadId: "prov-9" }));
-    await ingestion.ingest(runtimeEvent("turn.started", {}, { turnId: "turn-1" }));
-    await ingestion.ingest(
+    const state = await folded([
+      runtimeEvent("thread.started", { providerThreadId: "prov-9" }),
+      runtimeEvent("turn.started", {}, { turnId: "turn-1" }),
       runtimeEvent("content.delta", { streamKind: "assistant_text", delta: "x" }, {
         turnId: "turn-1",
         itemId: "item-1"
-      })
-    );
-    await ingestion.ingest(
+      }),
       runtimeEvent("turn.completed", { state: "completed" }, { turnId: "turn-1" })
-    );
-    await ingestion.drain();
-
-    const state = foldAppended(sink.events());
+    ]);
     assert.equal(state.head?.session.status, "ready");
     assert.equal(state.head?.session.activeTurnId, null);
     assert.equal(state.head?.session.providerThreadId, "prov-9");
@@ -90,17 +63,15 @@ describe("ingestion output folded by the real fold", () => {
   });
 
   it("a background shell folds as background, not as a subagent", async () => {
-    const { ingestion, sink } = harness();
-    await ingestion.ingest(
+    const state = await folded([
       runtimeEvent("task.started", {
         taskId: "task-2",
         taskType: "shell",
         agentId: "shell-1",
         description: "tail -f log"
       })
-    );
-    await ingestion.drain();
-    const agent = foldAppended(sink.events()).roster.find((row) => row.id === "task-2");
+    ]);
+    const agent = state.roster.find((row) => row.id === "task-2");
     assert.ok(agent);
     assert.equal(agent.agentKind, "background");
   });
@@ -109,22 +80,17 @@ describe("ingestion output folded by the real fold", () => {
     // Keep one row at the place the first tick took, carrying the newest
     // goal state — and the fold
     // derives the thread's goal from the row even when it replaces in place.
-    const { ingestion, sink } = harness();
     const goal = { objective: "Make CI green", status: "active" as const };
-    await ingestion.ingest(runtimeEvent("thread.goal.updated", { goal, change: "set" }));
-    for (const rounds of [1, 2, 3]) {
-      await ingestion.ingest(
-        runtimeEvent("thread.goal.updated", { goal: { ...goal, rounds }, change: "progress" })
-      );
-      await ingestion.ingest(
+    const state = await folded([
+      runtimeEvent("thread.goal.updated", { goal, change: "set" }),
+      ...[1, 2, 3].flatMap((rounds) => [
+        runtimeEvent("thread.goal.updated", { goal: { ...goal, rounds }, change: "progress" }),
         runtimeEvent("item.started", { itemType: "command_execution", title: `step ${rounds}` }, {
           itemId: `call-${rounds}`,
           eventId: `tool-${rounds}`
         })
-      );
-    }
-    await ingestion.drain();
-    const state = foldAppended(sink.events());
+      ])
+    ]);
     const goalRows = activities(state).filter((row) => row.activityKind === "goal.updated");
     assert.deepEqual(
       goalRows.map((row) => row.id).filter((id) => id.startsWith("goal-progress:")),
@@ -143,24 +109,17 @@ describe("ingestion output folded by the real fold", () => {
   });
 
   it("a later delta that omits the fields never strips them", async () => {
-    const { ingestion, sink } = harness();
     const turn = { turnId: "turn-1", itemId: "item-1" };
-    await ingestion.ingest(
+    let state = await folded([
       runtimeEvent(
         "item.started",
         { itemType: "assistant_message", ...codexPhase("commentary") },
         turn
-      )
-    );
-    await ingestion.ingest(
+      ),
       runtimeEvent("content.delta", { streamKind: "assistant_text", delta: "one\n\n" }, turn)
-    );
-    await ingestion.drain();
-    // Replay the folded events, then apply a hand-built delta with no fields —
-    // the shape an older adapter would produce.
-    const events = [...sink.events()];
-    let state = foldAppended(events);
+    ]);
     assert.equal(messages(state)[0]?.messageKind, "commentary");
+    // Then a hand-built delta with no fields: the shape an older adapter would produce.
     state = applyDomainEvent(state, {
       seq: state.seq + 1,
       eventId: "legacy",
@@ -194,22 +153,16 @@ describe("ingestion output folded by the real fold", () => {
   for (const [type, turnState] of interruptCases) {
     const label = turnState === undefined ? type : `${type} {state:"${turnState}"}`;
     it(`a user Stop via ${label} settles the turn INTERRUPTED`, async () => {
-      const { ingestion, sink } = harness();
-      await ingestion.ingest(runtimeEvent("turn.started", {}, { turnId: "turn-1" }));
-      await ingestion.ingest(
+      const state = await folded([
+        runtimeEvent("turn.started", {}, { turnId: "turn-1" }),
         runtimeEvent("content.delta", { streamKind: "assistant_text", delta: "half a" }, {
           turnId: "turn-1",
           itemId: "item-1"
-        })
-      );
-      await ingestion.ingest(
+        }),
         type === "turn.aborted"
           ? runtimeEvent("turn.aborted", { reason: "user" }, { turnId: "turn-1" })
           : runtimeEvent("turn.completed", { state: turnState! }, { turnId: "turn-1" })
-      );
-      await ingestion.drain();
-
-      const state = foldAppended(sink.events());
+      ]);
       const turn = state.turns.find((entry) => entry.turnId === "turn-1");
       assert.ok(turn);
       assert.equal(turn.state, "interrupted", "a Stop is never a completed turn");
@@ -219,9 +172,8 @@ describe("ingestion output folded by the real fold", () => {
   }
 
   it("turn.completed's tokenUsage and cost reach Turn", async () => {
-    const { ingestion, sink } = harness();
-    await ingestion.ingest(runtimeEvent("turn.started", {}, { turnId: "turn-1" }));
-    await ingestion.ingest(
+    const state = await folded([
+      runtimeEvent("turn.started", {}, { turnId: "turn-1" }),
       runtimeEvent(
         "turn.completed",
         {
@@ -238,10 +190,8 @@ describe("ingestion output folded by the real fold", () => {
         },
         { turnId: "turn-1" }
       )
-    );
-    await ingestion.drain();
-
-    const turn = foldAppended(sink.events()).turns.find((entry) => entry.turnId === "turn-1");
+    ]);
+    const turn = state.turns.find((entry) => entry.turnId === "turn-1");
     assert.ok(turn);
     assert.equal(turn.state, "completed");
     assert.equal(turn.tokenUsage?.usageStatus, "complete");
@@ -251,9 +201,8 @@ describe("ingestion output folded by the real fold", () => {
   });
 
   it("an interrupted turn keeps the usage it managed to report", async () => {
-    const { ingestion, sink } = harness();
-    await ingestion.ingest(runtimeEvent("turn.started", {}, { turnId: "turn-1" }));
-    await ingestion.ingest(
+    const state = await folded([
+      runtimeEvent("turn.started", {}, { turnId: "turn-1" }),
       runtimeEvent(
         "turn.aborted",
         {
@@ -267,18 +216,16 @@ describe("ingestion output folded by the real fold", () => {
         },
         { turnId: "turn-1" }
       )
-    );
-    await ingestion.drain();
-    const turn = foldAppended(sink.events()).turns.find((entry) => entry.turnId === "turn-1");
+    ]);
+    const turn = state.turns.find((entry) => entry.turnId === "turn-1");
     assert.equal(turn?.state, "interrupted");
     assert.equal(turn?.tokenUsage?.usageStatus, "partial");
     assert.equal(turn?.tokenUsage?.inputTokens, 120);
   });
 
   it("a replayed terminal event never rewrites a settled turn's numbers", async () => {
-    const { ingestion, sink } = harness();
-    await ingestion.ingest(runtimeEvent("turn.started", {}, { turnId: "turn-1" }));
-    await ingestion.ingest(
+    const state = await folded([
+      runtimeEvent("turn.started", {}, { turnId: "turn-1" }),
       runtimeEvent(
         "turn.completed",
         {
@@ -293,9 +240,7 @@ describe("ingestion output folded by the real fold", () => {
           }
         },
         { turnId: "turn-1" }
-      )
-    );
-    await ingestion.ingest(
+      ),
       runtimeEvent(
         "turn.completed",
         {
@@ -311,9 +256,8 @@ describe("ingestion output folded by the real fold", () => {
         },
         { turnId: "turn-1" }
       )
-    );
-    await ingestion.drain();
-    const turn = foldAppended(sink.events()).turns.find((entry) => entry.turnId === "turn-1");
+    ]);
+    const turn = state.turns.find((entry) => entry.turnId === "turn-1");
     assert.equal(turn?.totalCostUsd, 1);
     assert.equal(turn?.tokenUsage?.inputTokens, 10);
   });
