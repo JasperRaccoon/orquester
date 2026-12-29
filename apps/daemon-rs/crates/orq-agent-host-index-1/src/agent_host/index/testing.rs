@@ -6,7 +6,6 @@
 use super::{
     ActivitySeqBeforeInput, CatchUpInput, CatchUpSweep, IndexCoverage, IndexCursor, IndexedItemPosition, IndexedPromptLookup, IndexedPromptsPage,
     IndexedTurn, LatestSeqs, LatestSeqsQuery, ObserveInput, PromptsInput, ReadEventsFrom, SearchInput, SeqRange, SpanningMessage, ThreadIndex,
-    TurnsBeforeInput,
 };
 use orq_agent_host_1::agent_host::services::{EventCursor, EventPosition, EventsFromResult};
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, LogDetail};
@@ -517,9 +516,6 @@ impl ThreadIndex for OverriddenThreadIndex {
     }
     fn total_turns(&self, thread_id: &str) -> i64 {
         self.target.total_turns(thread_id)
-    }
-    fn turns_before(&self, thread_id: &str, input: TurnsBeforeInput) -> Vec<IndexedTurn> {
-        self.target.turns_before(thread_id, input)
     }
     fn rewindable(&self, thread_id: &str, turn: &IndexedTurn) -> bool {
         self.target.rewindable(thread_id, turn)

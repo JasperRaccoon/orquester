@@ -3,7 +3,7 @@
  * a cursor and after the log was rewritten; chunking with loop
  * yields; ordering against live observes; deletion; a driver
  * failure that must not poison later writes — nor lose a turn
- * not started yet; the host's stop; and the driver-less mode.
+ * not started yet; and the host's stop.
  */
 
 import assert from "node:assert/strict";
@@ -83,7 +83,7 @@ function catchUpInput(log: TestLog, read = log.readEventsFrom) {
 }
 
 function allTurns(index: ThreadIndex, threadId: string): IndexedTurn[] {
-  return index.turnsBefore(threadId, { before: null, limit: 10_000 });
+  return index.turnsInSeqRange(threadId, { fromSeq: 0, toSeq: Number.MAX_SAFE_INTEGER });
 }
 
 describe("thread index: catchUp", () => {

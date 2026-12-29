@@ -24,7 +24,6 @@
 
 import type {
   DomainEvent,
-  HistoryCursor,
   ThreadPromptEntry,
   ThreadSearchHit
 } from "@orquester/api/agent-chat";
@@ -221,14 +220,6 @@ export interface ThreadIndex {
   turnByOrdinal(threadId: string, ordinal: number): IndexedTurn | null;
   turnById(threadId: string, turnId: string): IndexedTurn | null;
   totalTurns(threadId: string): number;
-  /**
-   * The `limit` turns strictly older than the cursor (or than `beforeTurn` when the cursor is
-   * null; the newest `limit` turns when both are null), oldest first.
-   */
-  turnsBefore(
-    threadId: string,
-    input: { before: HistoryCursor | null; beforeTurn?: IndexedTurn | null; limit: number }
-  ): IndexedTurn[];
   /**
    * True when no SETTLED compaction of the conversation itself
    * (`isSettledConversationCompaction`) lies after the turn's opening prompt
@@ -606,25 +597,19 @@ function createOpenThreadIndex(input: {
       if (!serving()) {
         return;
       }
-      try {
-        const lane = laneOf(request.threadId);
-        lane.pending.push({
-          meta: {
-            threadId: request.threadId,
-            projectPath: request.projectPath,
-            title: request.title
-          },
-          events: request.events,
-          positions: request.positions
-        });
-        if (!lane.flushQueued) {
-          lane.flushQueued = true;
-          void enqueue(lane, () => flush(lane));
-        }
-      } catch (error) {
-        logger.warn("agent-host: thread index could not queue a batch", {
-          error: describeError(error)
-        });
+      const lane = laneOf(request.threadId);
+      lane.pending.push({
+        meta: {
+          threadId: request.threadId,
+          projectPath: request.projectPath,
+          title: request.title
+        },
+        events: request.events,
+        positions: request.positions
+      });
+      if (!lane.flushQueued) {
+        lane.flushQueued = true;
+        void enqueue(lane, () => flush(lane));
       }
     },
 
@@ -732,10 +717,6 @@ function createOpenThreadIndex(input: {
       return serving() ? read(() => queries.totalTurns(threadId), 0) : 0;
     },
 
-    turnsBefore(threadId, request) {
-      return serving() ? read(() => queries.turnsBefore(threadId, request), []) : [];
-    },
-
     rewindable(threadId, turn) {
       return serving() ? read(() => queries.rewindable(threadId, turn), false) : false;
     },
@@ -816,18 +797,10 @@ function createOpenThreadIndex(input: {
       if (stopped === null) {
         stopping = true;
         stopped = (async () => {
-          try {
-            // Observes queued before the stop apply (`flush` needs only an
-            // open file); a catch-up returns at its next `current()`.
-            await settleLanes();
-          } catch (error) {
-            // `enqueue` catches every task, so nothing should get here.
-            logger.warn("agent-host: thread index lanes did not settle", {
-              error: describeError(error)
-            });
-          } finally {
-            close();
-          }
+          // Observes queued before the stop apply (`flush` needs only an
+          // open file); a catch-up returns at its next `current()`.
+          await settleLanes();
+          close();
         })();
       }
       return stopped;
@@ -869,7 +842,6 @@ export function createUnavailableThreadIndex(): ThreadIndex {
     turnByOrdinal: () => null,
     turnById: () => null,
     totalTurns: () => 0,
-    turnsBefore: () => [],
     rewindable: () => false,
     itemPosition: () => null,
     itemPositionBySeq: () => null,

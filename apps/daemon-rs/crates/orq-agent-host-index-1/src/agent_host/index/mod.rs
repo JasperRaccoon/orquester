@@ -33,7 +33,7 @@ use indexmap::{IndexMap, IndexSet};
 use orq_agent_host_1::agent_host::services::{EventCursor, EventPosition, EventsFromResult};
 use orq_agent_host_boxes_1::agent_host::adapter::{AdapterLogger, Clock};
 use orq_agent_host_orchestration_2::agent_host::orchestration::runtime_seams::system_clock;
-use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEvent, HistoryCursor, ThreadPromptEntry, ThreadSearchHit};
+use orq_api_agent_chat_13::api_pkg::agent_chat::{DomainEvent, ThreadPromptEntry, ThreadSearchHit};
 use rt::{Error, LocalBoxFuture, Promise, Result};
 use serde_json::json;
 use std::cell::{Cell, RefCell};
@@ -203,14 +203,6 @@ pub struct CatchUpInput {
     pub read: ReadEventsFrom,
 }
 
-/// What [`ThreadIndex::turns_before`] is asked.
-#[derive(Clone, Debug, Default)]
-pub struct TurnsBeforeInput {
-    pub before: Option<HistoryCursor>,
-    pub before_turn: Option<IndexedTurn>,
-    pub limit: i64,
-}
-
 /// What [`ThreadIndex::activity_seq_before`] is asked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ActivitySeqBeforeInput {
@@ -271,9 +263,6 @@ pub trait ThreadIndex {
     fn turn_by_id(&self, thread_id: &str, turn_id: &str) -> Option<IndexedTurn>;
     /// How many started turns the thread has.
     fn total_turns(&self, thread_id: &str) -> i64;
-    /// The `limit` turns strictly older than the cursor (or than `before_turn` when the cursor is `None`; the newest `limit` turns when both
-    /// are `None`), oldest first.
-    fn turns_before(&self, thread_id: &str, input: TurnsBeforeInput) -> Vec<IndexedTurn>;
     /// True when no SETTLED compaction of the conversation itself (`is_settled_conversation_compaction`) lies after the turn's opening prompt
     /// (`first_seq`): a rewind to it would not cross a compaction.
     fn rewindable(&self, thread_id: &str, turn: &IndexedTurn) -> bool;
@@ -753,9 +742,6 @@ impl ThreadIndex for OpenThreadIndex {
     fn total_turns(&self, thread_id: &str) -> i64 {
         self.0.read(|| self.0.queries.total_turns(thread_id)).unwrap_or_default()
     }
-    fn turns_before(&self, thread_id: &str, input: TurnsBeforeInput) -> Vec<IndexedTurn> {
-        self.0.read(|| self.0.queries.turns_before(thread_id, input)).unwrap_or_default()
-    }
     fn rewindable(&self, thread_id: &str, turn: &IndexedTurn) -> bool {
         self.0.read(|| self.0.queries.rewindable(thread_id, turn)).unwrap_or_default()
     }
@@ -882,9 +868,6 @@ impl ThreadIndex for UnavailableThreadIndex {
     }
     fn total_turns(&self, _thread_id: &str) -> i64 {
         0
-    }
-    fn turns_before(&self, _thread_id: &str, _input: TurnsBeforeInput) -> Vec<IndexedTurn> {
-        Vec::new()
     }
     fn rewindable(&self, _thread_id: &str, _turn: &IndexedTurn) -> bool {
         false

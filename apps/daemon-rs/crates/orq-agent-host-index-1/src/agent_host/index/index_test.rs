@@ -2,7 +2,7 @@
 //!
 //! The index as the host drives it: catch-up from nothing, from a cursor and after
 //! the log was rewritten; chunking with loop yields; ordering against live observes; deletion; a driver failure that must not poison later
-//! writes, nor lose a turn not started yet; the host's stop; and the driver-less mode.
+//! writes, nor lose a turn not started yet; and the host's stop.
 use super::testing::{AppendedBatch, Draft, LiveTurnInput, TestLog, checkpoint, created, done, live_turn, session, test_logger, turn_start, user_message};
 use super::*;
 use ::sqlite::Database;
@@ -92,7 +92,7 @@ fn gated_read(log: &Rc<TestLog>, reading: &Deferred<()>, gate: &Deferred<()>) ->
 }
 
 fn all_turns(index: &Rc<dyn ThreadIndex>, thread_id: &str) -> Vec<String> {
-    let turns = index.turns_before(thread_id, TurnsBeforeInput { limit: 10_000, ..TurnsBeforeInput::default() });
+    let turns = index.turns_in_seq_range(thread_id, SeqRange { from_seq: 0, to_seq: i64::MAX });
     turns.into_iter().map(|turn| turn.turn_id).collect()
 }
 fn turn_ids(range: std::ops::RangeInclusive<i64>) -> Vec<String> {
